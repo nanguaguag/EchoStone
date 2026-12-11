@@ -1,0 +1,65 @@
+# Gradle & Android Build Outputs
+.gradle/
+**/build/
+local.properties
+*.apk
+*.aab
+*.ap_
+*.dex
+captures/
+output.json
+
+# NDK / CMake / Host C++ Builds
+.cxx/
+.externalNativeBuild/
+build-host/
+cmake-build-*/
+third_party/*/build/
+*.o
+*.a
+*.so
+*.dylib
+*.dSYM/
+
+# Secrets, Signing Keys & Cryptographic Material
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+*.age
+signing.properties
+keystore.properties
+google-services.json
+
+# Test Audio, Vault Data & AI Models (Never commit recordings or weights)
+*.pcm
+*.raw
+*.wav
+*.opus
+*.ogg
+*.evop
+*.enc
+*.db
+*.db-wal
+*.db-shm
+*.onnx
+*.gguf
+*.bin
+*.tar
+models/
+test_audio/
+vault_dump/
+
+# IDE & OS Artifacts
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
+*.swp
+*~
+
+# Explicitly track C/C++ header directories even if global ~/.gitignore ignores include/
+!include/
+!native-audio-engine/include/

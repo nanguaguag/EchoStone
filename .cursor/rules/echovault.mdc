@@ -1,0 +1,14 @@
+---
+description: EchoVault engineering rules and living-doc workflow (delegates to AGENTS.md)
+alwaysApply: true
+---
+
+# EchoVault Workspace Rules
+
+Follow `AGENTS.md` at the repository root as the single source of truth for architectural red lines, coding standards, dependency hygiene, and the mandatory 5-step task loop (`Orient -> Scope Check -> Implement -> Verify -> Handoff`).
+
+Key reminders:
+- Read `docs/PROGRESS.md`, `docs/ROADMAP.md`, `docs/DECISIONS.md`, and `docs/INTERFACES.md` before modifying code.
+- Never put business logic, heavy dependencies, or blocking work inside `:xposed-module`.
+- Keep `native-audio-engine/dsp` pure C++20 (no JNI) so Host PC CTest unit tests always run natively.
+- Keep all dependencies in `gradle/libs.versions.toml` using verified versions only.

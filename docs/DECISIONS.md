@@ -1,0 +1,68 @@
+# Architecture Decision Records (ADRs)
+
+> Do not reverse `ACCEPTED` decisions without explicit architectural justification and user confirmation. Decisions marked `PROPOSED` await Checkpoint 1 sign-off.
+
+---
+
+## ADR-001: BCR-Style `priv-app` + `InCallService` + `VOICE_CALL` for Cellular Recording
+* **Status**: `ACCEPTED`
+* **Context**: Recording both uplink and downlink cellular call audio reliably across Android 10–16 without relying on fragile OEM dialer UI/Accessibility hacks.
+* **Decision**: Mount `:app` in `/system/priv-app` via Magisk/KernelSU/APatch module, declare `privapp-permissions` (`CAPTURE_AUDIO_OUTPUT`, `CONTROL_INCALL_EXPERIENCE`), implement `android.telecom.InCallService` (`directBootAware="true"`), and capture `MediaRecorder.AudioSource.VOICE_CALL` (stereo preferred, mono fallback).
+* **Consequences**: Survives dialer app updates across AOSP/HyperOS/ColorOS/OneUI. Requires Root + system overlay mounting; OEM HAL quirks (e.g., VoLTE/VoWiFi handoff drops) are handled defensively without falling back to speakerphone loopback.
+
+## ADR-002: Android Build & Native Baseline (AGP 8.13.x / Kotlin 2.x / JDK 21 / NDK r28 / C++20)
+* **Status**: `ACCEPTED`
+* **Context**: Local machine has JDK 21 & JDK 26, Gradle 9.4.1 global, Android SDK up to API 37, and NDK 26/27/28. AGP 9.0 removes legacy `BaseExtension` APIs used by various Xposed/KSP plugins.
+* **Decision**: Pin Gradle Wrapper to `8.13`, `AGP 8.13.0`, `Kotlin 2.3.0`, `JDK 21` toolchain, `compileSdk = 36`, `targetSdk = 35`, `minSdk = 29`, `NDK 28.2.13676358`, `CMake 3.22.1+`, `C++20`, ABIs `arm64-v8a` + `x86_64`.
+* **Consequences**: Automatic 16KB ELF alignment via NDK r28 for Android 15/16 devices, predictable plugin compatibility, and zero interference from local JDK 26 default shims.
+
+## ADR-003: Two-Tier Direct Boot Storage (DE/CE) & Android 14–16 Boot-Start Mitigation
+* **Status**: `ACCEPTED`
+* **Context**: CE storage and CE Keystore keys are locked prior to first device unlock (`LOCKED_BOOT_COMPLETED`). Additionally, Android 14–16 (`targetSdk >= 34/35`) forbids launching `foregroundServiceType="microphone"` directly from `BOOT_COMPLETED`/`LOCKED_BOOT_COMPLETED`.
+* **Decision**:
+  1. Split storage strictly into `DE` (`de_files/config`, `de_files/staging`) and `CE` (`ce_files/vault/...`) managed by `StorageTierManager`. Migrate staging to CE on `USER_UNLOCKED`.
+  2. `EchoInCallService` activates directly during Direct Boot via Telecom binding (exempt from boot FGS ban).
+  3. `DirectBootReceiver` runs ambient FGS via `RecordingStartPolicy`, catching `ForegroundServiceStartNotAllowedException` gracefully on Android 14–16 and falling back to an actionable notification + Quick Settings tile (with optional Root `service.sh` integration later).
+* **Consequences**: Zero post-boot crash loops on Android 15/16 while guaranteeing call recording immediately after reboot before unlock.
+
+## ADR-004: Kernel-Verified Binder IPC via `ContentProvider` (`EchoBridgeProvider`)
+* **Status**: `ACCEPTED`
+* **Context**: `:app` is signed with our own key (mounted via Magisk), not the OEM ROM key, so custom `signature` permissions do not match `system_server`. Moreover, Android SELinux blocks `untrusted_app` (VoIP targets) from connecting to `priv_app` Unix sockets.
+* **Decision**: Expose an exported, `directBootAware="true"` `ContentProvider` (`EchoBridgeProvider`) whose `call()` method validates `Binder.getCallingUid() == Process.SYSTEM_UID` (for `system_server`) and returns typed AIDL Binders (`ISystemBridge`). V3 VoIP processes will acquire `IVoipStreamSink` (backed by `SharedMemory`/`ParcelFileDescriptor`) brokered via `system_server` or package-verified `call()`.
+* **Consequences**: Works across enforcing SELinux on Android 10–16 without custom SEPolicy patches, eliminates `system_server` ClassLoader pollution, and prevents forged SOS triggers from untrusted apps.
+
+## ADR-005: Xposed Framework API Selection — Standard Xposed API 82
+* **Status**: `ACCEPTED` *(Confirmed at Checkpoint 1)*
+* **Context**: Hooks must run inside `system_server` (V2 SOS) and VoIP apps (V3) across original LSPosed, LSPosed_mod, JingMatrix LSPosed, and ReLSPosed on Android 10–16.
+* **Decision**: Use **Standard Xposed API 82 (`de.robv.android.xposed:api:82`)** wrapped with tiny Kotlin inline helpers inside `:xposed-module`, rather than `YukiHook 1.5.x` (`yukihook-core` + `KavaRef` + `KSP`) or `libxposed` API 100+.
+* **Rationale**: API 82 works universally across every legacy and modern LSPosed fork, adds near-zero footprint inside `system_server`, avoids KSP/AGP friction, and can be swapped inside `:xposed-module` later without changing `:app` or AIDL contracts.
+
+## ADR-006: Packaging Topology — Single APK (`:xposed-module` Library)
+* **Status**: `ACCEPTED` *(Confirmed at Checkpoint 1)*
+* **Context**: `:app` (`com.melonhu.echovault`) must reside in `/system/priv-app/` via Magisk; `:xposed-module` must be enabled in LSPosed Manager.
+* **Decision**: Keep `:xposed-module` as a decoupled Gradle Android Library module compiled into the **single `:app` APK** (`com.melonhu.echovault`), while ensuring AI models (V2/V3) are stored externally in `ce_files/models/` rather than APK `assets/` so `/system/priv-app` APK remains lightweight (`< 20 MB`).
+* **Rationale**: Single install/update experience and zero cross-APK trust bootstrapping.
+
+## ADR-007: Static `libopus` in CMake & Pure C++20 Host PC DSP Testing
+* **Status**: `ACCEPTED`
+* **Context**: OEM `MediaCodec` Opus encoders vary wildly across ROMs and lack fine-grained VBR/DTX controls. Testing DSP/VAD/Opus on physical phones slows iteration.
+* **Decision**: Use statically compiled Xiph `libopus` (`third_party/opus` Git Submodule primary; host `pkg-config opus` / optional `FetchContent` / stub fallback). Isolate pure C++20 DSP logic into `echovault_dsp` (zero JNI headers) tested by `echovault_host_tests` via CTest on macOS/Linux Host PCs.
+* **Consequences**: Deterministic audio compression across all Android ROMs and sub-second host unit test feedback for HPF, EnergyGate, RingBuffer, and OggOpus muxing.
+
+## ADR-008: RFC 7845 OggOpus (`.opus`) Segment Format for V1 Hot Storage
+* **Status**: `ACCEPTED`
+* **Context**: Raw `libopus` packets lack frame boundaries, sample rate headers, seeking, and player compatibility.
+* **Decision**: Wrap Opus frames in standard RFC 7845 OggOpus (`.opus`) pages directly in C++ (`OggOpusMuxer`). In V2/V3, encryption wraps `.opus` segments without inventing an incompatible custom audio codec format.
+* **Consequences**: Every V1 recording can be inspected directly on PC/Android players and fed straight into `sherpa-onnx` in V2.
+
+## ADR-009: V1 Scope Quarantine & Silero VAD Placement
+* **Status**: `ACCEPTED`
+* **Context**: Initial design listed `Silero VAD` inside V1 KPIs while placing `sherpa-onnx` in V2. Adding ONNX Runtime or `sherpa-onnx` in V1 skeleton would bloat the APK and violate V1 scope quarantine.
+* **Decision**: In V1, define a clean C++ `IVadDetector` interface in `echovault_dsp` backed initially by `EnergyVadFallback` (L1 HPF + L2 RMS/ZCR + hangover). Keep `sherpa-onnx`, `llama.cpp`, `SQLCipher`, `sqlite-vec`, and S3/WebDAV out of V1 builds. Optionally evaluate ultra-light C VAD (`libfvad`) or introduce `Silero VAD` cleanly at the V1→V2 boundary once `sherpa-onnx`/ONNX lands.
+* **Consequences**: Keeps V1 fast, minimal, low-power, and free of premature heavy native dependencies.
+
+## ADR-010: Global Material 3 UI Standard (`Compose BOM` + M3 `1.4.x` + Dynamic Color)
+* **Status**: `ACCEPTED` *(Confirmed at Checkpoint 1)*
+* **Context**: User mandated the latest Material 3 as the global UI standard across all screens and diagnostic surfaces.
+* **Decision**: Use Jetpack Compose BOM `2025.12.00` (shipping Material 3 `1.4.x`, the latest M3 line compatible with `compileSdk 36` and `AGP 8.13.0`), `dynamicDarkColorScheme`/`dynamicLightColorScheme` on Android 12+ with cohesive tonal fallback palettes, Material 3 surface containers, and explicit `material-icons-extended`. Zero Material 2 (`androidx.compose.material`) dependencies allowed.
+* **Consequences**: Consistent modern Material 3 visual language from V1 debug console through V2/V3 timeline and health radar UIs.

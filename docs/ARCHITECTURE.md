@@ -1,0 +1,176 @@
+# EchoVault System Architecture (SSOT)
+
+* **Document Status**: Engineering Single Source of Truth (v1.1)
+* **Target Platform**: Android 10 – 16 (`API 29` – `API 36`) on rooted devices (`Magisk` / `KernelSU` / `APatch` + `LSPosed`)
+* **Core Paradigm**: `Privileged System Base (priv-app)` + `Real-Time Native Acoustic Engine (C++20 / NDK)` + `Minimal Scope Xposed Hooks (LSPosed)` + `Deferred Offline AI Pipeline (V2/V3)`
+
+---
+
+## 1. Android Build & Toolchain Baseline
+
+| Parameter | Baseline Setting | Rationale |
+| :--- | :--- | :--- |
+| **ApplicationId** | `com.melonhu.echovault` | Locked at Checkpoint 1; kept consistent with `privapp-permissions-echovault.xml`. |
+| **minSdk** | `29` (Android 10) | Required for `AudioPlaybackCapture` (V3), scoped DE/CE storage APIs, and modern `InCallService` + `VOICE_CALL` compatibility. |
+| **targetSdk** | `35` (Android 15) *(Recommended)* | Stable modern behavior baseline; avoids Android 16 strict enforcement surprises in V1 while honoring Android 15 FGS & 16KB rules. |
+| **compileSdk** | `36` (Android 16) | Compiles cleanly against latest Android 16 SDK headers installed locally (`android-36`). |
+| **AGP / Gradle Wrapper** | `AGP 8.13.0` / `Gradle 8.13` | Avoids AGP 9.0 DSL breaking changes (`BaseExtension` removal) against third-party Xposed/KSP plugins while supporting Kotlin 2.3. |
+| **Kotlin / JVM Toolchain** | `Kotlin 2.3.0`, **JDK 21** | Gradle toolchain pinned to JDK 21 to prevent local system JDK 26 shim incompatibility. |
+| **Global UI Standard** | **Latest Material 3** (`Compose BOM 2025.12.00` / `material3 1.4.x`) | Mandatory global UI standard with dynamic color (`Build.VERSION_CODES.S+`), M3 surface hierarchy, and zero Material 2 fallback. |
+| **NDK / SDK CMake** | `NDK 28.2.13676358` (r28) / `CMake 3.22.1+` | NDK r28 provides default 16KB ELF page-size alignment mandatory for Android 15/16 devices. |
+| **C++ Standard** | `C++20` (`-Wall -Wextra -Wpedantic`) | Enables `std::span`, concepts, clean RAII, and identical host/target compilation. |
+| **Target ABIs** | `arm64-v8a` (primary), `x86_64` (emulator) | Covers modern Android 10–16 rooted devices and local x86_64 emulator testing. |
+
+---
+
+## 2. Logical Architecture & Layer Separation
+
+```text
++======================================================================================+
+| :app (Kotlin / Jetpack Compose) — User Space & Orchestration                         |
+|  • V1 Debug Shell UI (Service status, permission diagnostics, toggles, redacted logs)|
+|  • AudioArbitrator (InCallService + AudioRecordingCallback + Media anti-pollution)    |
+|  • DirectBootReceiver & StorageTierManager (DE staging -> CE hot vault migration)    |
+|  • RetentionCleaner (30-day rolling hot vault pruning via WorkManager)               |
+|  • V2/V3 Abstract Ports: IAsrEngine, ILlmSummarizer, IHotVaultCrypto, IColdBackup    |
++======================================================================================+
+          | (JNI: DirectByteBuffer + opaque handle)      ^ (UID-verified Binder via Provider)
+          v                                              |
++---------------------------------------+  +-------------------------------------------+
+| :native-audio-engine (C++20 / NDK)    |  | :xposed-module (Standard Xposed API 82)   |
+|  [echovault_dsp] (Pure C++20, Host)   |  |  • SystemServerHook (V2: 5x power SOS;    |
+|   -> BiquadHpf (120Hz 2nd-order)      |  |    V1: safe identity & IPC ping shell)    |
+|   -> EnergyGate (RMS dBFS + ZCR)      |  |  • VoipAudioHook (V3: VoIP capture bypass;|
+|   -> RingBuffer (3–5s pre-roll PCM)   |  |    V1: empty scoped hook shell)           |
+|   -> IVadDetector (V1: EnergyFallback)|  |  STRICT RULE: Zero UI/DB/AI/blocking I/O  |
+|   -> IOpusEncoder (libopus + OggOpus) |  +-------------------------------------------+
+|  [echovault_jni] (Android JNI glue)   |
++---------------------------------------+
+          ^
+          | (Root Privilege Overlay)
++---------------------------------------+
+| magisk-module/ (Magisk/KSU/APatch)    |
+|  • /system/priv-app/EchoVault/        |
+|  • privapp-permissions-echovault.xml  |
+|  • (CAPTURE_AUDIO_OUTPUT, etc.)       |
++---------------------------------------+
+```
+
+---
+
+## 3. Direct Boot Storage Boundary (DE vs CE) & Boot-Start Policy
+
+### 3.1 Strict Two-Tier Storage Model
+
+Before the user unlocks the lockscreen after a reboot, Android restricts access to Credential Encrypted (CE) storage and CE-bound Keystore keys. EchoVault strictly isolates storage tiers:
+
+| Storage Tier | Context API | Path Layout | Contents | Lifecycle |
+| :--- | :--- | :--- | :--- | :--- |
+| **DE (Device Encrypted)** | `context.createDeviceProtectedStorageContext()` | `de_files/config/`<br>`de_files/staging/` | • Armed/whitelist preferences (no PII)<br>• Pre-unlock `.opus` staging segments | Accessible at `LOCKED_BOOT_COMPLETED`. Migrated & purged after `USER_UNLOCKED`. |
+| **CE (Credential Encrypted)** | `context.filesDir` (default CE context) | `ce_files/vault/audio/YYYY-MM-DD/`<br>`ce_files/vault/db/`<br>`ce_files/models/` | • 30-day rolling `.opus` segments<br>• Metadata DB (SQLite V1 → SQLCipher V2)<br>• Runtime downloaded AI weights (V2/V3) | Accessible ONLY when `UserManager.isUserUnlocked == true`. |
+
+**Hard Rule**: All `android:directBootAware="true"` components (`DirectBootReceiver`, `EchoInCallService`, `EchoKeepAliveService`, `EchoBridgeProvider`) MUST access `StorageTierManager` which blocks any CE read/write while locked. In V2, `de_files/staging/` segments are asymmetrically sealed with a local public key stored in DE so pre-unlock physical dumps cannot expose plaintext audio (private unsealing key stays CE-protected).
+
+### 3.2 Handling Android 14–16 `BOOT_COMPLETED` Microphone FGS Restrictions
+
+Starting with Android 14 and expanded in Android 15/16 (`targetSdk >= 34/35`), calling `startForegroundService()` with `foregroundServiceType="microphone"` directly from `LOCKED_BOOT_COMPLETED` or `BOOT_COMPLETED` throws `ForegroundServiceStartNotAllowedException` for non-exempt callers.
+
+EchoVault handles post-reboot resumption via two distinct paths:
+1. **Cellular Calls (`EchoInCallService`) — Always Active in Direct Boot**:
+   - Bound directly by system `Telecom` (`android.permission.BIND_INCALL_SERVICE`) when a call starts. System binding grants foreground microphone eligibility even before first unlock (proven BCR architecture).
+2. **24h Ambient Guardian (`EchoKeepAliveService`) — Graceful 3-Layer Recovery**:
+   - **Android 10–13 (or ROM-exempted `priv-app`)**: `DirectBootReceiver` starts ambient capture directly.
+   - **Android 14–16 Strict Enforcement**: `RecordingStartPolicy` catches `ForegroundServiceStartNotAllowedException` cleanly (zero crash loop) and posts a high-priority actionable notification (`"Tap to arm 24h Guardian after reboot"`) + Quick Settings `TileService`.
+   - **Optional Root Boot-Arming (`V1-11` / User Opt-In)**: Because EchoVault runs on Magisk/KernelSU/APatch, an optional `magisk-module/service.sh` or privileged `appops` exemption can initialize state/notifications cleanly without risking bootloop crashes.
+
+---
+
+## 4. Cross-Process & Cross-Boundary Communication
+
+### 4.1 `:app` (Kotlin) ↔ `:native-audio-engine` (C++20 JNI)
+
+- **State Ownership**: Zero global mutable state in C++. Kotlin owns an opaque `jlong` native pointer (`EchoAudioEngine*`) created by `nativeCreate` and freed by `nativeDestroy`.
+- **Audio Ingress**: Kotlin reads large batches from `AudioRecord` (`500ms–1000ms` buffer = e.g., `25 x 20ms` frames @ 16kHz) into a pre-allocated direct `ByteBuffer` and calls `nativeProcessPcm(handle, directBuffer, sampleCount, timestampMs)`.
+- **Thread Pinning**: When processing in dedicated native worker mode or JNI worker loop, C++ optionally applies `sched_setaffinity` to energy-efficient LITTLE cores (read from `/sys/devices/system/cpu/cpu*/cpu_capacity` or `cpufreq/cpuinfo_max_freq`).
+- **Audio Egress**: C++ writes finalized RFC 7845 OggOpus `.opus` segments directly to the POSIX directory/file path opened in the active DE/CE tier (or via `ParcelFileDescriptor` FD), returning lightweight `SegmentEvent` structs to Kotlin via `nativePollEvents`.
+
+### 4.2 `:xposed-module` (`system_server` / VoIP Apps) ↔ `:app` (`priv-app`)
+
+**Problem**:
+1. EchoVault is signed with the developer/user key and mounted in `/system/priv-app` via Magisk, NOT signed with the OEM platform key — so `signature` permissions do NOT match `system_server`.
+2. Android SELinux `neverallow` rules block `untrusted_app` (e.g., WeChat) from connecting to `priv_app` Unix sockets.
+
+**Solution: Kernel-Verified Binder IPC via `EchoBridgeProvider` (`ContentProvider.call`)**:
+- `:app` exposes an exported, `directBootAware="true"` `ContentProvider` (`com.melonhu.echovault.bridge`).
+- **`system_server` (`UID 1000`) → `:app` (V1/V2)**:
+  - `system_server` bypasses Android 11+ `<queries>` visibility restrictions automatically.
+  - Hook calls `contentResolver.call(BRIDGE_URI, "acquire_system_bridge", ...)`.
+  - `EchoBridgeProvider` enforces `Binder.getCallingUid() == Process.SYSTEM_UID` (kernel-verified, unforgeable).
+  - Returns an `ISystemBridge` AIDL `IBinder` supporting `oneway` asynchronous notifications (V1: ping/diagnostics; V2: 5x-power SOS trigger).
+- **VoIP App → `:app` (V3 Stub Only)**:
+  - `system_server` hook acts as a zero-overhead Binder Broker (or `EchoBridgeProvider` validates target VoIP package + session nonce) to hand over an `IVoipStreamSink` Binder carrying a `SharedMemory` (`ashmem`) / `ParcelFileDescriptor` pipe.
+- **Anti-Pollution Guarantee**: `:xposed-module` contains ONLY thin Xposed hook entrypoints and AIDL client stubs. Zero Compose, Room, Coroutines bloat, or AI dependencies enter `system_server`.
+
+---
+
+## 5. NDK `libopus` Strategy & Host PC DSP Testing
+
+### 5.1 Dual-Target CMake Architecture (`native-audio-engine/CMakeLists.txt`)
+
+`native-audio-engine` cleanly separates platform-agnostic DSP from Android JNI:
+1. **`echovault_dsp` (`STATIC` library)**:
+   - Pure C++20. **Zero** `#include <jni.h>`, `<android/log.h>`, or Android NDK symbols.
+   - Contains `BiquadHpf`, `EnergyGate`, `RingBuffer`, `OggOpusMuxer`, `IVadDetector`, `IOpusEncoder`, `AudioPipeline`.
+2. **`echovault_jni` (`SHARED` library, `if(ANDROID)`)**:
+   - Links `echovault_dsp`, Android `log`, and `opus`.
+   - Enforces 16KB page-size alignment (`NDK r28` default + explicit linker check).
+3. **`echovault_host_tests` (`EXECUTABLE`, `if(NOT ANDROID AND ECHOVAULT_BUILD_TESTS)`)**:
+   - Built natively on macOS/Linux Host PCs with `cmake` + `ninja` + `clang++` and executed via `ctest --output-on-failure`.
+   - Validates HPF 120Hz pocket-rumble rejection, RMS/ZCR gating & hangover, RingBuffer 3–5s pre-roll continuity, OggOpus CRC/header framing, and Opus encode/decode round-trip without touching a phone.
+
+### 5.2 `libopus` Resolution Order
+
+CMake resolves `opus` deterministically without breaking offline workflows:
+1. **Git Submodule (Primary for Release & Android NDK)**: `third_party/opus` pinned to Xiph release tag (`v1.5.2` or `v1.6.1`), built statically via `add_subdirectory` (`OPUS_BUILD_PROGRAMS=OFF`, `OPUS_BUILD_TESTING=OFF`).
+2. **Host System Library (Fast Host PC Dev)**: When `NOT ANDROID` and `ECHOVAULT_USE_SYSTEM_OPUS=ON`, discovers Homebrew/system `opus` via `pkg-config` (verified `opus 1.6.1` installed on host).
+3. **CMake `FetchContent` (Optional On-Demand)**: When `ECHOVAULT_FETCH_OPUS=ON`, pulls pinned `xiph/opus` tag.
+4. **Stub Fallback (`ECHOVAULT_ENABLE_OPUS=OFF`)**: Compiles `StubOpusEncoder` implementing `IOpusEncoder` so Stage 3 skeleton & DSP tests compile offline before `third_party/opus` is initialized.
+
+---
+
+## 6. Real-Time Audio Pipeline, Concurrency & Anti-Pollution
+
+### 6.1 Frame Processing & Low-Power Scheduling
+
+* **Capture Specification**:
+  * Ambient mic: `16,000 Hz`, `Mono (1 ch)`, `PCM_16BIT` (`32 KB/s` raw).
+  * Cellular `VOICE_CALL`: `16,000 Hz` (with HAL fallback rate detection), `Stereo (2 ch)` uplink/downlink separation when supported, falling back cleanly to `Mono (1 ch)`.
+* **Large-Buffer Burst Processing**:
+  * `AudioRecord` configures a `500ms–1000ms` hardware/ring read buffer to reduce AP wakeups from `50 Hz` to `1–2 Hz`.
+  * Each burst (`8,000`–`16,000` samples) is sliced inside C++ into **`20ms` (`320`-sample)** DSP/Opus frames on a LITTLE-core-pinned loop.
+* **3-Stage Filter Funnel**:
+  * **L1 — `BiquadHpf`**: 2nd-order Butterworth high-pass filter (`fc = 120 Hz`, `Q = 0.7071`) attenuating pocket fabric friction and wind rumble (`>24 dB` attenuation below `30 Hz`).
+  * **L2 — `EnergyGate` + Optional `WebRTC VAD`**: Scalar RMS dBFS threshold + Zero-Crossing Rate (ZCR) check + configurable hangover window (`~800ms`), optionally augmented by pure-C lightweight `WebRTC VAD (libfvad)` without heavy neural runtime overhead.
+  * **L3 — `IVadDetector` + `RingBuffer` / RAM Flashback**: Pre-roll circular buffer retains **3–5 seconds** of recent HPF-cleaned PCM; in optional **RAM-Only Flashback (Dashcam) Mode**, up to **30 minutes (~5.3 MiB @ 24kbps)** of compressed Opus frames reside exclusively in RAM (zero disk writes) until explicitly persisted (e.g., via LSPosed double-tap Volume-Down).
+* **Encoding & Container**:
+  * `libopus` (`OPUS_APPLICATION_VOIP`, `VBR=ON`, `DTX=ON`, `16–32 kbps` dynamic target) muxed into standard **RFC 7845 OggOpus (`.opus`)** segments (immediately inspectable and `sherpa-onnx`-compatible in V2).
+
+### 6.2 Audio Source Priority & Anti-Pollution State Machine (`AudioArbitrator`)
+
+1. **`CELLULAR_VOICE_CALL`** *(Highest Priority)*: Triggered by `EchoInCallService` (`onCallAdded` / `ACTIVE` state). Pauses ambient mic and records `AudioSource.VOICE_CALL`.
+2. **`VOIP_BYPASS`** *(V3 Placeholder)*: Triggered by hooked VoIP process signaling active voice/video call.
+3. **`EXTERNAL_APP_BACKOFF`**: Driven by `AudioManager.AudioRecordingCallback`. When camera, WeChat voice message, recorder, or game opens microphone, EchoVault yields the mic immediately and resumes within **`<= 150ms`** after release callback.
+4. **`MEDIA_PLAYBACK_SUPPRESSED`**: Monitors `AudioManager.isMusicActive()` + connected `AudioDeviceInfo` outputs + **foreground app context anchor**. Distinguishes entertainment playback (e.g., Douyin/Bilibili -> pause) from meeting playback (e.g., Tencent Meeting/Zoom -> allow & record).
+5. **`AMBIENT_GUARDIAN`** *(Default Idle-Active)*: Continuous low-power ambient capture routed via built-in mic (or optional Bluetooth SCO/BLE mic in V3).
+
+---
+
+## 7. V1 Strict Scope vs. V2/V3 Extension Boundaries
+
+| Capability | V1 Scope (Implemented in V1 Roadmap) | V2 / V3 Scope (Interface Placeholder Only in V1) |
+| :--- | :--- | :--- |
+| **Privilege & Packaging** | Magisk/KernelSU/APatch `priv-app` module, `privapp-permissions` (`CAPTURE_AUDIO_OUTPUT`, `CAPTURE_AUDIO_HOTWORD`, `CONTROL_INCALL_EXPERIENCE`), Direct Boot DE/CE manager | Optional MIUI Millet / ColorOS Hans / `OomAdjuster` hook tuning |
+| **Audio Capture & DSP** | `AudioRecord` large buffer, `InCallService` (`VOICE_CALL` + redacted peer metadata), `AudioRecordingCallback` backoff, speaker/app-aware anti-pollution, `BiquadHpf`, `EnergyGate`, `RingBuffer`, `libopus` OggOpus, 30-day cleaner | Optional `WebRTC VAD` L2 / `Silero VAD` L3 (`IVadDetector` impl), 30m ~5.3 MB RAM flashback, context anchors (`fgPkg`/`BT`/`Wi-Fi`), VoIP hook bypass |
+| **Xposed Hooks** | Module manifest, `EchoBridgeProvider` UID-verified IPC, `SystemServerHook` (`OomAdjuster` / SOS / Vol-Down shells) & `VoipAudioHook` shells | V2: 5x power SOS, Vol-Down RAM flashback flush, privacy dot & optional `OomAdjuster`; V3: WeChat/TG audio hook |
+| **Storage & Security** | Unencrypted DE/CE `.opus` segments (`0700` app-private) + SQLite metadata index + 30-day rolling prune | V2: `SQLCipher` + `FTS5` + ARMv8 `AES-256-GCM` hot chunks + 15m shredder; V3: Permanent local text/byte-offset index + chunked seekable cold archive (`HTTP Range` on-demand playback, X25519 one-way / TEE-escrowed dual modes) |
+| **AI & UI Layer** | Compose Material 3 V1 diagnostics shell + `IAsrEngine`, `ILlmSummarizer`, `IVadDetector` ports only | V2: `sherpa-onnx` (`SenseVoice`), WeChat-style speaker-diarized chat-bubble timeline UI; V3: `CAM++`, `CED/Zipformer`, `KWS`, `llama.cpp`/`MNN` 3B LLM in isolated `:ai` process |

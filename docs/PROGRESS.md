@@ -1,0 +1,47 @@
+# EchoVault Session Handoff & Progress Log (`PROGRESS.md`)
+
+---
+
+## Current Status
+
+* **Active Phase**: V1 Foundation (`V1-00`, `V1-01` Completed; v1.2 Architecture Patches Applied)
+* **Next Single Focus Task**: **`V1-02`** — Deepen `BiquadHpf` (120Hz) & `EnergyGate` (RMS/ZCR + optional `WebRTC VAD` L2 evaluation) with expanded frequency-sweep & noisy-pocket Host CTest assertions (`native-audio-engine`)
+* **Repository VCS**: Git initialized with `third_party/opus` submodule pinned at `v1.6.1`.
+
+---
+
+## Completed Milestones
+
+### `V1-01` & Architecture Patch `v1.2` (`2026-12-12`)
+* **6 Architecture Patches Applied & Synced** across [初步系统架构与功能设计文档.md](../初步系统架构与功能设计文档.md), [ARCHITECTURE.md](ARCHITECTURE.md), [INTERFACES.md](INTERFACES.md), [privapp-permissions-echovault.xml](../magisk-module/system/etc/permissions/privapp-permissions-echovault.xml), [AndroidManifest.xml](../app/src/main/AndroidManifest.xml), and [SystemServerHook.kt](../xposed-module/src/main/kotlin/com/echovault/xposed/SystemServerHook.kt):
+  1. Added `android.permission.CAPTURE_AUDIO_HOTWORD` and optional `OomAdjuster` hook placeholder.
+  2. Added `WebRTC VAD` L2 augmentation option, redacted cellular peer number metadata (`peer_number_hash`, `peer_display_redacted`), and ARMv8 hardware-accelerated `AES-256-GCM` hot chunk encryption spec.
+  3. Defined 30-min (~5.3 MB @ 24kbps) RAM-only Flashback mode (zero disk writes) flushed via LSPosed double-tap Volume-Down.
+  4. Added context anchors (`foreground_app_pkg`, `bt_device_name`, `wifi_ssid`, `cell_id`) for multi-dimensional search & Douyin vs. Tencent Meeting anti-pollution discrimination.
+  5. Upgraded to permanent local text/byte-offset index + seekable chunked encrypted cold archive with `HTTP Range` on-demand decryption (dual security tiers: One-Way Public Key Vault vs. TEE-Escrowed Quick Playback).
+  6. Defined speaker-diarized WeChat-style chat-bubble timeline UI as the primary conversation/dispute playback interface.
+* **`V1-01` — Static `libopus` & RFC 7845 `OggOpusMuxer`**:
+  * Added `third_party/opus` Git Submodule pinned at Xiph `v1.6.1` (`22244de`) with `CMAKE_POSITION_INDEPENDENT_CODE ON` and `-O2` optimization.
+  * Implemented [ogg_opus_muxer.hpp](../native-audio-engine/include/echovault/ogg_opus_muxer.hpp) / [ogg_opus_muxer.cpp](../native-audio-engine/src/ogg_opus_muxer.cpp) (RFC 3533 CRC-32 `0x04C11DB7`, `OpusHead`, `OpusTags`, 48kHz granule tracking, `EOS` sealing) and wired `.opus` segment writing into [audio_pipeline.cpp](../native-audio-engine/src/audio_pipeline.cpp).
+  * Added full `.opus` binary demux + `opus_decode()` round-trip test in [dsp_pipeline_tests.cpp](../native-audio-engine/tests/dsp_pipeline_tests.cpp).
+
+### `V1-00` — Stage 3 Monorepo Skeleton & Smoke Verification (`2026-12-12`)
+* Locked `com.melonhu.echovault`, `Gradle 8.13`, `AGP 8.13.0`, `Kotlin 2.3.0`, `JDK 21`, `NDK 28.2.13676358`, `Material 3` global UI, and Standard Xposed API 82.
+
+---
+
+## Known Gaps & Next Focus Notes
+
+1. **Device Testing**:
+   * No ADB device connected; on-device verification awaits physical hardware.
+2. **Java Shim Note**:
+   * Shell `java` shim resolves to JDK 26 while `JAVA_HOME` points to OpenJDK `21.0.10`; run `./gradlew` with `JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10`.
+
+---
+
+## Verified Commands (`V1-01` Post-Final-Edit)
+
+* `sh -n magisk-module/customize.sh` → Exit 0
+* `cmake -S native-audio-engine -B build-host -G Ninja && cmake --build build-host && ctest --test-dir build-host --output-on-failure --verbose` → `1/1 Test #1: echovault_dsp_host_tests` PASSED (`ECHOVAULT_HAS_OPUS=1`, `third_party/opus` `v1.6.1`)
+* `JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10 ./gradlew :xposed-module:compileDebugKotlin :app:testDebugUnitTest :app:packageMagiskModule --no-daemon` → `BUILD SUCCESSFUL` (NDK `arm64-v8a` & `x86_64` static `libopus` compiled, 5/5 JVM tests passed, Magisk ZIP built)
+* `llvm-readelf -l .../arm64-v8a/libechovault_jni.so` → `Align 0x4000` (16KB page-size aligned)

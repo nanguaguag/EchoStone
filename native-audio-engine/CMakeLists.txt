@@ -1,0 +1,141 @@
+cmake_minimum_required(VERSION 3.22.1)
+project(echovault_native LANGUAGES CXX C)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+
+if(ANDROID)
+    option(ECHOVAULT_BUILD_TESTS "Build host unit tests" OFF)
+else()
+    option(ECHOVAULT_BUILD_TESTS "Build host unit tests" ON)
+endif()
+
+option(ECHOVAULT_USE_SYSTEM_OPUS "Use system libopus via pkg-config on host" ON)
+option(ECHOVAULT_REQUIRE_OPUS "Fail configuration if libopus cannot be resolved" OFF)
+
+set(ECHOVAULT_HAS_OPUS 0)
+set(ECHOVAULT_OPUS_TARGET "")
+
+set(OPUS_SUBMODULE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/opus")
+if(EXISTS "${OPUS_SUBMODULE_DIR}/CMakeLists.txt")
+    set(OPUS_BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)
+    set(OPUS_BUILD_TESTING OFF CACHE BOOL "" FORCE)
+    set(OPUS_BUILD_SHARED_LIBRARY OFF CACHE BOOL "" FORCE)
+    set(OPUS_INSTALL_PKG_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
+    set(OPUS_INSTALL_CMAKE_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
+    # Prevent Opus CMakeLists from registering unbuilt test_opus_* CTest targets via BUILD_TESTING.
+    set(_ev_saved_build_testing "${BUILD_TESTING}")
+    set(BUILD_TESTING OFF)
+    add_subdirectory("${OPUS_SUBMODULE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/opus-build" EXCLUDE_FROM_ALL)
+    set(BUILD_TESTING "${_ev_saved_build_testing}")
+    # Keep libopus performant and silence its unoptimized-build pragma even in Android Debug APKs.
+    target_compile_options(opus PRIVATE -O2)
+    set(ECHOVAULT_HAS_OPUS 1)
+    set(ECHOVAULT_OPUS_TARGET opus)
+    message(STATUS "EchoVault: Using third_party/opus submodule")
+elseif(NOT ANDROID AND ECHOVAULT_USE_SYSTEM_OPUS)
+    find_package(PkgConfig QUIET)
+    if(PkgConfig_FOUND)
+        pkg_check_modules(OPUS QUIET IMPORTED_TARGET opus)
+        if(OPUS_FOUND)
+            set(ECHOVAULT_HAS_OPUS 1)
+            set(ECHOVAULT_OPUS_TARGET PkgConfig::OPUS)
+            message(STATUS "EchoVault: Using host system libopus (${OPUS_VERSION})")
+        endif()
+    endif()
+endif()
+
+if(NOT ECHOVAULT_HAS_OPUS AND ECHOVAULT_REQUIRE_OPUS)
+    message(FATAL_ERROR "EchoVault: libopus is required (initialize third_party/opus or install system opus).")
+elseif(NOT ECHOVAULT_HAS_OPUS)
+    message(STATUS "EchoVault: libopus not bundled yet; building with StubOpusEncoder behind IOpusEncoder")
+endif()
+
+add_library(echovault_dsp STATIC
+    src/biquad_hpf.cpp
+    src/energy_gate.cpp
+    src/ring_buffer.cpp
+    src/opus_encoder.cpp
+    src/ogg_opus_muxer.cpp
+    src/audio_pipeline.cpp
+)
+
+target_include_directories(echovault_dsp
+    PUBLIC
+        "${CMAKE_CURRENT_SOURCE_DIR}/include"
+)
+
+target_compile_definitions(echovault_dsp
+    PUBLIC
+        ECHOVAULT_HAS_OPUS=${ECHOVAULT_HAS_OPUS}
+)
+
+target_compile_options(echovault_dsp
+    PRIVATE
+        -Wall
+        -Wextra
+        -Wpedantic
+        $<$<NOT:$<BOOL:${ANDROID}>>:-Werror>
+)
+
+if(ECHOVAULT_HAS_OPUS)
+    target_link_libraries(echovault_dsp PRIVATE ${ECHOVAULT_OPUS_TARGET})
+endif()
+
+if(ANDROID)
+    find_library(ANDROID_LOG_LIB log REQUIRED)
+
+    add_library(echovault_jni SHARED
+        jni/jni_bridge.cpp
+        jni/cpu_affinity.cpp
+    )
+
+    target_link_libraries(echovault_jni
+        PRIVATE
+            echovault_dsp
+            ${ANDROID_LOG_LIB}
+    )
+
+    target_compile_options(echovault_jni
+        PRIVATE
+            -Wall
+            -Wextra
+            -Wpedantic
+            -fvisibility=hidden
+    )
+
+    # Ensure 16KB ELF page-size compatibility on Android 15/16 devices
+    target_link_options(echovault_jni
+        PRIVATE
+            "-Wl,-z,max-page-size=16384"
+    )
+endif()
+
+if(NOT ANDROID AND ECHOVAULT_BUILD_TESTS)
+    enable_testing()
+
+    add_executable(echovault_host_tests
+        tests/dsp_pipeline_tests.cpp
+    )
+
+    target_link_libraries(echovault_host_tests
+        PRIVATE
+            echovault_dsp
+    )
+
+    if(ECHOVAULT_HAS_OPUS)
+        target_link_libraries(echovault_host_tests PRIVATE ${ECHOVAULT_OPUS_TARGET})
+    endif()
+
+    target_compile_options(echovault_host_tests
+        PRIVATE
+            -Wall
+            -Wextra
+            -Wpedantic
+            -Werror
+    )
+
+    add_test(NAME echovault_dsp_host_tests COMMAND echovault_host_tests)
+endif()

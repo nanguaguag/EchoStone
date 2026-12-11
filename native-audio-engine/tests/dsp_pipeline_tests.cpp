@@ -1,0 +1,293 @@
+#include "echovault/audio_pipeline.hpp"
+#include "echovault/biquad_hpf.hpp"
+#include "echovault/energy_gate.hpp"
+#include "echovault/ogg_opus_muxer.hpp"
+#include "echovault/ring_buffer.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <numbers>
+#include <vector>
+
+#if ECHOVAULT_HAS_OPUS
+#include <opus.h>
+#endif
+
+namespace {
+
+int g_failures = 0;
+
+#define EV_CHECK(cond, msg)                                                      \
+    do {                                                                         \
+        if (!(cond)) {                                                           \
+            std::fprintf(stderr, "[FAIL] %s:%d: %s\n", __FILE__, __LINE__, msg); \
+            ++g_failures;                                                        \
+        }                                                                        \
+    } while (0)
+
+double measure_rms(const std::vector<int16_t>& buf) {
+    if (buf.empty()) return 0.0;
+    double sum_sq = 0.0;
+    for (int16_t s : buf) {
+        const double x = static_cast<double>(s);
+        sum_sq += x * x;
+    }
+    return std::sqrt(sum_sq / static_cast<double>(buf.size()));
+}
+
+std::vector<int16_t> generate_sine(double freq_hz, int sample_rate_hz, int duration_ms, double amp) {
+    const std::size_t n = static_cast<std::size_t>((sample_rate_hz / 1000) * duration_ms);
+    std::vector<int16_t> out(n, 0);
+    for (std::size_t i = 0; i < n; ++i) {
+        const double t = static_cast<double>(i) / static_cast<double>(sample_rate_hz);
+        out[i] = static_cast<int16_t>(
+            std::lround(amp * std::sin(2.0 * std::numbers::pi * freq_hz * t)));
+    }
+    return out;
+}
+
+uint32_t read_le32(const uint8_t* p) {
+    return static_cast<uint32_t>(p[0]) |
+           (static_cast<uint32_t>(p[1]) << 8U) |
+           (static_cast<uint32_t>(p[2]) << 16U) |
+           (static_cast<uint32_t>(p[3]) << 24U);
+}
+
+uint64_t read_le64(const uint8_t* p) {
+    uint64_t v = 0;
+    for (int i = 0; i < 8; ++i) {
+        v |= (static_cast<uint64_t>(p[i]) << (i * 8));
+    }
+    return v;
+}
+
+void test_biquad_hpf_attenuates_pocket_rumble() {
+    echovault::BiquadHpf hpf;
+    hpf.configure(16000, 120.0f);
+
+    auto low_rumble = generate_sine(30.0, 16000, 500, 12000.0);
+    const double raw_low_rms = measure_rms(low_rumble);
+    hpf.process_in_place(low_rumble, 1);
+    const double filtered_low_rms = measure_rms(low_rumble);
+
+    const double low_atten_db = 20.0 * std::log10(raw_low_rms / std::max(filtered_low_rms, 1.0));
+    EV_CHECK(low_atten_db > 15.0, "30Hz pocket rumble must attenuate by >15 dB");
+
+    hpf.reset();
+    auto speech_band = generate_sine(1000.0, 16000, 500, 12000.0);
+    const double raw_hi_rms = measure_rms(speech_band);
+    hpf.process_in_place(speech_band, 1);
+    const double filtered_hi_rms = measure_rms(speech_band);
+    const double pass_loss_db = 20.0 * std::log10(raw_hi_rms / std::max(filtered_hi_rms, 1.0));
+    EV_CHECK(pass_loss_db < 1.0, "1kHz voice band must pass with <1 dB loss");
+}
+
+void test_energy_gate_and_hangover() {
+    echovault::EnergyGate gate;
+    gate.configure(-40.0f, 20, 60);  // 3 frames hangover
+
+    std::vector<int16_t> silence(320, 0);
+    EV_CHECK(!gate.evaluate(silence).gate_open, "Initial silence keeps gate closed");
+
+    auto tone = generate_sine(1000.0, 16000, 20, 8000.0);
+    EV_CHECK(gate.evaluate(tone).gate_open, "Loud frame opens gate");
+
+    EV_CHECK(gate.evaluate(silence).gate_open, "Hangover frame 1 stays open");
+    EV_CHECK(gate.evaluate(silence).gate_open, "Hangover frame 2 stays open");
+    EV_CHECK(gate.evaluate(silence).gate_open, "Hangover frame 3 stays open");
+    EV_CHECK(!gate.evaluate(silence).gate_open, "Gate closes after hangover expires");
+}
+
+void test_ring_buffer_chronological_wrap() {
+    echovault::PcmRingBuffer rb(5);
+    const int16_t chunk1[] = {1, 2, 3};
+    const int16_t chunk2[] = {4, 5, 6, 7};
+    rb.push(chunk1);
+    rb.push(chunk2);
+
+    EV_CHECK(rb.size() == 5, "RingBuffer retains capacity count after wrap");
+    int16_t out[5]{};
+    const std::size_t n = rb.read_chronological(out);
+    EV_CHECK(n == 5, "read_chronological returns 5 samples");
+    EV_CHECK(out[0] == 3 && out[1] == 4 && out[2] == 5 && out[3] == 6 && out[4] == 7,
+             "RingBuffer preserves chronological order after overwrite");
+}
+
+void test_pipeline_burst_and_preroll_encoding() {
+    echovault::PipelineConfig cfg{};
+    cfg.sample_rate_hz = 16000;
+    cfg.channels = 1;
+    cfg.frame_ms = 20;
+    cfg.bitrate_bps = 24000;
+    cfg.pre_roll_seconds = 1;  // 50 frames pre-roll
+    cfg.hangover_ms = 200;
+
+    echovault::AudioPipeline pipeline;
+    EV_CHECK(pipeline.init(cfg), "AudioPipeline::init succeeds");
+
+    // Feed 500ms silence burst (25 frames) -> gated out into ring buffer
+    std::vector<int16_t> silence_burst(8000, 0);
+    EV_CHECK(pipeline.process_pcm(silence_burst, 1000) == 0, "Silence burst processes cleanly");
+
+    auto stats_after_silence = pipeline.stats();
+    EV_CHECK(stats_after_silence.frames_processed == 25, "25 frames processed in 500ms burst");
+    EV_CHECK(stats_after_silence.frames_gated_out == 25, "All silence frames gated out");
+    EV_CHECK(stats_after_silence.frames_encoded == 0, "Zero frames encoded on silence");
+
+    // Feed 500ms speech tone (25 frames) -> flushes 25 pre-roll + 25 active = 50 encoded frames
+    auto speech_burst = generate_sine(800.0, 16000, 500, 9000.0);
+    EV_CHECK(pipeline.process_pcm(speech_burst, 1500) == 0, "Speech burst processes cleanly");
+
+    auto stats_after_speech = pipeline.stats();
+    EV_CHECK(stats_after_speech.recording_active, "Pipeline enters recording_active on speech");
+    EV_CHECK(stats_after_speech.frames_encoded == 50,
+             "Encoded frames include 25 pre-roll frames + 25 active speech frames");
+    EV_CHECK(stats_after_speech.bytes_encoded > 0, "Opus encoder produced non-zero payload");
+    EV_CHECK(pipeline.flush_segment() == 0, "flush_segment succeeds");
+}
+
+void test_ogg_opus_muxer_1s_roundtrip() {
+#if ECHOVAULT_HAS_OPUS
+    const std::filesystem::path temp_dir =
+        std::filesystem::temp_directory_path() / "echovault_ogg_opus_test";
+    std::filesystem::remove_all(temp_dir);
+    std::filesystem::create_directories(temp_dir);
+
+    echovault::PipelineConfig cfg{};
+    cfg.sample_rate_hz = 16000;
+    cfg.channels = 1;
+    cfg.frame_ms = 20;
+    cfg.bitrate_bps = 24000;
+    cfg.pre_roll_seconds = 0;  // Exact 1s = 50 frames for granule math check
+    cfg.hangover_ms = 200;
+    cfg.output_dir = temp_dir.string();
+    cfg.source_tag = "amb";
+
+    echovault::AudioPipeline pipeline;
+    EV_CHECK(pipeline.init(cfg), "AudioPipeline::init with output_dir succeeds");
+
+    auto speech_1s = generate_sine(1000.0, 16000, 1000, 10000.0);
+    EV_CHECK(pipeline.process_pcm(speech_1s, 1797123456123LL) == 0, "1s speech processes cleanly");
+    EV_CHECK(pipeline.flush_segment() == 0, "flush_segment seals OggOpus file");
+
+    const auto stats = pipeline.stats();
+    EV_CHECK(stats.segments_written == 1, "Exactly 1 .opus segment written");
+    EV_CHECK(!pipeline.last_segment_path().empty(), "last_segment_path populated");
+
+    std::ifstream in(pipeline.last_segment_path(), std::ios::binary);
+    EV_CHECK(in.good(), "Generated .opus file is readable");
+    std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    EV_CHECK(bytes.size() > 100, "Generated .opus file contains valid audio payload");
+
+    // Demux all Ogg pages and verify CRC-32, OpusHead, OpusTags, EOS, and libopus decode
+    std::size_t pos = 0;
+    int page_index = 0;
+    bool saw_eos = false;
+    uint64_t final_granule = 0;
+    std::vector<std::vector<uint8_t>> opus_packets;
+
+    while (pos + 27 <= bytes.size()) {
+        EV_CHECK(std::memcmp(bytes.data() + pos, "OggS", 4) == 0, "OggS page magic present");
+        const uint8_t flags = bytes[pos + 5];
+        const uint64_t granule = read_le64(bytes.data() + pos + 6);
+        const uint32_t expected_crc = read_le32(bytes.data() + pos + 22);
+        const uint8_t seg_count = bytes[pos + 26];
+        EV_CHECK(pos + 27 + seg_count <= bytes.size(), "Page lacing table within bounds");
+
+        std::size_t body_len = 0;
+        for (uint8_t s = 0; s < seg_count; ++s) {
+            body_len += bytes[pos + 27 + s];
+        }
+        const std::size_t page_len = 27 + seg_count + body_len;
+        EV_CHECK(pos + page_len <= bytes.size(), "Page payload within bounds");
+
+        // Verify RFC 3533 CRC-32 with CRC bytes zeroed
+        std::vector<uint8_t> page_copy(bytes.begin() + static_cast<std::ptrdiff_t>(pos),
+                                       bytes.begin() + static_cast<std::ptrdiff_t>(pos + page_len));
+        std::memset(page_copy.data() + 22, 0, 4);
+        const uint32_t actual_crc = echovault::OggOpusMuxer::compute_ogg_crc32(page_copy);
+        EV_CHECK(actual_crc == expected_crc, "Ogg page CRC-32 matches RFC 3533");
+
+        const uint8_t* body = bytes.data() + pos + 27 + seg_count;
+        if (page_index == 0) {
+            EV_CHECK((flags & 0x02U) != 0, "Page 0 has BOS flag");
+            EV_CHECK(body_len == 19 && std::memcmp(body, "OpusHead", 8) == 0, "OpusHead magic valid");
+            EV_CHECK(body[8] == 1 && body[9] == 1, "OpusHead version=1 channels=1");
+            EV_CHECK(read_le32(body + 12) == 16000U, "OpusHead input sample rate=16000");
+        } else if (page_index == 1) {
+            EV_CHECK(body_len >= 16 && std::memcmp(body, "OpusTags", 8) == 0, "OpusTags magic valid");
+        } else {
+            // Reassemble packet boundaries from Ogg lacing table
+            std::size_t pkt_off = 0;
+            std::vector<uint8_t> current_pkt;
+            for (uint8_t s = 0; s < seg_count; ++s) {
+                const uint8_t lace = bytes[pos + 27 + s];
+                current_pkt.insert(current_pkt.end(), body + pkt_off, body + pkt_off + lace);
+                pkt_off += lace;
+                if (lace < 255) {
+                    opus_packets.push_back(std::move(current_pkt));
+                    current_pkt.clear();
+                }
+            }
+        }
+
+        if ((flags & 0x04U) != 0) {
+            saw_eos = true;
+            final_granule = granule;
+        }
+        pos += page_len;
+        ++page_index;
+    }
+
+    EV_CHECK(pos == bytes.size(), "Consumed exact byte length of .opus file");
+    EV_CHECK(saw_eos, "Final Ogg page carries EOS flag");
+    EV_CHECK(final_granule == 48000ULL, "1s of 16kHz frames maps to 48000 granule samples at 48kHz");
+    EV_CHECK(opus_packets.size() == 50, "Extracted 50 Opus audio packets for 1s audio");
+
+    int dec_err = OPUS_OK;
+    OpusDecoder* decoder = opus_decoder_create(16000, 1, &dec_err);
+    EV_CHECK(dec_err == OPUS_OK && decoder != nullptr, "OpusDecoder created");
+
+    std::vector<int16_t> decoded_pcm;
+    std::vector<int16_t> frame_out(320, 0);
+    for (const auto& pkt : opus_packets) {
+        const int decoded_samples = opus_decode(
+            decoder,
+            pkt.data(),
+            static_cast<opus_int32>(pkt.size()),
+            frame_out.data(),
+            320,
+            0);
+        EV_CHECK(decoded_samples == 320, "Every Opus packet decodes cleanly to 320 samples");
+        decoded_pcm.insert(decoded_pcm.end(), frame_out.begin(), frame_out.begin() + decoded_samples);
+    }
+    opus_decoder_destroy(decoder);
+
+    const double decoded_rms = measure_rms(decoded_pcm);
+    EV_CHECK(decoded_rms > 3000.0, "Decoded round-trip PCM preserves 1kHz signal energy");
+    std::filesystem::remove_all(temp_dir);
+#else
+    EV_CHECK(false, "ECHOVAULT_HAS_OPUS must be 1 for V1-01 round-trip test");
+#endif
+}
+
+}  // namespace
+
+int main() {
+    test_biquad_hpf_attenuates_pocket_rumble();
+    test_energy_gate_and_hangover();
+    test_ring_buffer_chronological_wrap();
+    test_pipeline_burst_and_preroll_encoding();
+    test_ogg_opus_muxer_1s_roundtrip();
+
+    if (g_failures > 0) {
+        std::fprintf(stderr, "EchoVault host DSP tests FAILED (%d failures)\n", g_failures);
+        return 1;
+    }
+    std::printf("EchoVault host DSP tests PASSED (ECHOVAULT_HAS_OPUS=%d)\n", ECHOVAULT_HAS_OPUS);
+    return 0;
+}

@@ -1,0 +1,225 @@
+# EchoVault Module Contracts & Interfaces (`INTERFACES.md`)
+
+> Binding boundary definitions across `:app`, `:native-audio-engine`, and `:xposed-module`.
+
+---
+
+## 1. `:app` ↔ `:native-audio-engine` (JNI & Native Memory Contract)
+
+### 1.1 Kotlin Native Bridge (`com.melonhu.echovault.audio.nativeengine.NativeAudioEngine`)
+
+```kotlin
+package com.melonhu.echovault.audio.nativeengine
+
+import java.nio.ByteBuffer
+
+internal object NativeAudioEngine {
+    external fun nativeCreate(
+        sampleRateHz: Int,
+        channels: Int,
+        bitrateBps: Int,
+        hpfCutoffHz: Float,
+        energyThresholdDbfs: Float,
+        preRollSeconds: Int,
+        outputDir: String,
+        sourceTag: String
+    ): Long
+
+    /**
+     * Processes PCM16 interleaved samples stored in a DirectByteBuffer.
+     * @param handle Opaque native pointer returned by nativeCreate.
+     * @param pcmBuffer DirectByteBuffer holding little-endian int16_t PCM frames.
+     * @param byteLength Valid byte count starting at offset 0 (must be divisible by 2 * channels).
+     * @param timestampMs Wall-clock epoch milliseconds for the start of this chunk.
+     * @return 0 on success, negative error code on failure.
+     */
+    external fun nativeProcessPcmDirect(
+        handle: Long,
+        pcmBuffer: ByteBuffer,
+        byteLength: Int,
+        timestampMs: Long
+    ): Int
+
+    /**
+     * Flushes active segment (if recording) to disk and seals the OggOpus stream.
+     */
+    external fun nativeFlushSegment(handle: Long): Int
+
+    /**
+     * Updates runtime source/mode tag (e.g., "ambient", "call", "paused_media") without reallocating DSP.
+     */
+    external fun nativeSetMode(handle: Long, sourceTag: String, bitrateBps: Int): Int
+
+    /**
+     * Pins current processing thread to energy-efficient LITTLE cores when available.
+     */
+    external fun nativePinToLittleCores(): Boolean
+
+    /**
+     * Destroys native pipeline, flushes pending OggOpus trailer, and frees memory.
+     */
+    external fun nativeDestroy(handle: Long)
+}
+```
+
+### 1.2 Memory Ownership & Real-Time Safety Rules
+* **Zero Global State**: Every call takes `jlong handle` pointing to `echovault::AudioPipeline`.
+* **Buffer Ownership**: Kotlin allocates and retains ownership of `DirectByteBuffer`; C++ reads `GetDirectBufferAddress()` synchronously within `nativeProcessPcmDirect()` and NEVER caches the raw pointer across calls.
+* **Hot-Path Allocation Ban**: `AudioPipeline::process()` uses pre-allocated `RingBuffer`, fixed `20ms` (`320` samples/ch @ 16kHz) scratch frames, and pre-sized Opus output packets (`max 4000 bytes`).
+
+---
+
+## 2. Pure C++20 DSP Interfaces (`native-audio-engine/include/echovault/`)
+
+```cpp
+namespace echovault {
+
+struct PipelineConfig {
+    int sample_rate_hz = 16000;
+    int channels = 1;            // 1 = ambient mono, 2 = VOICE_CALL stereo
+    int frame_ms = 20;           // 320 samples/ch @ 16kHz
+    int bitrate_bps = 24000;     // 16000..32000 VBR
+    float hpf_cutoff_hz = 120.0f;
+    float energy_threshold_dbfs = -42.0f;
+    int pre_roll_seconds = 3;
+    int hangover_ms = 1200;
+    std::string output_dir;
+    std::string source_tag = "ambient";
+};
+
+class IVadDetector {
+public:
+    virtual ~IVadDetector() = default;
+    virtual bool is_speech(std::span<const int16_t> frame_pcm, int sample_rate_hz) noexcept = 0;
+    virtual void reset() noexcept = 0;
+};
+
+class IOpusEncoder {
+public:
+    virtual ~IOpusEncoder() = default;
+    virtual bool init(int sample_rate_hz, int channels, int bitrate_bps) = 0;
+    virtual int encode_frame(std::span<const int16_t> pcm_frame,
+                             std::span<uint8_t> out_packet) noexcept = 0;
+    virtual bool set_bitrate(int bitrate_bps) noexcept = 0;
+    virtual int lookahead_samples() const noexcept = 0;
+};
+
+} // namespace echovault
+```
+
+---
+
+## 3. Audio Segment Storage Layout & Naming Contract
+
+### 3.1 File Paths & Naming
+* **DE Staging (Pre-Unlock)**:
+  `de_files/staging/<YYYYMMDD_HHmmss_SSS>_<source>_<seq>.opus`
+* **CE Hot Vault (Unlocked, 30-day rolling)**:
+  `ce_files/vault/audio/<YYYY-MM-DD>/<HHmmss_SSS>_<source>_<seq>.opus`
+
+Where `<source>` is one of:
+* `amb` — Ambient microphone
+* `call` — Cellular `VOICE_CALL`
+* `voip` — VoIP bypass (V3)
+* `bt` — External Bluetooth mic (V3)
+
+### 3.2 Container Format
+* **V1**: Standard **RFC 7845 OggOpus** (`OpusHead` + `OpusTags` + audio Ogg pages, 20ms frames, `OPUS_APPLICATION_VOIP`, VBR + DTX).
+* **V2/V3 Encryption Wrapper**: Local hot chunks encrypted via ARMv8-accelerated `AES-256-GCM` (`.opus.enc`); Cold storage uses chunked seekable encrypted daily archives supporting `HTTP Range` byte-offset decryption (dual security tiers: one-way X25519 `age` public key OR TEE/StrongBox-escrowed key).
+
+---
+
+## 4. Local Metadata Database Schema Draft (V1 SQLite → V2 SQLCipher + FTS5)
+
+> V1 creates plain SQLite in CE storage (`ce_files/vault/db/echovault.db`); V2 migrates cleanly to SQLCipher + FTS5 + `sqlite-vec` without altering core column names.
+
+```sql
+CREATE TABLE IF NOT EXISTS audio_segments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    segment_uuid TEXT NOT NULL UNIQUE,
+    relative_path TEXT NOT NULL,          -- e.g. "2026-12-12/003411_120_amb_0001.opus"
+    storage_tier TEXT NOT NULL,           -- 'DE_STAGING' | 'CE_HOT'
+    source_type TEXT NOT NULL,            -- 'amb' | 'call' | 'voip' | 'bt'
+    start_epoch_ms INTEGER NOT NULL,
+    duration_ms INTEGER NOT NULL,
+    sample_rate_hz INTEGER NOT NULL,
+    channels INTEGER NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    sha256_hex TEXT,                      -- populated on segment close (optional V1, mandatory V2 TSA)
+    peer_number_hash TEXT,                -- SHA-256 salted hash of call number (never log plaintext!)
+    peer_display_redacted TEXT,           -- redacted/masked peer label & call direction ('IN'|'OUT')
+    foreground_app_pkg TEXT,              -- context anchor: foreground package name
+    bt_device_name TEXT,                  -- context anchor: active Bluetooth audio/SCO device
+    wifi_ssid TEXT,                       -- context anchor: connected Wi-Fi SSID (hashed or user-opted)
+    cell_id TEXT,                         -- context anchor: coarse cellular tower ID
+    cold_archive_key TEXT,                -- V3: remote S3/WebDAV object key
+    cold_byte_offset INTEGER,             -- V3: chunk byte offset for HTTP Range playback
+    cold_byte_length INTEGER,             -- V3: chunk byte length for HTTP Range playback
+    flags INTEGER NOT NULL DEFAULT 0,     -- bitmask: 1=media_suppressed, 2=pinned, 4=shredded, 8=ram_flashback
+    asr_status INTEGER NOT NULL DEFAULT 0 -- 0=pending, 1=done, 2=skipped (used in V2)
+);
+
+CREATE INDEX IF NOT EXISTS idx_segments_start_ms ON audio_segments(start_epoch_ms);
+CREATE INDEX IF NOT EXISTS idx_segments_tier ON audio_segments(storage_tier);
+```
+
+---
+
+## 5. `:xposed-module` ↔ `:app` IPC Protocol
+
+### 5.1 Provider Endpoint
+* Authority: `${applicationId}.bridge` (`com.melonhu.echovault.bridge`)
+* Manifest flags: `android:exported="true"`, `android:directBootAware="true"`
+* Access verification inside `EchoBridgeProvider.call()`:
+  * `acquire_system_bridge`: Requires `Binder.getCallingUid() == Process.SYSTEM_UID` (1000).
+  * `acquire_voip_sink` *(V3)*: Requires whitelisted VoIP package + broker verification.
+
+### 5.2 AIDL Contract (`ISystemBridge.aidl`)
+
+```aidl
+package com.echovault.ipc;
+
+interface ISystemBridge {
+    /**
+     * Health check from system_server Xposed hook.
+     */
+    oneway void onHookHeartbeat(int xposedApiVersion, long bootTimeMs);
+
+    /**
+     * Dispatched asynchronously off PhoneWindowManager.interceptKeyBeforeQueueing (V2).
+     * V1 implements the receiver stub and structured event logging only.
+     */
+    oneway void onSilentSosTriggered(long triggerEpochMs, int pressCount);
+
+    /**
+     * Queries whether EchoVault is currently recording (for privacy indicator policy in V2).
+     */
+    boolean isGuardianActive();
+}
+```
+
+---
+
+## 6. V2 / V3 Kotlin Abstract Placeholder Ports (In V1 `:app`)
+
+V1 includes interfaces ONLY (with no-op / stub DI bindings) so V1 compiles cleanly with zero heavy AI/crypto/sync dependencies:
+
+```kotlin
+package com.melonhu.echovault.core.ports
+
+interface AsrEnginePort {
+    suspend fun transcribeSegment(opusFilePath: String): Result<Unit>
+}
+
+interface LlmSummarizerPort {
+    suspend fun summarizeDay(dateIso: String): Result<String>
+}
+
+interface HotVaultCryptoPort {
+    suspend fun sealDeSegment(plainPath: String, sealedPath: String): Result<Unit>
+}
+
+interface ColdBackupPort {
+    suspend fun archiveDay(dateIso: String): Result<Unit>
+}
+```
