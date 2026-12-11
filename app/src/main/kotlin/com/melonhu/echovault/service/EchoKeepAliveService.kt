@@ -5,7 +5,10 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.media.AudioManager
 import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -16,6 +19,8 @@ import com.melonhu.echovault.audio.CaptureResult
 import com.melonhu.echovault.audio.CaptureSourceMode
 import com.melonhu.echovault.audio.ContextAnchorProvider
 import com.melonhu.echovault.audio.EchoRuntimeCoordinator
+import com.melonhu.echovault.audio.MediaPollutionMonitor
+import com.melonhu.echovault.audio.MicConcurrencyMonitor
 import com.melonhu.echovault.audio.NativeCaptureSink
 import com.melonhu.echovault.audio.PcmCaptureLoop
 import com.melonhu.echovault.audio.PcmCaptureSource
@@ -32,11 +37,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import java.util.concurrent.Executors
 
@@ -47,6 +53,7 @@ class EchoKeepAliveService : Service() {
     }.asCoroutineDispatcher()
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var modeJob: Job? = null
+    private var policyJob: Job? = null
     private var captureJob: Job? = null
     private var source: PcmCaptureSource? = null
 
@@ -71,6 +78,7 @@ class EchoKeepAliveService : Service() {
                 if (mode != CaptureSourceMode.AMBIENT_GUARDIAN) microphone.interruptRead()
             }
         }
+        policyJob = serviceScope.launch { monitorAudioPolicy() }
         captureJob = serviceScope.launch(audioDispatcher) { captureAmbient(microphone) }
     }
 
@@ -90,10 +98,12 @@ class EchoKeepAliveService : Service() {
         EchoRuntimeCoordinator.arbitrator.updateSignals { it.copy(guardianEnabled = false) }
         captureJob?.cancel()
         modeJob?.cancel()
+        policyJob?.cancel()
         serviceScope.launch {
             try {
                 source?.interruptRead()
                 captureJob?.join()
+                policyJob?.join()
             } finally {
                 audioDispatcher.close()
                 serviceScope.cancel()
@@ -103,9 +113,27 @@ class EchoKeepAliveService : Service() {
         super.onDestroy()
     }
 
+    private suspend fun monitorAudioPolicy() = coroutineScope {
+        val audio = getSystemService(AudioManager::class.java) ?: return@coroutineScope
+        val callbacks = HandlerThread("EchoVault-AudioPolicy").apply { start() }
+        val handler = Handler(callbacks.looper)
+        val arbitrator = EchoRuntimeCoordinator.arbitrator
+        try {
+            coroutineScope {
+                launch { MicConcurrencyMonitor(audio, handler, arbitrator).monitor() }
+                launch { MediaPollutionMonitor(this@EchoKeepAliveService, audio, handler, arbitrator).monitor() }
+            }
+        } catch (_: SecurityException) {
+            EchoRuntimeCoordinator.recordEvent("Policy", "Audio policy monitoring unavailable")
+        } finally {
+            callbacks.quitSafely()
+        }
+        Unit
+    }
+
     private suspend fun captureAmbient(microphone: PcmCaptureSource) {
         val storage = StorageTierManager.create(this)
-        val contextAnchors = ContextAnchorProvider(this)
+        val contextAnchors = ContextAnchorProvider(this) { EchoRuntimeCoordinator.foregroundPackage.value }
         val loop = PcmCaptureLoop(SAMPLE_RATE_HZ, CHANNELS)
         val ambientMode = CaptureSourceMode.AMBIENT_GUARDIAN
         val activeMode = EchoRuntimeCoordinator.arbitrator.activeMode
@@ -143,7 +171,7 @@ class EchoKeepAliveService : Service() {
                 retryMs = 1000L
             } else {
                 EchoRuntimeCoordinator.recordEvent("Capture", "Ambient capture retry (${result.name})")
-                delay(retryMs)
+                withTimeoutOrNull(retryMs) { activeMode.first { it != ambientMode } }
                 retryMs = (retryMs * 2).coerceAtMost(30000L)
             }
         }

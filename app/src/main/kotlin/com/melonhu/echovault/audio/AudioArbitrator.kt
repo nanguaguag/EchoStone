@@ -34,6 +34,7 @@ internal class AudioArbitrator {
     val signals: StateFlow<ArbitrationSignals> = _signals.asStateFlow()
     val activeMode: StateFlow<CaptureSourceMode> = _activeMode.asStateFlow()
 
+    @Synchronized
     fun updateSignals(transform: (ArbitrationSignals) -> ArbitrationSignals): CaptureSourceMode {
         val updated = transform(_signals.value)
         _signals.value = updated

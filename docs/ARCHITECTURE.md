@@ -166,8 +166,8 @@ CMake resolves `opus` deterministically without breaking offline workflows:
 
 1. **`CELLULAR_VOICE_CALL`** *(Highest Priority)*: Triggered by `EchoInCallService` (`onCallAdded` / `ACTIVE` state). Pauses ambient mic and records `AudioSource.VOICE_CALL`.
 2. **`VOIP_BYPASS`** *(V3 Placeholder)*: Triggered by hooked VoIP process signaling active voice/video call.
-3. **`EXTERNAL_APP_BACKOFF`**: Driven by `AudioManager.AudioRecordingCallback`. When camera, WeChat voice message, recorder, or game opens microphone, EchoVault yields the mic immediately and resumes within **`<= 150ms`** after release callback.
-4. **`MEDIA_PLAYBACK_SUPPRESSED`**: Monitors `AudioManager.isMusicActive()` + connected `AudioDeviceInfo` outputs + **foreground app context anchor**. Distinguishes entertainment playback (e.g., Douyin/Bilibili -> pause) from meeting playback (e.g., Tencent Meeting/Zoom -> allow & record).
+3. **`EXTERNAL_APP_BACKOFF`**: `AudioManager.AudioRecordingCallback` filters EchoVault's own session IDs and interrupts ambient capture on external activity. A 120 ms debounce follows the last release callback, with a device validation target of **150 ms** to resume. A renewed claim cancels the pending resume.
+4. **`MEDIA_PLAYBACK_SUPPRESSED`**: Playback and output-device callbacks refresh `AudioManager.isMusicActive()` and headset presence. If the user grants Usage Access, the foreground package can exempt allowlisted meeting apps. Speaker playback from entertainment or an unknown app suppresses ambient capture. Connected headset output bypasses speaker suppression.
 5. **`AMBIENT_GUARDIAN`** *(Default Idle-Active)*: Continuous low-power ambient capture routed via built-in mic (or optional Bluetooth SCO/BLE mic in V3).
 
 ---

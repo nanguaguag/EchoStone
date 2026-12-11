@@ -4,13 +4,20 @@
 
 ## Current Status
 
-* **Active Phase**: V1 Foundation (`V1-00`–`V1-07` implementation complete)
-* **Next Single Focus Task**: **`V1-08`** — External mic concurrency and playback arbitration.
+* **Active Phase**: V1 Foundation (`V1-00`–`V1-08` implementation complete)
+* **Next Single Focus Task**: **`V1-09`** — `InCallService` cellular VOICE_CALL recording.
 * **Repository VCS**: Git initialized with `third_party/opus` submodule pinned at `v1.6.1`.
 
 ---
 
 ## Completed Milestones
+
+### `V1-08` (`2026-12-12`)
+
+* Added recording-session filtering, a cancellable 120 ms resume debounce, and dedicated callback handling. Concurrent signal updates use the same arbiter lock.
+* Added media and output-device callbacks, headset bypass, and a meetings allowlist driven by optional Android Usage Access.
+* `JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10 ./gradlew :app:compileDebugKotlin :xposed-module:compileDebugKotlin :app:testDebugUnitTest --rerun :app:assembleDebug :app:packageMagiskModule --no-daemon` → `BUILD SUCCESSFUL`, 19/19 JVM tests passed. Virtual time covered canceled release and resume at 120 ms. OEM callback-to-mic latency remains a device check.
+* `sh -n magisk-module/customize.sh` → exit 0. Magisk ZIP integrity and APK ELF `0x4000` alignment verified on both ABIs.
 
 ### `V1-07` (`2026-12-12`)
 

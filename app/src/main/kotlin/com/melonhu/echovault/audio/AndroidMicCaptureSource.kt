@@ -33,6 +33,7 @@ internal class AndroidMicCaptureSource(private val audioSources: IntArray) : Pcm
                 attempt = AudioRecord.Builder().setAudioSource(audioSource).setAudioFormat(format)
                     .setBufferSizeInBytes(maxOf(bufferBytes, minimum)).build()
                 if (attempt.state == AudioRecord.STATE_INITIALIZED) {
+                    EchoRuntimeCoordinator.rememberRecordingSession(attempt.audioSessionId)
                     attempt.startRecording()
                     if (attempt.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
                         record = attempt

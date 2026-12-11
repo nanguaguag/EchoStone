@@ -4,6 +4,7 @@
 
     <!-- Core audio capture -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
 
     <!-- Privileged priv-app permissions (granted via privapp-permissions-echovault.xml) -->
     <uses-permission

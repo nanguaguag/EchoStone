@@ -32,6 +32,11 @@ internal object EchoRuntimeCoordinator {
     private val _ambientMicOpen = MutableStateFlow(false)
     val ambientMicOpen: StateFlow<Boolean> = _ambientMicOpen.asStateFlow()
 
+    private val _foregroundPackage = MutableStateFlow<String?>(null)
+    val foregroundPackage: StateFlow<String?> = _foregroundPackage.asStateFlow()
+
+    private val recordingSessions = MutableStateFlow<List<Int>>(emptyList())
+
     private val _nativeLoaded = MutableStateFlow(false)
     val nativeLoaded: StateFlow<Boolean> = _nativeLoaded.asStateFlow()
 
@@ -48,6 +53,16 @@ internal object EchoRuntimeCoordinator {
     fun setAmbientMicOpen(open: Boolean) {
         _ambientMicOpen.value = open
     }
+
+    fun setForegroundPackage(packageName: String?) {
+        _foregroundPackage.value = packageName
+    }
+
+    fun rememberRecordingSession(sessionId: Int) {
+        if (sessionId > 0) recordingSessions.update { (listOf(sessionId) + it.filterNot { id -> id == sessionId }).take(64) }
+    }
+
+    fun ownsRecordingSession(sessionId: Int): Boolean = sessionId in recordingSessions.value
 
     fun setNativeStatus(loaded: Boolean, littleCoresPinned: Boolean?) {
         _nativeLoaded.value = loaded
