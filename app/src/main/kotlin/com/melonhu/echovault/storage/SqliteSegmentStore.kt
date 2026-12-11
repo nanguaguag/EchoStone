@@ -103,6 +103,14 @@ internal class SqliteSegmentStore(context: Context, private val storage: Storage
                 cursor.getLong(0)
             }
 
+    fun vaultTotals(): Pair<Long, Long> = readable().rawQuery(
+        "SELECT count(*), coalesce(sum(size_bytes), 0) FROM $TABLE WHERE storage_tier = ?",
+        arrayOf(StorageTier.CE_HOT_VAULT.storageKey)
+    ).use { cursor ->
+        check(cursor.moveToFirst())
+        cursor.getLong(0) to cursor.getLong(1)
+    }
+
     override fun setFlags(id: Long, flags: Int): Boolean =
         writable().update(TABLE, ContentValues().apply { put("flags", flags) }, "id = ?", arrayOf(id.toString())) == 1
 

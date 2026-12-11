@@ -3,6 +3,7 @@ package com.melonhu.echovault.audio
 import android.content.Context
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.os.Build
 
 internal data class CaptureContext(
     val foregroundAppPkg: String? = null,
@@ -23,7 +24,7 @@ internal class ContextAnchorProvider(
             audio?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)?.firstOrNull { device ->
                 device.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
                     device.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
-                    device.type == AudioDeviceInfo.TYPE_BLE_HEADSET
+                    (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && device.type == AudioDeviceInfo.TYPE_BLE_HEADSET)
             }?.productName?.toString()
         } catch (_: SecurityException) {
             null

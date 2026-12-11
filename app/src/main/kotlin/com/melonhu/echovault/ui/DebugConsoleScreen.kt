@@ -1,26 +1,18 @@
 package com.melonhu.echovault.ui
 
+import android.text.format.Formatter
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.GraphicEq
-import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Security
-import androidx.compose.material.icons.outlined.Shield
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CenterAlignedTopAppBar
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -31,360 +23,260 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.melonhu.echovault.audio.CaptureSourceMode
-import com.melonhu.echovault.audio.DiagnosticEvent
+import com.melonhu.echovault.storage.SegmentRecord
+import com.melonhu.echovault.storage.StorageTier
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+private val segmentDate = DateTimeFormatter.ofPattern("MMM d, HH:mm").withZone(ZoneId.systemDefault())
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DebugConsoleScreen(
+internal fun DebugConsoleScreen(
     state: DiagnosticsUiState,
     onToggleGuardian: (Boolean) -> Unit,
     onToggleSpeakerAntiPollution: (Boolean) -> Unit,
     onRunNativeSmoke: () -> Unit,
+    onRunRamFreeze: () -> Unit,
     onRequestPermissions: () -> Unit,
+    onOpenUsageAccess: () -> Unit,
     onRefresh: () -> Unit
 ) {
     Scaffold(
         topBar = {
-            CenterAlignedTopAppBar(
-                title = {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            text = "EchoVault",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = "V1 Acoustic Core Shell",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                },
+            TopAppBar(
+                title = { Text("EchoVault") },
                 actions = {
                     IconButton(onClick = onRefresh) {
-                        Icon(
-                            imageVector = Icons.Outlined.Refresh,
-                            contentDescription = "Refresh diagnostics"
-                        )
+                        Icon(Icons.Outlined.Refresh, contentDescription = "Refresh diagnostics")
                     }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface
-                )
+                }
             )
         }
-    ) { innerPadding ->
+    ) { padding ->
         LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 8.dp, bottom = 24.dp)
         ) {
-            item {
-                Spacer(modifier = Modifier.height(4.dp))
-                GuardianControlCard(
-                    state = state,
-                    onToggleGuardian = onToggleGuardian,
-                    onRunNativeSmoke = onRunNativeSmoke
-                )
-            }
-
-            item {
-                PrivilegeDiagnosticsCard(
-                    state = state,
-                    onRequestPermissions = onRequestPermissions
-                )
-            }
-
-            item {
-                PolicyAndFuturePortsCard(
-                    state = state,
-                    onToggleSpeakerAntiPollution = onToggleSpeakerAntiPollution
-                )
-            }
-
-            item {
-                Text(
-                    text = "Redacted Event Feed",
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.padding(top = 4.dp)
-                )
-            }
-
-            if (state.events.isEmpty()) {
-                item {
+            item { CaptureControls(state, onToggleGuardian, onToggleSpeakerAntiPollution) }
+            item { NativeStats(state, onRunNativeSmoke, onRunRamFreeze) }
+            item { StorageSummary(state) }
+            items(state.vault.recentSegments, key = { it.segmentUuid }) { SegmentCard(it) }
+            item { PrivilegeAudit(state, onRequestPermissions, onOpenUsageAccess) }
+            if (state.events.isNotEmpty()) {
+                item { Text("Runtime events", style = MaterialTheme.typography.titleMedium) }
+                items(state.events) { event ->
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        shape = MaterialTheme.shapes.medium,
+                        shape = MaterialTheme.shapes.small,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(
-                            text = "No runtime events recorded yet.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(16.dp)
-                        )
+                        Row(
+                            Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text(event.timestampText, style = MaterialTheme.typography.labelMedium)
+                            Text("${event.source} · ${event.message}", style = MaterialTheme.typography.bodyMedium)
+                        }
                     }
                 }
-            } else {
-                items(state.events) { event ->
-                    EventRow(event = event)
-                }
             }
-
-            item { Spacer(modifier = Modifier.height(24.dp)) }
         }
     }
 }
 
 @Composable
-private fun GuardianControlCard(
+private fun CaptureControls(
     state: DiagnosticsUiState,
     onToggleGuardian: (Boolean) -> Unit,
-    onRunNativeSmoke: () -> Unit
-) {
-    ElevatedCard(
-        colors = CardDefaults.elevatedCardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-        ),
-        shape = MaterialTheme.shapes.large,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier.padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Shield,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                    Column {
-                        Text(
-                            text = "24h Acoustic Guardian",
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        Text(
-                            text = "Mode: ${modeLabel(state.activeMode)}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-                Switch(
-                    checked = state.serviceRunning,
-                    onCheckedChange = onToggleGuardian
-                )
-            }
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                AssistChip(
-                    onClick = {},
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Outlined.GraphicEq,
-                            contentDescription = null
-                        )
-                    },
-                    label = {
-                        Text(
-                            text = if (state.nativeLoaded) "JNI Ready" else "JNI Standby",
-                            style = MaterialTheme.typography.labelMedium
-                        )
-                    }
-                )
-                AssistChip(
-                    onClick = {},
-                    label = {
-                        Text(
-                            text = "Tier: ${state.privileges.storageTier.name}",
-                            style = MaterialTheme.typography.labelMedium
-                        )
-                    }
-                )
-            }
-
-            FilledTonalButton(
-                onClick = onRunNativeSmoke,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("Run C++20 JNI Smoke Test")
-            }
-        }
-    }
-}
-
-@Composable
-private fun PrivilegeDiagnosticsCard(
-    state: DiagnosticsUiState,
-    onRequestPermissions: () -> Unit
-) {
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-        ),
-        shape = MaterialTheme.shapes.medium,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Security,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.secondary
-                )
-                Text(
-                    text = "Privileges & Native Status",
-                    style = MaterialTheme.typography.titleMedium
-                )
-            }
-
-            StatusLine("RECORD_AUDIO", state.privileges.recordAudioGranted)
-            StatusLine("CAPTURE_AUDIO_OUTPUT (priv-app)", state.privileges.captureAudioOutputGranted)
-            StatusLine("CONTROL_INCALL_EXPERIENCE", state.privileges.controlInCallGranted)
-            StatusLine("POST_NOTIFICATIONS", state.privileges.notificationsGranted)
-            StatusLine("LITTLE Core Affinity", state.littleCoresPinned == true)
-
-            if (!state.privileges.recordAudioGranted || !state.privileges.notificationsGranted) {
-                Spacer(modifier = Modifier.height(4.dp))
-                FilledTonalButton(
-                    onClick = onRequestPermissions,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Mic,
-                        contentDescription = null,
-                        modifier = Modifier.padding(end = 8.dp)
-                    )
-                    Text("Grant Runtime Permissions")
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun PolicyAndFuturePortsCard(
-    state: DiagnosticsUiState,
     onToggleSpeakerAntiPollution: (Boolean) -> Unit
 ) {
     Card(
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-        ),
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.extraLarge,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+    ) {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Ambient Guardian", style = MaterialTheme.typography.titleMedium)
+                    Text(modeLabel(state.activeMode), style = MaterialTheme.typography.headlineSmall)
+                }
+                Switch(
+                    checked = state.serviceRunning,
+                    onCheckedChange = onToggleGuardian,
+                    modifier = Modifier.semantics { contentDescription = "Ambient Guardian" }
+                )
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.18f))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Speaker anti-pollution", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                Switch(
+                    checked = state.speakerAntiPollutionEnabled,
+                    onCheckedChange = onToggleSpeakerAntiPollution,
+                    modifier = Modifier.semantics { contentDescription = "Speaker anti-pollution" }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun NativeStats(state: DiagnosticsUiState, onOpusWrite: () -> Unit, onRamFreeze: () -> Unit) {
+    val context = LocalContext.current
+    DiagnosticCard("Native DSP") {
+        val stats = state.nativeMetrics
+        LabelValue("JNI", if (state.nativeLoaded) "Ready" else "Standby")
+        LabelValue("Processed frames", stats.framesProcessed.toString())
+        LabelValue("Gated frames", stats.framesGated.toString())
+        LabelValue("Encoded frames", stats.framesEncoded.toString())
+        LabelValue("Encoded audio", Formatter.formatFileSize(context, stats.bytesEncoded))
+        LabelValue("Segments sealed", stats.segmentsWritten.toString())
+        HorizontalDivider()
+        FilledTonalButton(
+            onClick = onOpusWrite,
+            enabled = !state.nativeCheckRunning,
+            modifier = Modifier.fillMaxWidth()
+        ) { Text("Test Opus write") }
+        FilledTonalButton(
+            onClick = onRamFreeze,
+            enabled = !state.nativeCheckRunning,
+            modifier = Modifier.fillMaxWidth()
+        ) { Text("Test RAM freeze") }
+        if (state.nativeCheckRunning) {
+            Text("Running native check", style = MaterialTheme.typography.bodyMedium)
+        } else {
+            state.nativeCheckResult?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+        }
+    }
+}
+
+@Composable
+private fun StorageSummary(state: DiagnosticsUiState) {
+    val context = LocalContext.current
+    val vault = state.vault
+    val unlocked = state.privileges.storageTier == StorageTier.CE_HOT_VAULT
+    DiagnosticCard(if (unlocked) "Audio vault" else "Device staging") {
+        if (vault.available) {
+            LabelValue("Segments", vault.segments.toString())
+            LabelValue("Audio size", Formatter.formatFileSize(context, vault.bytes))
+            if (vault.recentSegments.isEmpty()) {
+                Text(if (unlocked) "No indexed segments yet" else "The index opens after unlock")
+            }
+        } else {
+            Text("Vault metrics unavailable")
+        }
+    }
+}
+
+@Composable
+private fun SegmentCard(segment: SegmentRecord) {
+    val source = when (segment.sourceType) {
+        "amb" -> "Ambient"
+        "call" -> "Cellular call"
+        else -> segment.sourceType
+    }
+    val time = segmentDate.format(Instant.ofEpochMilli(segment.startEpochMs))
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = MaterialTheme.shapes.medium,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Speaker Anti-Pollution",
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    Text(
-                        text = "Pause ambient capture when speaker media plays without headset",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Switch(
-                    checked = state.speakerAntiPollutionEnabled,
-                    onCheckedChange = onToggleSpeakerAntiPollution
-                )
-            }
-
-            HorizontalDivider()
-
-            Text(
-                text = "V2/V3 Ports (Interface-Only in V1): SenseVoice ASR, Silero VAD, SQLCipher, age Cold Backup",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("$source · $time", style = MaterialTheme.typography.titleMedium)
+            LabelValue("Duration", durationLabel(segment.durationMs))
+            segment.peerDisplayRedacted?.let { LabelValue("Peer", it) }
+            segment.foregroundAppPkg?.let { LabelValue("Foreground app", it) }
+            segment.btDeviceName?.let { LabelValue("Bluetooth", it) }
+            segment.wifiSsid?.let { LabelValue("Wi-Fi", it) }
+            segment.cellId?.let { LabelValue("Cell", it) }
         }
     }
 }
 
 @Composable
-private fun StatusLine(label: String, ok: Boolean) {
-    Row(
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Text(text = label, style = MaterialTheme.typography.bodyMedium)
-        Text(
-            text = if (ok) "GRANTED" else "PENDING",
-            style = MaterialTheme.typography.labelMedium,
-            color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
-        )
+private fun PrivilegeAudit(state: DiagnosticsUiState, requestPermissions: () -> Unit, usageAccess: () -> Unit) {
+    val privileges = state.privileges
+    DiagnosticCard("Privilege audit") {
+        LabelValue("Install", if (privileges.systemInstall) "System app" else "User app")
+        LabelValue("Microphone", grantLabel(privileges.recordAudioGranted))
+        LabelValue("Call audio output", grantLabel(privileges.captureAudioOutputGranted))
+        LabelValue("Telecom control", grantLabel(privileges.controlInCallGranted))
+        LabelValue("Notifications", grantLabel(privileges.notificationsGranted))
+        LabelValue("Usage access", grantLabel(privileges.usageAccessGranted))
+        LabelValue("LITTLE cores", when (state.littleCoresPinned) {
+            true -> "Pinned"
+            false -> "Default affinity"
+            null -> "Idle"
+        })
+        LabelValue("System hook", state.bridgeApiVersion?.let { "API $it" } ?: "Awaiting heartbeat")
+        if (!privileges.recordAudioGranted || !privileges.notificationsGranted) {
+            TextButton(onClick = requestPermissions) { Text("Grant runtime permissions") }
+        }
+        if (!privileges.usageAccessGranted) {
+            TextButton(onClick = usageAccess) { Text("Open usage access settings") }
+        }
     }
 }
 
 @Composable
-private fun EventRow(event: DiagnosticEvent) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        shape = MaterialTheme.shapes.small,
-        tonalElevation = 1.dp,
-        modifier = Modifier.fillMaxWidth()
+private fun DiagnosticCard(title: String, content: @Composable () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = event.timestampText,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary
-            )
-            Text(
-                text = "[${event.source}] ${event.message}",
-                style = MaterialTheme.typography.bodyMedium
-            )
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            content()
         }
+    }
+}
+
+@Composable
+private fun LabelValue(label: String, value: String) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        Text(value, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.End)
+    }
+}
+
+private fun grantLabel(granted: Boolean) = if (granted) "Granted" else "Unavailable"
+
+private fun durationLabel(milliseconds: Long): String {
+    val seconds = milliseconds / 1000
+    return when {
+        seconds >= 60 -> "${seconds / 60}m ${seconds % 60}s"
+        seconds > 0 -> "${seconds}s"
+        else -> "${milliseconds}ms"
     }
 }
 
 private fun modeLabel(mode: CaptureSourceMode): String = when (mode) {
     CaptureSourceMode.IDLE -> "Idle"
-    CaptureSourceMode.AMBIENT_GUARDIAN -> "Ambient Guardian"
-    CaptureSourceMode.MEDIA_PLAYBACK_SUPPRESSED -> "Paused (Speaker Media)"
-    CaptureSourceMode.EXTERNAL_APP_BACKOFF -> "Yielded (External Mic)"
-    CaptureSourceMode.VOIP_BYPASS -> "VoIP Bypass (V3)"
-    CaptureSourceMode.CELLULAR_VOICE_CALL -> "Cellular VOICE_CALL"
+    CaptureSourceMode.AMBIENT_GUARDIAN -> "Capturing ambient audio"
+    CaptureSourceMode.MEDIA_PLAYBACK_SUPPRESSED -> "Paused for speaker media"
+    CaptureSourceMode.EXTERNAL_APP_BACKOFF -> "Yielding to another app"
+    CaptureSourceMode.VOIP_BYPASS -> "VoIP active"
+    CaptureSourceMode.CELLULAR_VOICE_CALL -> "Cellular call active"
 }

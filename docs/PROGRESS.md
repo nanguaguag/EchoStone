@@ -4,13 +4,24 @@
 
 ## Current Status
 
-* **Active Phase**: V1 Foundation (`V1-00`–`V1-11` implementation complete)
-* **Next Single Focus Task**: **`V1-12`** — Diagnostics console and device release verification.
+* **Active Phase**: V1 software and build readiness complete (`V1-00`–`V1-12`). Device soak running.
+* **Next Single Focus Task**: **`V1-12` device sign-off** — Complete the seven-day sample window and remaining live scenarios in [V1_DEVICE_VERIFICATION.md](V1_DEVICE_VERIFICATION.md).
 * **Repository VCS**: Git initialized with `third_party/opus` submodule pinned at `v1.6.1`.
 
 ---
 
 ## Completed Milestones
+
+### `V1-12` (`2026-12-12`)
+
+* Finalized the Material 3 console with live DSP counters, indexed audio totals, recent masked metadata, the permission audit and deterministic native write/freeze checks. Added the device verifier and verification report.
+* Enabled Debug code and resource shrinking for the privileged module. The clean build produced an 11.30 MB signed APK and a 4.37 MB module ZIP.
+* `cmake -S native-audio-engine -B build-host -G Ninja && cmake --build build-host && ctest --test-dir build-host --output-on-failure --verbose` → `1/1` passed with static Opus.
+* `JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10 ./gradlew :app:compileDebugKotlin :xposed-module:compileDebugKotlin :app:testDebugUnitTest --rerun :xposed-module:testDebugUnitTest --rerun :app:assembleDebug :app:lintDebug :app:packageMagiskModule :xposed-module:dependencies --configuration debugRuntimeClasspath --no-daemon` → `BUILD SUCCESSFUL`. App JVM tests 25/25 and Xposed JVM tests 1/1. Lint reported 0 errors and 18 warnings. The pinned toolchain emitted SDK XML and R8 Kotlin metadata compatibility warnings.
+* `bash -n scripts/verify_v1_device.sh` and `sh -n magisk-module/customize.sh && sh -n magisk-module/service.sh && sh -n magisk-module/uninstall.sh` → exit 0. The verifier fixtures exercised offline, privileged, and privacy-failure paths. Verified the ZIP payload, signing, APK 16 KB ZIP alignment and `llvm-readelf -lW` alignment for all three native libraries in each ABI.
+* KernelSU 2.0.0 installed the verified ZIP on Android 13 and the device rebooted. The active APK digest matched the overlay. `scripts/verify_v1_device.sh` returned 0 after checking the privileged flag, both call grants, Doze and the available EchoVault logs. The shell UID was denied bridge acquisition.
+* On the device, both synthetic native checks passed. A competing recorder caused Guardian to yield, clear backoff roughly 130 ms after the test source stopped and resume 500 ms PCM bursts. Exact HAL reopening, speaker/headset routing, live ambient segment output, live cellular audio, pocket motion and pre-unlock behavior remain `PENDING_DEVICE`.
+* With owner approval, the macOS launchd sampler started at 02:19:46 Asia/Shanghai with Guardian running and retained the first unplugged sample. The seven-day result and battery drain metrics remain `PENDING_DEVICE`.
 
 ### `V1-11` (`2026-12-12`)
 
@@ -108,7 +119,7 @@
 ## Known Gaps & Next Focus Notes
 
 1. **Device Testing**:
-   * No ADB device connected; on-device verification awaits physical hardware.
+   * The Android 13 KernelSU device passed the privilege, Doze, JNI smoke and microphone handoff checks documented in [V1_DEVICE_VERIFICATION.md](V1_DEVICE_VERIFICATION.md). The seven-day sampler is running. Complete live-call, locked-boot and other remaining hardware checks before V1 sign-off.
 2. **Java Shim Note**:
    * Shell `java` shim resolves to JDK 26 while `JAVA_HOME` points to OpenJDK `21.0.10`; run `./gradlew` with `JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10`.
 

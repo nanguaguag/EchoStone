@@ -1,9 +1,11 @@
 package com.melonhu.echovault.ui
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -46,7 +48,9 @@ open class MainActivity : ComponentActivity() {
                     onToggleGuardian = viewModel::setGuardianEnabled,
                     onToggleSpeakerAntiPollution = viewModel::setSpeakerAntiPollution,
                     onRunNativeSmoke = viewModel::runNativeSmokeCheck,
+                    onRunRamFreeze = viewModel::runRamFreezeCheck,
                     onRequestPermissions = ::requestRequiredPermissions,
+                    onOpenUsageAccess = { startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) },
                     onRefresh = viewModel::refreshDiagnostics
                 )
             }

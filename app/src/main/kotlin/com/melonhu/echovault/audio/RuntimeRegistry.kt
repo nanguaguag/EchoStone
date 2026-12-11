@@ -14,6 +14,22 @@ data class DiagnosticEvent(
     val message: String
 )
 
+internal data class NativeCaptureMetrics(
+    val framesProcessed: Long = 0,
+    val framesGated: Long = 0,
+    val framesEncoded: Long = 0,
+    val bytesEncoded: Long = 0,
+    val segmentsWritten: Long = 0
+) {
+    fun accumulate(current: LongArray, previous: LongArray): NativeCaptureMetrics = copy(
+        framesProcessed = framesProcessed + (current[0] - previous[0]),
+        framesGated = framesGated + (current[1] - previous[1]),
+        framesEncoded = framesEncoded + (current[2] - previous[2]),
+        bytesEncoded = bytesEncoded + (current[3] - previous[3]),
+        segmentsWritten = segmentsWritten + (current[4] - previous[4])
+    )
+}
+
 /**
  * Process-local coordinator connecting services, receivers, and UI ViewModel.
  * Never logs raw PCM or unredacted PII.
@@ -46,6 +62,9 @@ internal object EchoRuntimeCoordinator {
     private val _bridgeApiVersion = MutableStateFlow<Int?>(null)
     val bridgeApiVersion: StateFlow<Int?> = _bridgeApiVersion.asStateFlow()
 
+    private val _captureMetrics = MutableStateFlow(NativeCaptureMetrics())
+    val captureMetrics: StateFlow<NativeCaptureMetrics> = _captureMetrics.asStateFlow()
+
     private val _events = MutableStateFlow<List<DiagnosticEvent>>(emptyList())
     val events: StateFlow<List<DiagnosticEvent>> = _events.asStateFlow()
 
@@ -70,6 +89,10 @@ internal object EchoRuntimeCoordinator {
     fun noteBridgeHeartbeat(apiVersion: Int) {
         _bridgeApiVersion.value = apiVersion
         recordEvent("Bridge", "System hook heartbeat received")
+    }
+
+    fun recordNativeDelta(current: LongArray, previous: LongArray) {
+        _captureMetrics.update { it.accumulate(current, previous) }
     }
 
     fun setNativeStatus(loaded: Boolean, littleCoresPinned: Boolean?) {

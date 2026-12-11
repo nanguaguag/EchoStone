@@ -13,13 +13,14 @@ internal class NativeCaptureSink private constructor(
     private val peer: PeerMetadata?
 ) : PcmCaptureSink, AutoCloseable {
     private var firstBurst = true
+    private var lastStats = LongArray(5)
 
     override fun process(buffer: ByteBuffer, length: Int, timestampMs: Long): Boolean {
         val result = NativeAudioEngine.nativeProcessPcmDirect(handle, buffer, length, timestampMs)
         pollCompletions()
+        val frames = publishStats()
         if (firstBurst && result == 0) {
             firstBurst = false
-            val frames = NativeAudioEngine.nativeGetStats(handle)[0]
             Log.i("EchoVaultCapture", "PCM burst bytes=$length nativeFrames=$frames")
         }
         return result == 0
@@ -29,6 +30,14 @@ internal class NativeCaptureSink private constructor(
         val status = NativeAudioEngine.nativeFlushSegment(handle)
         if (status != 0) EchoRuntimeCoordinator.recordEvent("Capture", "Native flush failed ($status)")
         pollCompletions()
+        publishStats()
+    }
+
+    private fun publishStats(): Long {
+        val current = NativeAudioEngine.nativeGetStats(handle)
+        EchoRuntimeCoordinator.recordNativeDelta(current, lastStats)
+        lastStats = current
+        return current[0]
     }
 
     private fun pollCompletions() {

@@ -184,3 +184,5 @@ CMake resolves `opus` deterministically without breaking offline workflows:
 | **AI & UI Layer** | Compose Material 3 V1 diagnostics shell + `IAsrEngine`, `ILlmSummarizer`, `IVadDetector` ports only | V2: `sherpa-onnx` (`SenseVoice`), WeChat-style speaker-diarized chat-bubble timeline UI; V3: `CAM++`, `CED/Zipformer`, `KWS`, `llama.cpp`/`MNN` 3B LLM in isolated `:ai` process |
 
 Unlocked application startup and unlock delivery enqueue the same unique 24-hour WorkManager retention job. The worker prunes CE recordings strictly older than 30 days, preserving pinned recordings, RAM exports and pending publications. It stages payload deletion by rename inside the index transaction. The next run recovers that rename if interrupted.
+
+The Material 3 diagnostics console reads immutable worker-published counters and loads recent redacted vault records off the UI thread. Its synthetic Opus and RAM freeze checks use app-private cache. Debug APKs are code- and resource-shrunk for the privileged module size budget.

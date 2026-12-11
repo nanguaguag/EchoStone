@@ -1,19 +1,27 @@
 package com.melonhu.echovault.ui
 
 import android.Manifest
+import android.app.AppOpsManager
 import android.app.Application
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.database.sqlite.SQLiteException
 import android.os.Build
+import android.os.Process
+import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.melonhu.echovault.audio.CaptureSourceMode
 import com.melonhu.echovault.audio.DiagnosticEvent
 import com.melonhu.echovault.audio.EchoRuntimeCoordinator
+import com.melonhu.echovault.audio.NativeCaptureMetrics
 import com.melonhu.echovault.audio.nativeengine.NativeAudioEngine
 import com.melonhu.echovault.boot.RecordingStartPolicy
 import com.melonhu.echovault.service.EchoKeepAliveService
+import com.melonhu.echovault.storage.SegmentRecord
+import com.melonhu.echovault.storage.SqliteSegmentStore
 import com.melonhu.echovault.storage.StorageTier
 import com.melonhu.echovault.storage.StorageTierManager
 import kotlinx.coroutines.Dispatchers
@@ -21,86 +29,129 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.io.File
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.file.Files
+import kotlin.math.PI
+import kotlin.math.sin
 
-data class PrivilegeSnapshot(
+internal data class PrivilegeSnapshot(
     val recordAudioGranted: Boolean = false,
     val captureAudioOutputGranted: Boolean = false,
     val controlInCallGranted: Boolean = false,
     val notificationsGranted: Boolean = true,
+    val usageAccessGranted: Boolean = false,
+    val systemInstall: Boolean = false,
     val storageTier: StorageTier = StorageTier.DE_STAGING
 )
 
-data class DiagnosticsUiState(
+internal data class VaultSummary(
+    val segments: Long = 0,
+    val bytes: Long = 0,
+    val recentSegments: List<SegmentRecord> = emptyList(),
+    val available: Boolean = false
+)
+
+internal data class DiagnosticsUiState(
     val serviceRunning: Boolean = false,
     val activeMode: CaptureSourceMode = CaptureSourceMode.IDLE,
     val speakerAntiPollutionEnabled: Boolean = true,
     val nativeLoaded: Boolean = false,
     val littleCoresPinned: Boolean? = null,
     val privileges: PrivilegeSnapshot = PrivilegeSnapshot(),
-    val events: List<DiagnosticEvent> = emptyList()
+    val events: List<DiagnosticEvent> = emptyList(),
+    val nativeMetrics: NativeCaptureMetrics = NativeCaptureMetrics(),
+    val bridgeApiVersion: Int? = null,
+    val vault: VaultSummary = VaultSummary(),
+    val nativeCheckRunning: Boolean = false,
+    val nativeCheckResult: String? = null
 )
 
 class DiagnosticsViewModel(application: Application) : AndroidViewModel(application) {
-
     private val privilegeFlow = MutableStateFlow(PrivilegeSnapshot())
+    private val vaultFlow = MutableStateFlow(VaultSummary())
+    private val checkRunning = MutableStateFlow(false)
+    private val checkResult = MutableStateFlow<String?>(null)
 
-    val uiState: StateFlow<DiagnosticsUiState> = combine(
+    private val capture = combine(
         EchoRuntimeCoordinator.serviceRunning,
         EchoRuntimeCoordinator.arbitrator.activeMode,
         EchoRuntimeCoordinator.arbitrator.signals,
         EchoRuntimeCoordinator.nativeLoaded,
-        EchoRuntimeCoordinator.littleCoresPinned,
-        EchoRuntimeCoordinator.events,
-        privilegeFlow
-    ) { values ->
-        val running = values[0] as Boolean
-        val mode = values[1] as CaptureSourceMode
-        val signals = values[2] as com.melonhu.echovault.audio.ArbitrationSignals
-        val nativeOk = values[3] as Boolean
-        val pinned = values[4] as Boolean?
-        @Suppress("UNCHECKED_CAST")
-        val events = values[5] as List<DiagnosticEvent>
-        val privs = values[6] as PrivilegeSnapshot
-
+        EchoRuntimeCoordinator.littleCoresPinned
+    ) { running, mode, signals, loaded, pinned ->
         DiagnosticsUiState(
             serviceRunning = running,
             activeMode = mode,
             speakerAntiPollutionEnabled = signals.speakerAntiPollutionEnabled,
-            nativeLoaded = nativeOk,
-            littleCoresPinned = pinned,
-            privileges = privs,
-            events = events
+            nativeLoaded = loaded,
+            littleCoresPinned = pinned
         )
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = DiagnosticsUiState()
-    )
+    }
+
+    private val runtime = combine(
+        capture, EchoRuntimeCoordinator.captureMetrics,
+        EchoRuntimeCoordinator.bridgeApiVersion, EchoRuntimeCoordinator.events
+    ) { state, stats, bridge, events ->
+        state.copy(nativeMetrics = stats, bridgeApiVersion = bridge, events = events)
+    }
+
+    internal val uiState: StateFlow<DiagnosticsUiState> = combine(
+        runtime, privilegeFlow, vaultFlow, checkRunning, checkResult
+    ) { state, privileges, vault, checking, result ->
+        state.copy(privileges = privileges, vault = vault, nativeCheckRunning = checking, nativeCheckResult = result)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DiagnosticsUiState())
 
     init {
-        refreshDiagnostics()
+        viewModelScope.launch(Dispatchers.IO) {
+            EchoRuntimeCoordinator.events.map { events -> events.firstOrNull { it.source == "Storage" } }
+                .distinctUntilChanged().collect { refreshVault() }
+        }
     }
 
     fun refreshDiagnostics() {
         viewModelScope.launch(Dispatchers.IO) {
-            val ctx = getApplication<Application>()
-            val tier = StorageTierManager.create(ctx).currentTier()
-            val notifGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                hasPermission(Manifest.permission.POST_NOTIFICATIONS)
-            } else {
-                true
-            }
+            val context = getApplication<Application>()
+            val appFlags = context.applicationInfo.flags
             privilegeFlow.value = PrivilegeSnapshot(
                 recordAudioGranted = hasPermission(Manifest.permission.RECORD_AUDIO),
                 captureAudioOutputGranted = hasPermission("android.permission.CAPTURE_AUDIO_OUTPUT"),
                 controlInCallGranted = hasPermission("android.permission.CONTROL_INCALL_EXPERIENCE"),
-                notificationsGranted = notifGranted,
-                storageTier = tier
+                notificationsGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                    hasPermission(Manifest.permission.POST_NOTIFICATIONS),
+                usageAccessGranted = usageAccessAllowed(context),
+                systemInstall = appFlags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0,
+                storageTier = StorageTierManager.create(context).currentTier()
             )
+            refreshVault()
+        }
+    }
+
+    private fun refreshVault() {
+        val context = getApplication<Application>()
+        val storage = StorageTierManager.create(context)
+        val tier = storage.currentTier()
+        if (tier == StorageTier.DE_STAGING) {
+            val staged = storage.resolveActivePaths().audioOutputDir.listFiles { file -> file.extension == "opus" }
+                .orEmpty()
+            vaultFlow.value = VaultSummary(staged.size.toLong(), staged.sumOf(File::length), available = true)
+            return
+        }
+        vaultFlow.value = try {
+            SqliteSegmentStore(context, storage).use { store ->
+                val (count, bytes) = store.vaultTotals()
+                VaultSummary(count, bytes, store.recentSegments(8), available = true)
+            }
+        } catch (_: SQLiteException) {
+            VaultSummary()
+        } catch (_: IOException) {
+            VaultSummary()
         }
     }
 
@@ -121,63 +172,78 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun setSpeakerAntiPollution(enabled: Boolean) {
-        EchoRuntimeCoordinator.arbitrator.updateSignals {
-            it.copy(speakerAntiPollutionEnabled = enabled)
-        }
+        EchoRuntimeCoordinator.arbitrator.updateSignals { it.copy(speakerAntiPollutionEnabled = enabled) }
         EchoRuntimeCoordinator.recordEvent("Arbiter", "Speaker anti-pollution=$enabled")
     }
 
-    fun runNativeSmokeCheck() {
+    fun runNativeSmokeCheck() = runNativeCheck(freezeRam = false)
+
+    fun runRamFreezeCheck() = runNativeCheck(freezeRam = true)
+
+    private fun runNativeCheck(freezeRam: Boolean) {
+        if (!checkRunning.compareAndSet(expect = false, update = true)) return
         viewModelScope.launch(Dispatchers.IO) {
-            val loaded = NativeAudioEngine.ensureLoaded()
-            if (!loaded) {
-                EchoRuntimeCoordinator.setNativeStatus(false, null)
-                EchoRuntimeCoordinator.recordEvent(
-                    "Smoke",
-                    "Native lib unavailable: ${NativeAudioEngine.lastLoadError() ?: "unknown"}"
-                )
-                return@launch
+            val label = if (freezeRam) "RAM freeze" else "Opus write"
+            try {
+                val passed = performNativeCheck(freezeRam)
+                val result = if (passed) "$label passed" else "$label failed"
+                checkResult.value = result
+                EchoRuntimeCoordinator.recordEvent("Verify", result)
+                Log.i("EchoVaultVerify", result)
+            } catch (_: IOException) {
+                checkResult.value = "$label storage unavailable"
+            } finally {
+                checkRunning.value = false
             }
-
-            val storage = StorageTierManager.create(getApplication()).ensureActiveTierDirectories()
-            val pinned = NativeAudioEngine.nativePinToLittleCores()
-            val handle = NativeAudioEngine.nativeCreate(
-                sampleRateHz = 16000,
-                channels = 1,
-                bitrateBps = 24000,
-                hpfCutoffHz = 120.0f,
-                energyThresholdDbfs = -42.0f,
-                preRollSeconds = 1,
-                outputDir = storage.audioOutputDir.absolutePath,
-                sourceTag = "smoke"
-            )
-            if (handle == 0L) {
-                EchoRuntimeCoordinator.setNativeStatus(false, pinned)
-                EchoRuntimeCoordinator.recordEvent("Smoke", "nativeCreate returned 0")
-                return@launch
-            }
-
-            val bytes = 320 * 2
-            val buffer = ByteBuffer.allocateDirect(bytes).order(ByteOrder.LITTLE_ENDIAN)
-            val rc = NativeAudioEngine.nativeProcessPcmDirect(
-                handle = handle,
-                pcmBuffer = buffer,
-                byteLength = bytes,
-                timestampMs = System.currentTimeMillis()
-            )
-            NativeAudioEngine.nativeDestroy(handle)
-
-            EchoRuntimeCoordinator.setNativeStatus(true, pinned)
-            EchoRuntimeCoordinator.recordEvent(
-                "Smoke",
-                "JNI round-trip OK (rc=$rc, littleCorePinned=$pinned)"
-            )
         }
     }
 
-    private fun hasPermission(permission: String): Boolean {
-        val ctx = getApplication<Application>()
-        return ContextCompat.checkSelfPermission(ctx, permission) ==
-            PackageManager.PERMISSION_GRANTED
+    private fun performNativeCheck(freezeRam: Boolean): Boolean {
+        if (!NativeAudioEngine.ensureLoaded()) return false
+        val context = getApplication<Application>()
+        val cacheContext = if (StorageTierManager.create(context).currentTier() == StorageTier.DE_STAGING) {
+            context.createDeviceProtectedStorageContext()
+        } else {
+            context
+        }
+        val directory = Files.createTempDirectory(cacheContext.cacheDir.toPath(), "ev-check-").toFile()
+        var handle = 0L
+        try {
+            handle = NativeAudioEngine.nativeCreate(16000, 1, 24000, 120f, -42f, 0, directory.absolutePath, "amb")
+            if (handle == 0L) return false
+            if (freezeRam && NativeAudioEngine.nativeSetRamFlashbackMode(handle, true, 64 * 1024) != 0) return false
+            val pcm = ByteBuffer.allocateDirect(16000).order(ByteOrder.LITTLE_ENDIAN)
+            repeat(8000) { sample ->
+                pcm.putShort((9000 * sin(2 * PI * 800 * sample / 16000)).toInt().toShort())
+            }
+            val now = System.currentTimeMillis()
+            if (NativeAudioEngine.nativeProcessPcmDirect(handle, pcm, pcm.capacity(), now) != 0) return false
+            if (freezeRam) {
+                if (!directory.list().orEmpty().isEmpty()) return false
+                if (NativeAudioEngine.nativeFreezeRamFlashback(handle, directory.absolutePath, now + 500) == null) {
+                    return false
+                }
+            } else if (NativeAudioEngine.nativeFlushSegment(handle) != 0) {
+                return false
+            }
+            val completed = NativeAudioEngine.nativePollCompletedSegment(handle) ?: return false
+            val file = File(completed.filePath)
+            val header = ByteArray(4)
+            val read = file.inputStream().use { it.read(header) }
+            return NativeAudioEngine.nativeGetStats(handle)[0] == 25L && completed.durationMs == 500L &&
+                read == 4 && header.contentEquals("OggS".toByteArray()) && file.length() == completed.sizeBytes
+        } finally {
+            if (handle != 0L) NativeAudioEngine.nativeDestroy(handle)
+            directory.deleteRecursively()
+        }
     }
+
+    private fun hasPermission(permission: String): Boolean =
+        ContextCompat.checkSelfPermission(getApplication(), permission) == PackageManager.PERMISSION_GRANTED
+
+    @Suppress("DEPRECATION") // The permission check must also run on Android 10–15.
+    private fun usageAccessAllowed(context: Application): Boolean =
+        context.getSystemService(AppOpsManager::class.java)?.unsafeCheckOpNoThrow(
+            AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), context.packageName
+        ) == AppOpsManager.MODE_ALLOWED
 }

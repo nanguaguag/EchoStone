@@ -1,5 +1,6 @@
 package com.melonhu.echovault.boot
 
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.os.Build
 import android.service.quicksettings.Tile
@@ -51,9 +52,14 @@ class EchoGuardianTileService : TileService() {
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startActivityAndCollapse(RecordingStartPolicy.armingPendingIntent(this))
         } else {
-            @Suppress("DEPRECATION")
-            startActivityAndCollapse(RecordingStartPolicy.armingIntent(this))
+            launchLegacyArmer()
         }
+    }
+
+    @SuppressLint("StartActivityAndCollapseDeprecated") // Called only on API 29–33.
+    @Suppress("DEPRECATION")
+    private fun launchLegacyArmer() {
+        startActivityAndCollapse(RecordingStartPolicy.armingIntent(this))
     }
 
     override fun onDestroy() {

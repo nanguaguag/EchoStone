@@ -28,7 +28,7 @@
 | **`V1-09`** | Implement `EchoInCallService` (BCR-style `VOICE_CALL` stereo/mono recording) (`DONE`) | `V1-04`, `V1-08` | `EchoInCallService.kt`, `VoiceCallRecorder.kt` | Unit/state-machine test on call `DIALING -> ACTIVE -> DISCONNECTED`; stereo fallback to mono tested; redacted logs verified. |
 | **`V1-10`** | Implement 30-day rolling `RetentionCleaner` (`WorkManager`) (`DONE`) | `V1-06` | `RetentionCleanerWorker.kt` | Unit test with mocked clock deletes expired segments (`> 30 days`) from disk + SQLite while preserving pinned segments (`flags & 2`). |
 | **`V1-11`** | Finalize `magisk-module/` (`customize.sh`, `privapp-permissions`, optional `service.sh`) & `:xposed-module` bridge verification (`DONE`) | `V1-00`, `V1-05` | `magisk-module/*`, `EchoBridgeProvider.kt`, `SystemServerHook.kt` | `sh -n` passes on all Magisk shell scripts; `packageMagiskModule` ZIP structure verified; UID-check unit test on `EchoBridgeProvider`. |
-| **`V1-12`** | V1 Debug Console UI & On-Device 7-Day Stability / Power Soak Sign-off | `V1-07`..`V1-11` | `DebugConsoleScreen.kt`, `DiagnosticsViewModel.kt`, soak report | `./gradlew :app:assembleDebug` + real rooted device verification (cellular call + mic backoff + pocket test + battery drain measurement). |
+| **`V1-12`** | V1 Debug Console UI & On-Device 7-Day Stability / Power Soak Sign-off (`HOST_READY / PENDING_DEVICE`) | `V1-07`..`V1-11` | `DebugConsoleScreen.kt`, `DiagnosticsViewModel.kt`, soak report | `./gradlew :app:assembleDebug` + real rooted device verification (cellular call + mic backoff + pocket test + battery drain measurement). |
 
 ---
 

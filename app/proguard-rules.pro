@@ -6,3 +6,5 @@
     <init>(java.lang.String, java.lang.String, long, long, long, int, int, int);
 }
 -keep class com.melonhu.echovault.ipc.** { *; }
+# LSPosed supplies the compile-only Xposed API in its hooked processes.
+-dontwarn de.robv.android.xposed.**
