@@ -4,13 +4,20 @@
 
 ## Current Status
 
-* **Active Phase**: V1 Foundation (`V1-00`–`V1-09` implementation complete)
-* **Next Single Focus Task**: **`V1-10`** — 30-day WorkManager retention.
+* **Active Phase**: V1 Foundation (`V1-00`–`V1-10` implementation complete)
+* **Next Single Focus Task**: **`V1-11`** — Magisk packaging and UID-gated Xposed bridge.
 * **Repository VCS**: Git initialized with `third_party/opus` submodule pinned at `v1.6.1`.
 
 ---
 
 ## Completed Milestones
+
+### `V1-10` (`2026-12-12`)
+
+* Scheduled one daily CE retention job with WorkManager KEEP policy. The worker deletes expired indexed payloads and rows, and prunes expired orphan files while preserving pinned items, RAM exports, and queued publications.
+* The deletion predicate is rechecked inside SQLite. An atomic file rename can be rolled back on the next run if the index transaction was interrupted.
+* `JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10 ./gradlew :app:compileDebugKotlin :xposed-module:compileDebugKotlin :app:testDebugUnitTest --rerun :app:assembleDebug :app:packageMagiskModule --no-daemon` → `BUILD SUCCESSFUL`, 24/24 JVM tests passed, including expiry boundaries, file and row deletion, publication protection and rollback recovery.
+* `sh -n magisk-module/customize.sh` → exit 0. Magisk ZIP integrity and APK ELF `0x4000` alignment verified on both ABIs.
 
 ### `V1-09` (`2026-12-12`)
 

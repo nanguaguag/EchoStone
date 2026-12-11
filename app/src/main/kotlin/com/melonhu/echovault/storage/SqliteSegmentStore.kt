@@ -48,10 +48,31 @@ internal class SqliteSegmentStore(context: Context, private val storage: Storage
             arrayOf(startInclusiveMs.toString(), endExclusiveMs.toString()), "start_epoch_ms ASC, id ASC")
 
     override fun queryExpired(beforeMs: Long): List<SegmentRecord> = query(
-        "start_epoch_ms < ? AND storage_tier = ? AND (flags & ?) = 0",
-        arrayOf(beforeMs.toString(), StorageTier.CE_HOT_VAULT.storageKey, SegmentRecord.FLAG_PINNED.toString()),
+        EXPIRED_FILTER, expiryArgs(beforeMs),
         "start_epoch_ms ASC, id ASC"
     )
+
+    override fun findById(id: Long): SegmentRecord? =
+        query("id = ?", arrayOf(id.toString()), "id ASC", "1").singleOrNull()
+
+    override fun pathsInTier(tier: StorageTier): Set<String> = readable().query(
+        TABLE, arrayOf("relative_path"), "storage_tier = ?", arrayOf(tier.storageKey), null, null, null
+    ).use { cursor ->
+        buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) }
+    }
+
+    override fun deleteIfExpired(id: Long, cutoffMs: Long, preparePayload: () -> Unit): Boolean {
+        val database = writable()
+        database.beginTransaction()
+        try {
+            val deleted = database.delete(TABLE, "id = ? AND $EXPIRED_FILTER", arrayOf(id.toString()) + expiryArgs(cutoffMs))
+            if (deleted == 1) preparePayload()
+            database.setTransactionSuccessful()
+            return deleted == 1
+        } finally {
+            database.endTransaction()
+        }
+    }
 
     override fun deleteByIds(ids: Collection<Long>): Int {
         if (ids.isEmpty()) return 0
@@ -124,7 +145,12 @@ internal class SqliteSegmentStore(context: Context, private val storage: Storage
 
     companion object {
         private const val TABLE = "audio_segments"
+        private const val EXPIRED_FILTER = "start_epoch_ms < ? AND storage_tier = ? AND (flags & ?) = 0"
         private val CE_PATH = Regex("""\d{4}-\d{2}-\d{2}/[a-z0-9_]+\.opus""")
+
+        private fun expiryArgs(cutoff: Long): Array<String> = arrayOf(
+            cutoff.toString(), StorageTier.CE_HOT_VAULT.storageKey, SegmentRecord.RETENTION_PROTECTED.toString()
+        )
     }
 }
 

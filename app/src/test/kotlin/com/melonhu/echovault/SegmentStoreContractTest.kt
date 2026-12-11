@@ -122,10 +122,11 @@ class SegmentStoreContractTest {
     )
 }
 
-private class InMemorySegmentStore : SegmentStore {
+internal class InMemorySegmentStore : SegmentStore {
     private val records = linkedMapOf<String, SegmentRecord>()
     private var sequence = 0L
     var rejectInsert = false
+    var rejectAfterPayloadPrepare = false
 
     override fun insert(record: SegmentRecord): Long {
         if (rejectInsert) throw IOException("Simulated interrupted insert")
@@ -143,7 +144,20 @@ private class InMemorySegmentStore : SegmentStore {
 
     override fun queryExpired(beforeMs: Long): List<SegmentRecord> = ordered().filter {
         it.startEpochMs < beforeMs && it.storageTier == StorageTier.CE_HOT_VAULT &&
-            it.flags and SegmentRecord.FLAG_PINNED == 0
+            it.flags and SegmentRecord.RETENTION_PROTECTED == 0
+    }
+
+    override fun findById(id: Long): SegmentRecord? = records.values.firstOrNull { it.id == id }
+
+    override fun pathsInTier(tier: StorageTier): Set<String> =
+        records.values.filter { it.storageTier == tier }.map { it.relativePath }.toSet()
+
+    override fun deleteIfExpired(id: Long, cutoffMs: Long, preparePayload: () -> Unit): Boolean {
+        val record = queryExpired(cutoffMs).firstOrNull { it.id == id } ?: return false
+        preparePayload()
+        if (rejectAfterPayloadPrepare) throw IOException("Simulated rollback")
+        records.remove(record.segmentUuid)
+        return true
     }
 
     override fun deleteByIds(ids: Collection<Long>): Int {

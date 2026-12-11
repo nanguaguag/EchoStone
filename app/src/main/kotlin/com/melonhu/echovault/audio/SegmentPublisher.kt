@@ -86,8 +86,8 @@ internal class SegmentPublisher(
         Files.deleteIfExists(SegmentSidecar.pathFor(sealed).toPath())
     }
 
-    private inline fun handleStorageFailures(action: () -> Unit): Boolean = try {
-        action()
+    private fun handleStorageFailures(action: () -> Unit): Boolean = try {
+        StorageTierManager.withPublicationLock(action)
         true
     } catch (_: IOException) {
         false

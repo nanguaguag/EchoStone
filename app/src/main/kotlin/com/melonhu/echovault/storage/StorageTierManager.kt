@@ -144,6 +144,8 @@ internal class StorageTierManager(
         private val migrationLock = Any()
         private val segmentName = Regex("""(\d{8})_\d{6}_\d{3}_[a-z0-9_]+_\d{4,10}\.opus""")
 
+        fun <T> withPublicationLock(block: () -> T): T = synchronized(migrationLock, block)
+
         fun dateBucket(fileName: String): String? {
             val rawDate = segmentName.matchEntire(fileName)?.groupValues?.get(1) ?: return null
             return try {

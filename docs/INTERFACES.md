@@ -178,7 +178,7 @@ CREATE INDEX IF NOT EXISTS idx_segments_start_ms ON audio_segments(start_epoch_m
 CREATE INDEX IF NOT EXISTS idx_segments_tier ON audio_segments(storage_tier);
 ```
 
-The APK ships the matching DDL as `segment_schema.sql`. `SegmentStore` uses inclusive start and exclusive end timestamps for range queries. Expiry queries return only unpinned CE rows strictly older than the cutoff.
+The APK ships the matching DDL as `segment_schema.sql`. `SegmentStore` uses inclusive start and exclusive end timestamps for range queries. Expiry queries return CE rows strictly older than the cutoff with both pinned and RAM flashback bits clear. The same predicate is rechecked inside the deletion transaction.
 
 A finalized DE recording may carry an adjacent `<filename>.opus.meta`. The version 1 sidecar is an atomically published Java Properties file with a stable segment UUID, capture parameters, timestamps, flags and optional redacted metadata. Unlock migration publishes the audio, inserts or updates the UUID in SQLite, then removes the DE audio and sidecar. An interrupted publication can be retried without creating another row. Legacy DE audio without sidecar metadata still migrates.
 

@@ -37,5 +37,7 @@ internal data class SegmentRecord(
 
     companion object {
         const val FLAG_PINNED = 2
+        const val FLAG_RAM_FLASHBACK = 8
+        const val RETENTION_PROTECTED = FLAG_PINNED or FLAG_RAM_FLASHBACK
     }
 }

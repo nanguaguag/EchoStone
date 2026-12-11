@@ -8,6 +8,11 @@ import android.content.Intent
 import android.content.IntentFilter
 import androidx.core.content.ContextCompat
 import com.melonhu.echovault.boot.DirectBootReceiver
+import com.melonhu.echovault.storage.RetentionCleanerScheduler
+import com.melonhu.echovault.storage.StorageTierManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 class EchoVaultApp : Application() {
 
@@ -20,6 +25,9 @@ class EchoVaultApp : Application() {
             IntentFilter(Intent.ACTION_USER_UNLOCKED),
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
+        CoroutineScope(Dispatchers.IO).launch {
+            RetentionCleanerScheduler.scheduleDaily(this@EchoVaultApp, StorageTierManager.create(this@EchoVaultApp))
+        }
     }
 
     companion object {

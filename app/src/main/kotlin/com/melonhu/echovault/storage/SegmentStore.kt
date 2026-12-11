@@ -10,6 +10,9 @@ internal interface SegmentStore : AutoCloseable {
     fun recentSegments(limit: Int): List<SegmentRecord>
     fun countByTier(tier: StorageTier): Long
     fun setFlags(id: Long, flags: Int): Boolean
+    fun findById(id: Long): SegmentRecord?
+    fun pathsInTier(tier: StorageTier): Set<String>
+    fun deleteIfExpired(id: Long, cutoffMs: Long, preparePayload: () -> Unit): Boolean
 
     override fun close() = Unit
 }
