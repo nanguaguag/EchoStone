@@ -81,7 +81,7 @@ EchoVault handles post-reboot resumption via two distinct paths:
 2. **24h Ambient Guardian (`EchoKeepAliveService`) — Graceful 3-Layer Recovery**:
    - **Android 10–13**: `DirectBootReceiver` attempts to start an armed Guardian. An OS start rejection falls back to the arming notification.
    - **Android 14–16**: `RecordingStartPolicy` posts an arming notification for an armed Guardian that is stopped. The notification and Quick Settings tile open an internal activity that starts the microphone FGS once visible and permission is granted.
-   - **Optional Root Boot-Arming (`V1-11` / User Opt-In)**: Because EchoVault runs on Magisk/KernelSU/APatch, an optional `magisk-module/service.sh` or privileged `appops` exemption can initialize state/notifications cleanly without risking bootloop crashes.
+   - **Optional Root Doze Helper (`V1-11` / User Opt-In)**: A module-local `enable-doze-helper` marker enables the late-start script. It checks for a completed boot and the mounted privileged package before applying a supported Doze allowlist entry. It does not start a microphone service.
 
 The process registers for `USER_UNLOCKED` at runtime. `BOOT_COMPLETED` retries interrupted migration. The I/O worker copies only sealed OggOpus staging files with a valid final page and publishes each target atomically in CE. It indexes versioned DE sidecars through the CE-only Android SQLite repository before removing the staging files. The sidecar UUID makes retries idempotent.
 
@@ -107,8 +107,9 @@ The process registers for `USER_UNLOCKED` at runtime. `BOOT_COMPLETED` retries i
 - **`system_server` (`UID 1000`) → `:app` (V1/V2)**:
   - `system_server` bypasses Android 11+ `<queries>` visibility restrictions automatically.
   - Hook calls `contentResolver.call(BRIDGE_URI, "acquire_system_bridge", ...)`.
-  - `EchoBridgeProvider` enforces `Binder.getCallingUid() == Process.SYSTEM_UID` (kernel-verified, unforgeable).
+  - `EchoBridgeProvider` checks the kernel-reported app ID against `Process.SYSTEM_UID` on acquisition and on each Binder call. The user offset is removed first.
   - Returns an `ISystemBridge` AIDL `IBinder` supporting `oneway` asynchronous notifications (V1: ping/diagnostics; V2: 5x-power SOS trigger).
+  - The system-services hook posts a one-shot boot heartbeat to a single worker, where provider acquisition and retries happen.
 - **VoIP App → `:app` (V3 Stub Only)**:
   - `system_server` hook acts as a zero-overhead Binder Broker (or `EchoBridgeProvider` validates target VoIP package + session nonce) to hand over an `IVoipStreamSink` Binder carrying a `SharedMemory` (`ashmem`) / `ParcelFileDescriptor` pipe.
 - **Anti-Pollution Guarantee**: `:xposed-module` contains ONLY thin Xposed hook entrypoints and AIDL client stubs. Zero Compose, Room, Coroutines bloat, or AI dependencies enter `system_server`.

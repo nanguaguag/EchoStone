@@ -192,7 +192,7 @@ Call metadata stores a locally salted SHA-256 hash of normalized telephone digit
 * Authority: `${applicationId}.bridge` (`com.melonhu.echovault.bridge`)
 * Manifest flags: `android:exported="true"`, `android:directBootAware="true"`
 * Access verification inside `EchoBridgeProvider.call()`:
-  * `acquire_system_bridge`: Requires `Binder.getCallingUid() == Process.SYSTEM_UID` (1000).
+  * `acquire_system_bridge`: Requires the kernel-reported caller app ID to be `Process.SYSTEM_UID` (1000) after removing its Android user offset. Each returned Binder transaction repeats the check.
   * `acquire_voip_sink` *(V3)*: Requires whitelisted VoIP package + broker verification.
 
 ### 5.2 AIDL Contract (`ISystemBridge.aidl`)

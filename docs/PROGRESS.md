@@ -4,13 +4,21 @@
 
 ## Current Status
 
-* **Active Phase**: V1 Foundation (`V1-00`–`V1-10` implementation complete)
-* **Next Single Focus Task**: **`V1-11`** — Magisk packaging and UID-gated Xposed bridge.
+* **Active Phase**: V1 Foundation (`V1-00`–`V1-11` implementation complete)
+* **Next Single Focus Task**: **`V1-12`** — Diagnostics console and device release verification.
 * **Repository VCS**: Git initialized with `third_party/opus` submodule pinned at `v1.6.1`.
 
 ---
 
 ## Completed Milestones
+
+### `V1-11` (`2026-12-12`)
+
+* Hardened module payload validation, permission setup, the opt-in late-start Doze helper and cleanup of entries owned by the module.
+* Added a worker-dispatched LSPosed boot heartbeat and kernel UID checks on bridge acquisition and transactions. The Xposed runtime classpath contains Kotlin stdlib and annotations only.
+* `JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10 ./gradlew :app:compileDebugKotlin :xposed-module:compileDebugKotlin :app:testDebugUnitTest --rerun :xposed-module:testDebugUnitTest --rerun :app:assembleDebug :app:packageMagiskModule :xposed-module:dependencies --configuration debugRuntimeClasspath --no-daemon` → `BUILD SUCCESSFUL`, 25/25 app JVM tests and 1/1 Xposed JVM test passed.
+* `sh -n magisk-module/customize.sh && sh -n magisk-module/service.sh && sh -n magisk-module/uninstall.sh` → exit 0. POSIX fixture confirmed API/payload validation, optional Doze addition and uninstall cleanup.
+* `unzip -l app/build/outputs/magisk/EchoVault-magisk-0.1.0-v1.zip` and archive assertions verified exact payloads, both XML files, and the packaged Xposed entry. APK ELF `0x4000` alignment passed on both ABIs. Root overlay and system-server heartbeat still need verification on a device.
 
 ### `V1-10` (`2026-12-12`)
 

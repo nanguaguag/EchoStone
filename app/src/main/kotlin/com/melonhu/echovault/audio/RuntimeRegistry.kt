@@ -43,6 +43,9 @@ internal object EchoRuntimeCoordinator {
     private val _littleCoresPinned = MutableStateFlow<Boolean?>(null)
     val littleCoresPinned: StateFlow<Boolean?> = _littleCoresPinned.asStateFlow()
 
+    private val _bridgeApiVersion = MutableStateFlow<Int?>(null)
+    val bridgeApiVersion: StateFlow<Int?> = _bridgeApiVersion.asStateFlow()
+
     private val _events = MutableStateFlow<List<DiagnosticEvent>>(emptyList())
     val events: StateFlow<List<DiagnosticEvent>> = _events.asStateFlow()
 
@@ -63,6 +66,11 @@ internal object EchoRuntimeCoordinator {
     }
 
     fun ownsRecordingSession(sessionId: Int): Boolean = sessionId in recordingSessions.value
+
+    fun noteBridgeHeartbeat(apiVersion: Int) {
+        _bridgeApiVersion.value = apiVersion
+        recordEvent("Bridge", "System hook heartbeat received")
+    }
 
     fun setNativeStatus(loaded: Boolean, littleCoresPinned: Boolean?) {
         _nativeLoaded.value = loaded
