@@ -7,28 +7,65 @@
 namespace echovault {
 namespace {
 
-float compute_rms_dbfs(std::span<const int16_t> pcm_frame) noexcept {
-    if (pcm_frame.empty()) {
+float rms_dbfs(double sum_squares, std::size_t samples) noexcept {
+    if (samples == 0 || sum_squares == 0.0) {
         return -120.0f;
     }
-    double sum_sq = 0.0;
-    for (int16_t sample : pcm_frame) {
-        const double normalized = static_cast<double>(sample) / 32768.0;
-        sum_sq += normalized * normalized;
+    constexpr double kFullScaleSquared = 32768.0 * 32768.0;
+    return static_cast<float>(
+        10.0 * std::log10(sum_squares / (static_cast<double>(samples) * kFullScaleSquared)));
+}
+
+EnergyMetrics measure_frame(std::span<const int16_t> pcm, int sample_rate_hz, int channels,
+                            float threshold_dbfs, ZcrBounds bounds) noexcept {
+    EnergyMetrics result;
+    const std::size_t samples_per_channel = pcm.size() / static_cast<std::size_t>(channels);
+    if (samples_per_channel == 0) {
+        return result;
     }
-    const double rms = std::sqrt(sum_sq / static_cast<double>(pcm_frame.size()));
-    if (rms <= 1e-6) {
-        return -120.0f;
+
+    for (int channel = 0; channel < channels; ++channel) {
+        std::size_t zero_crossings = 0;
+        double sum_squares = 0.0;
+        bool previous_negative = pcm[channel] < 0;
+        for (std::size_t i = 0; i < samples_per_channel; ++i) {
+            const int sample = pcm[i * channels + channel];
+            sum_squares += sample * sample;
+            const bool negative = sample < 0;
+            zero_crossings += negative != previous_negative;
+            previous_negative = negative;
+        }
+        const float dbfs = rms_dbfs(sum_squares, samples_per_channel);
+        const float zcr = samples_per_channel > 1
+            ? static_cast<float>(zero_crossings) / static_cast<float>(samples_per_channel - 1)
+            : 0.0f;
+        const float crossings_per_second = zcr * static_cast<float>(sample_rate_hz);
+        const bool valid_zcr = !bounds.enabled ||
+            (crossings_per_second >= bounds.min_crossings_per_second &&
+             crossings_per_second <= bounds.max_crossings_per_second);
+        const bool candidate = dbfs >= threshold_dbfs && valid_zcr;
+        // Both features must come from the same channel. Preserve the louder candidate.
+        if ((candidate && !result.speech_candidate) ||
+            (candidate == result.speech_candidate && dbfs > result.rms_dbfs)) {
+            result.rms_dbfs = dbfs;
+            result.zcr = zcr;
+            result.speech_candidate = candidate;
+        }
     }
-    return static_cast<float>(20.0 * std::log10(rms));
+    return result;
 }
 
 }  // namespace
 
-void EnergyGate::configure(float threshold_dbfs, int frame_ms, int hangover_ms) noexcept {
+void EnergyGate::configure(float threshold_dbfs, int frame_ms, int hangover_ms,
+                           int sample_rate_hz, int channels, ZcrBounds bounds) noexcept {
     threshold_dbfs_ = threshold_dbfs;
     const int safe_frame_ms = std::max(frame_ms, 1);
-    hangover_frames_ = std::max(hangover_ms / safe_frame_ms, 0);
+    const int safe_hangover_ms = std::max(hangover_ms, 0);
+    hangover_frames_ = safe_hangover_ms / safe_frame_ms + (safe_hangover_ms % safe_frame_ms != 0);
+    sample_rate_hz_ = std::max(sample_rate_hz, 1);
+    channels_ = channels == 2 ? 2 : 1;
+    bounds_ = bounds;
     reset();
 }
 
@@ -37,46 +74,31 @@ void EnergyGate::reset() noexcept {
 }
 
 EnergyMetrics EnergyGate::evaluate(std::span<const int16_t> pcm_frame) noexcept {
-    EnergyMetrics metrics{};
-    if (pcm_frame.empty()) {
-        metrics.gate_open = (remaining_hangover_ > 0);
-        if (remaining_hangover_ > 0) {
-            --remaining_hangover_;
-        }
-        return metrics;
-    }
-
-    metrics.rms_dbfs = compute_rms_dbfs(pcm_frame);
-
-    std::size_t zero_crossings = 0;
-    for (std::size_t i = 1; i < pcm_frame.size(); ++i) {
-        if ((pcm_frame[i - 1] >= 0 && pcm_frame[i] < 0) ||
-            (pcm_frame[i - 1] < 0 && pcm_frame[i] >= 0)) {
-            ++zero_crossings;
-        }
-    }
-    if (pcm_frame.size() > 1) {
-        metrics.zcr = static_cast<float>(zero_crossings) /
-                      static_cast<float>(pcm_frame.size() - 1);
-    }
-
-    if (metrics.rms_dbfs >= threshold_dbfs_) {
+    auto metrics = measure_frame(pcm_frame, sample_rate_hz_, channels_, threshold_dbfs_, bounds_);
+    if (metrics.speech_candidate) {
         remaining_hangover_ = hangover_frames_;
         metrics.gate_open = true;
     } else if (remaining_hangover_ > 0) {
         --remaining_hangover_;
         metrics.gate_open = true;
-    } else {
-        metrics.gate_open = false;
     }
-
     return metrics;
 }
 
 bool EnergyVadFallback::is_speech(std::span<const int16_t> frame_pcm,
                                   int sample_rate_hz) noexcept {
     (void)sample_rate_hz;
-    return compute_rms_dbfs(frame_pcm) >= speech_threshold_dbfs_;
+    double sum_squares = 0.0;
+    for (const int sample : frame_pcm) {
+        sum_squares += sample * sample;
+    }
+    return rms_dbfs(sum_squares, frame_pcm.size()) >= speech_threshold_dbfs_;
+}
+
+bool EnergyZcrVad::is_speech(std::span<const int16_t> frame_pcm,
+                             int sample_rate_hz) noexcept {
+    return measure_frame(frame_pcm, sample_rate_hz, channels_, threshold_dbfs_, bounds_)
+        .speech_candidate;
 }
 
 }  // namespace echovault

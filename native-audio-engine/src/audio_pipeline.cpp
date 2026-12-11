@@ -29,13 +29,14 @@ bool AudioPipeline::init(const PipelineConfig& config,
     }
 
     hpf_.configure(config_.sample_rate_hz, config_.hpf_cutoff_hz);
-    energy_gate_.configure(config_.energy_threshold_dbfs, config_.frame_ms, config_.hangover_ms);
+    energy_gate_.configure(config_.energy_threshold_dbfs, config_.frame_ms, config_.hangover_ms,
+                           config_.sample_rate_hz, config_.channels, config_.zcr_bounds);
 
     const std::size_t pre_roll_samples = static_cast<std::size_t>(
         std::max(config_.pre_roll_seconds, 0) * config_.sample_rate_hz * config_.channels);
     ring_buffer_.reserve(pre_roll_samples);
 
-    vad_ = vad ? std::move(vad) : std::make_unique<EnergyVadFallback>(config_.energy_threshold_dbfs);
+    vad_ = std::move(vad);
     encoder_ = encoder ? std::move(encoder) : create_opus_encoder();
     if (!encoder_->init(config_.sample_rate_hz, config_.channels, config_.bitrate_bps)) {
         return false;
@@ -101,8 +102,9 @@ void AudioPipeline::process_single_frame(std::span<int16_t> frame_pcm,
 
     hpf_.process_in_place(frame_pcm, config_.channels);
     const EnergyMetrics metrics = energy_gate_.evaluate(frame_pcm);
-    const bool speech = metrics.gate_open &&
-                        vad_->is_speech(frame_pcm, config_.sample_rate_hz);
+    const bool speech = metrics.gate_open && (vad_
+        ? vad_->is_speech(frame_pcm, config_.sample_rate_hz)
+        : stats_.recording_active || metrics.speech_candidate);
 
     if (!speech) {
         if (stats_.recording_active) {
@@ -213,7 +215,9 @@ int AudioPipeline::flush_segment() noexcept {
     leftover_samples_ = 0;
     ring_buffer_.clear();
     energy_gate_.reset();
-    vad_->reset();
+    if (vad_) {
+        vad_->reset();
+    }
     return 0;
 }
 

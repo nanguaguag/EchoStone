@@ -5,6 +5,7 @@
 #include "echovault/ring_buffer.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -86,6 +87,50 @@ void test_biquad_hpf_attenuates_pocket_rumble() {
     EV_CHECK(pass_loss_db < 1.0, "1kHz voice band must pass with <1 dB loss");
 }
 
+double filter_loss_db(echovault::BiquadHpf& filter, double frequency_hz) {
+    auto pcm = generate_sine(frequency_hz, 16000, 1000, 12000.0);
+    const double input_rms = measure_rms(pcm);
+    filter.reset();
+    filter.process_in_place(pcm);
+    // Skip the initial step response before measuring the steady-state transfer function.
+    pcm.erase(pcm.begin(), pcm.begin() + 8000);
+    return 20.0 * std::log10(input_rms / measure_rms(pcm));
+}
+
+void test_biquad_hpf_sweep_and_stereo() {
+    echovault::BiquadHpf filter;
+    EV_CHECK(filter_loss_db(filter, 20.0) > 28.0, "20Hz rumble attenuates by over 28dB");
+    EV_CHECK(filter_loss_db(filter, 40.0) > 15.0, "40Hz rumble attenuates by over 15dB");
+    const double loss_80_hz = filter_loss_db(filter, 80.0);
+    EV_CHECK(loss_80_hz > 7.0 && loss_80_hz < 9.0, "80Hz follows the Butterworth transition");
+    for (double frequency_hz : {300.0, 1000.0, 4000.0}) {
+        EV_CHECK(std::abs(filter_loss_db(filter, frequency_hz)) < 1.5, "Passband loss stays below 1.5dB");
+    }
+
+    filter.set_cutoff(240.0f);
+    EV_CHECK(filter.cutoff_hz() == 240.0f && filter.sample_rate_hz() == 16000,
+             "Reconfiguration retains the sampling rate");
+    EV_CHECK(filter_loss_db(filter, 40.0) > 28.0, "Higher cutoff further attenuates rumble");
+    filter.set_cutoff(120.0f);
+
+    auto rumble = generate_sine(30.0, 16000, 500, 12000.0);
+    auto speech = generate_sine(1000.0, 16000, 500, 12000.0);
+    std::vector<int16_t> stereo(rumble.size() * 2);
+    for (std::size_t i = 0; i < rumble.size(); ++i) {
+        stereo[i * 2] = rumble[i];
+        stereo[i * 2 + 1] = speech[i];
+    }
+    filter.process_in_place(stereo, 2);
+    echovault::BiquadHpf mono;
+    mono.process_in_place(rumble);
+    mono.reset();
+    mono.process_in_place(speech);
+    for (std::size_t i = 0; i < rumble.size(); ++i) {
+        EV_CHECK(stereo[i * 2] == rumble[i] && stereo[i * 2 + 1] == speech[i],
+                 "Stereo output equals two independently filtered mono tracks");
+    }
+}
+
 void test_energy_gate_and_hangover() {
     echovault::EnergyGate gate;
     gate.configure(-40.0f, 20, 60);  // 3 frames hangover
@@ -100,6 +145,50 @@ void test_energy_gate_and_hangover() {
     EV_CHECK(gate.evaluate(silence).gate_open, "Hangover frame 2 stays open");
     EV_CHECK(gate.evaluate(silence).gate_open, "Hangover frame 3 stays open");
     EV_CHECK(!gate.evaluate(silence).gate_open, "Gate closes after hangover expires");
+}
+
+void test_zcr_bounds_and_stereo_detection() {
+    const std::vector<int16_t> dc(320, 8000);
+    const auto hiss = generate_sine(6000.0, 16000, 20, 8000.0);
+    const auto speech = generate_sine(1000.0, 16000, 20, 8000.0);
+    echovault::EnergyZcrVad detector;
+    EV_CHECK(!detector.is_speech(dc, 16000), "Lower crossing bound rejects loud DC");
+    EV_CHECK(!detector.is_speech(hiss, 16000), "Upper crossing bound rejects high-frequency hiss");
+    EV_CHECK(detector.is_speech(speech, 16000), "RMS and crossing bounds admit speech-band frames");
+    echovault::EnergyZcrVad energy_only(-42.0f, 1, {.enabled = false});
+    EV_CHECK(energy_only.is_speech(dc, 16000), "Crossing bounds may be disabled");
+
+    echovault::EnergyGate stereo_gate;
+    stereo_gate.configure(-42.0f, 20, 0, 16000, 2);
+    std::array<int16_t, 640> stereo{};
+    for (std::size_t i = 0; i < dc.size(); ++i) {
+        stereo[i * 2] = dc[i];
+        stereo[i * 2 + 1] = -dc[i];
+    }
+    EV_CHECK(!stereo_gate.evaluate(stereo).gate_open, "Opposite DC tracks have no within-channel crossings");
+    for (std::size_t i = 0; i < dc.size(); ++i) {
+        stereo[i * 2 + 1] = speech[i] / 10;
+    }
+    EV_CHECK(stereo_gate.evaluate(stereo).speech_candidate, "Quieter speech survives louder DC on the other track");
+}
+
+void test_pipeline_rejects_pocket_noise() {
+    auto pocket = generate_sine(40.0, 16000, 1000, 12000.0);
+    const auto rub = generate_sine(25.0, 16000, 200, 9500.0);
+    for (std::size_t i = 0; i < rub.size(); ++i) {
+        const double fade = std::sin(std::numbers::pi * i / rub.size());
+        pocket[4000 + i] += static_cast<int16_t>(rub[i] * fade * fade);
+    }
+
+    echovault::AudioPipeline pipeline;
+    EV_CHECK(pipeline.init({}), "Pocket pipeline initializes");
+    EV_CHECK(pipeline.process_pcm(pocket, 1000) == 0, "Synthetic pocket burst processes cleanly");
+    EV_CHECK(pipeline.stats().frames_gated_out == 50 && pipeline.stats().frames_encoded == 0,
+             "Rumble plus a cloth-rub burst stays below the combined speech gate");
+    const auto speech = generate_sine(800.0, 16000, 200, 9000.0);
+    EV_CHECK(pipeline.process_pcm(speech, 2000) == 0 && pipeline.stats().recording_active,
+             "Speech following the pocket burst triggers recording");
+    EV_CHECK(pipeline.stats().frames_encoded == 60, "Speech encodes with all 50 preceding pre-roll frames");
 }
 
 void test_ring_buffer_chronological_wrap() {
@@ -279,7 +368,10 @@ void test_ogg_opus_muxer_1s_roundtrip() {
 
 int main() {
     test_biquad_hpf_attenuates_pocket_rumble();
+    test_biquad_hpf_sweep_and_stereo();
     test_energy_gate_and_hangover();
+    test_zcr_bounds_and_stereo_detection();
+    test_pipeline_rejects_pocket_noise();
     test_ring_buffer_chronological_wrap();
     test_pipeline_burst_and_preroll_encoding();
     test_ogg_opus_muxer_1s_roundtrip();

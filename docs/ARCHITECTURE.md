@@ -150,7 +150,7 @@ CMake resolves `opus` deterministically without breaking offline workflows:
   * Each burst (`8,000`–`16,000` samples) is sliced inside C++ into **`20ms` (`320`-sample)** DSP/Opus frames on a LITTLE-core-pinned loop.
 * **3-Stage Filter Funnel**:
   * **L1 — `BiquadHpf`**: 2nd-order Butterworth high-pass filter (`fc = 120 Hz`, `Q = 0.7071`) attenuating pocket fabric friction and wind rumble (`>24 dB` attenuation below `30 Hz`).
-  * **L2 — `EnergyGate` + Optional `WebRTC VAD`**: Scalar RMS dBFS threshold + Zero-Crossing Rate (ZCR) check + configurable hangover window (`~800ms`), optionally augmented by pure-C lightweight `WebRTC VAD (libfvad)` without heavy neural runtime overhead.
+  * **L2 — `EnergyGate` + Optional `WebRTC VAD`**: Per-channel RMS dBFS and Zero-Crossing Rate (ZCR) bounds. Either channel can qualify, with both features tested on the same channel. V1 defaults to 125–9000 crossings per second and 1200 ms of hangover. `EnergyZcrVad` exposes the same features through `IVadDetector`. That boundary can also host pure-C `WebRTC VAD (libfvad)` or the deferred V2 Silero VAD.
   * **L3 — `IVadDetector` + `RingBuffer` / RAM Flashback**: Pre-roll circular buffer retains **3–5 seconds** of recent HPF-cleaned PCM; in optional **RAM-Only Flashback (Dashcam) Mode**, up to **30 minutes (~5.3 MiB @ 24kbps)** of compressed Opus frames reside exclusively in RAM (zero disk writes) until explicitly persisted (e.g., via LSPosed double-tap Volume-Down).
 * **Encoding & Container**:
   * `libopus` (`OPUS_APPLICATION_VOIP`, `VBR=ON`, `DTX=ON`, `16–32 kbps` dynamic target) muxed into standard **RFC 7845 OggOpus (`.opus`)** segments (immediately inspectable and `sherpa-onnx`-compatible in V2).

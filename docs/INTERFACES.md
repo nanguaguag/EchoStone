@@ -83,8 +83,9 @@ struct PipelineConfig {
     float energy_threshold_dbfs = -42.0f;
     int pre_roll_seconds = 3;
     int hangover_ms = 1200;
+    ZcrBounds zcr_bounds{};     // enabled; 125–9000 crossings/s, checked per channel
     std::string output_dir;
-    std::string source_tag = "ambient";
+    std::string source_tag = "amb";
 };
 
 class IVadDetector {

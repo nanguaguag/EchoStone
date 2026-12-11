@@ -1,5 +1,7 @@
 #pragma once
 
+#include "echovault/energy_gate.hpp"
+
 #include <cstdint>
 #include <span>
 
@@ -32,6 +34,23 @@ public:
 
 private:
     float speech_threshold_dbfs_;
+};
+
+/** Stateless, allocation-free L2 adapter for callers using the IVadDetector boundary. */
+class EnergyZcrVad final : public IVadDetector {
+public:
+    explicit EnergyZcrVad(float threshold_dbfs = -42.0f, int channels = 1,
+                          ZcrBounds bounds = {}) noexcept
+        : threshold_dbfs_(threshold_dbfs), channels_(channels == 2 ? 2 : 1), bounds_(bounds) {}
+
+    [[nodiscard]] bool is_speech(std::span<const int16_t> frame_pcm,
+                                 int sample_rate_hz) noexcept override;
+    void reset() noexcept override {}
+
+private:
+    float threshold_dbfs_;
+    int channels_;
+    ZcrBounds bounds_;
 };
 
 }  // namespace echovault

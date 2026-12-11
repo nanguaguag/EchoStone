@@ -11,9 +11,10 @@ namespace echovault {
  */
 class BiquadHpf final {
 public:
-    BiquadHpf() noexcept = default;
+    BiquadHpf() noexcept { configure(sample_rate_hz_); }
 
     void configure(int sample_rate_hz, float cutoff_hz = 120.0f) noexcept;
+    void set_cutoff(float cutoff_hz) noexcept { configure(sample_rate_hz_, cutoff_hz); }
     void reset() noexcept;
 
     [[nodiscard]] float process_sample(float x) noexcept;
@@ -23,6 +24,8 @@ public:
     [[nodiscard]] int sample_rate_hz() const noexcept { return sample_rate_hz_; }
 
 private:
+    [[nodiscard]] float process_channel(float sample, int channel) noexcept;
+
     static constexpr int kMaxChannels = 2;
 
     int sample_rate_hz_ = 16000;

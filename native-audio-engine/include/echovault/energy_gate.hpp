@@ -9,6 +9,13 @@ struct EnergyMetrics {
     float rms_dbfs = -120.0f;
     float zcr = 0.0f;
     bool gate_open = false;
+    bool speech_candidate = false;
+};
+
+struct ZcrBounds {
+    bool enabled = true;
+    float min_crossings_per_second = 125.0f;
+    float max_crossings_per_second = 9000.0f;
 };
 
 /**
@@ -19,13 +26,17 @@ class EnergyGate final {
 public:
     EnergyGate() noexcept = default;
 
-    void configure(float threshold_dbfs, int frame_ms, int hangover_ms) noexcept;
+    void configure(float threshold_dbfs, int frame_ms, int hangover_ms,
+                   int sample_rate_hz = 16000, int channels = 1, ZcrBounds bounds = {}) noexcept;
     void reset() noexcept;
 
     [[nodiscard]] EnergyMetrics evaluate(std::span<const int16_t> pcm_frame) noexcept;
 
 private:
     float threshold_dbfs_ = -42.0f;
+    int sample_rate_hz_ = 16000;
+    int channels_ = 1;
+    ZcrBounds bounds_{};
     int hangover_frames_ = 60;
     int remaining_hangover_ = 0;
 };

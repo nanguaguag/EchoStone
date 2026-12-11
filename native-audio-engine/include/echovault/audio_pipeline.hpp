@@ -24,6 +24,7 @@ struct PipelineConfig {
     float energy_threshold_dbfs = -42.0f;
     int pre_roll_seconds = 3;
     int hangover_ms = 1200;
+    ZcrBounds zcr_bounds{};
     std::string output_dir;
     std::string source_tag = "amb";
 };

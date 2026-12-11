@@ -4,13 +4,21 @@
 
 ## Current Status
 
-* **Active Phase**: V1 Foundation (`V1-00`, `V1-01` Completed; v1.2 Architecture Patches Applied)
-* **Next Single Focus Task**: **`V1-02`** — Follow [workorders/README.md](../workorders/README.md) and execute [V1-02](../workorders/V1-02_dsp_hpf_energy_gate_and_webrtc_vad_eval.md) through `V1-12` sequentially.
+* **Active Phase**: V1 Foundation (`V1-00`–`V1-02` Completed; v1.2 Architecture Patches Applied)
+* **Next Single Focus Task**: **`V1-03`** — Pre-roll and RAM flashback pipeline.
 * **Repository VCS**: Git initialized with `third_party/opus` submodule pinned at `v1.6.1`.
 
 ---
 
 ## Completed Milestones
+
+### `V1-02` — Stereo HPF and RMS/ZCR speech gate (`2026-12-12`)
+
+* Configurable 120 Hz HPF with independent channel state. The gate checks RMS and ZCR on each channel, with configurable crossing bounds and hangover. `EnergyZcrVad` provides a pure C++20 `IVadDetector` implementation.
+* `cmake -S native-audio-engine -B build-host -G Ninja && cmake --build build-host && ctest --test-dir build-host --output-on-failure --verbose` → `1/1` passed with static Opus. Includes 20–4000 Hz sweep, stereo isolation, DC/hiss, hangover and synthetic pocket-rub rejection.
+* `sh -n magisk-module/customize.sh` → exit 0.
+* `JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10 ./gradlew :app:compileDebugKotlin :xposed-module:compileDebugKotlin :app:testDebugUnitTest :app:packageMagiskModule --no-daemon` → `BUILD SUCCESSFUL`. Both native ABIs rebuilt. Gradle reused the existing 5 passing JVM results.
+* Magisk ZIP integrity and required entries verified. `llvm-readelf -lW` reported `0x4000` for every `PT_LOAD` segment in APK-packaged `libechovault_jni.so` and `libc++_shared.so` on `arm64-v8a` and `x86_64`.
 
 ### `V1-01` & Architecture Patch `v1.2` (`2026-12-12`)
 * **6 Architecture Patches Applied & Synced** across [初步系统架构与功能设计文档.md](../初步系统架构与功能设计文档.md), [ARCHITECTURE.md](ARCHITECTURE.md), [INTERFACES.md](INTERFACES.md), [privapp-permissions-echovault.xml](../magisk-module/system/etc/permissions/privapp-permissions-echovault.xml), [AndroidManifest.xml](../app/src/main/AndroidManifest.xml), and [SystemServerHook.kt](../xposed-module/src/main/kotlin/com/echovault/xposed/SystemServerHook.kt):
