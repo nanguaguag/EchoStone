@@ -4,9 +4,34 @@
 #include <array>
 #include <chrono>
 #include <cstdio>
+#include <filesystem>
+#include <string_view>
 #include <utility>
 
 namespace echovault {
+namespace {
+
+bool valid_source_tag(std::string_view tag) noexcept {
+    return tag.size() < CompletedSegmentMeta{}.source_tag.size() &&
+           tag.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_") == std::string_view::npos;
+}
+
+int format_segment_path(std::span<char> path, const char* directory, const char* source,
+                        int64_t epoch_ms, uint32_t sequence) noexcept {
+    using namespace std::chrono;
+    const sys_time<milliseconds> start{milliseconds{epoch_ms}};
+    const auto day = floor<days>(start);
+    const year_month_day date{day};
+    const hh_mm_ss time{start - day};
+    return std::snprintf(
+        path.data(), path.size(), "%s/%04d%02u%02u_%02d%02d%02d_%03d_%s_%04u.opus",
+        directory, static_cast<int>(date.year()), static_cast<unsigned>(date.month()),
+        static_cast<unsigned>(date.day()), static_cast<int>(time.hours().count()),
+        static_cast<int>(time.minutes().count()), static_cast<int>(time.seconds().count()),
+        static_cast<int>(time.subseconds().count()), *source ? source : "amb", sequence);
+}
+
+}  // namespace
 
 AudioPipeline::~AudioPipeline() {
     flush_segment();
@@ -17,7 +42,7 @@ bool AudioPipeline::init(const PipelineConfig& config,
                          std::unique_ptr<IOpusEncoder> encoder) {
     if (config.sample_rate_hz <= 0 || (config.channels != 1 && config.channels != 2) ||
         config.frame_ms <= 0 || config.frame_ms > 120 || config.max_segment_seconds <= 0 ||
-        config.pre_roll_seconds < 0 || config.pre_roll_seconds > 5 ||
+        config.pre_roll_seconds < 0 || config.pre_roll_seconds > 5 || !valid_source_tag(config.source_tag) ||
         (config.ram_flashback_only &&
          (config.flashback_max_bytes < RamFlashbackRing::kMaxPacketBytes ||
           config.flashback_duration_ms < static_cast<uint32_t>(config.frame_ms)))) {
@@ -60,6 +85,8 @@ bool AudioPipeline::init(const PipelineConfig& config,
     last_segment_path_.clear();
     leftover_samples_ = 0;
     segment_seq_ = 0;
+    completed_head_ = 0;
+    completed_count_ = 0;
     stats_ = PipelineStats{};
     initialized_ = true;
     return true;
@@ -167,21 +194,12 @@ bool AudioPipeline::encode_and_mux_frame(std::span<const int16_t> pcm_frame,
 
 bool AudioPipeline::open_next_segment(int64_t start_epoch_ms) noexcept {
     if (!config_.output_dir.empty() && !encoder_->is_stub()) {
-        using namespace std::chrono;
-        const sys_time<milliseconds> start{milliseconds{start_epoch_ms}};
-        const auto day = floor<days>(start);
-        const year_month_day date{day};
-        const hh_mm_ss time{start - day};
-
-        ++segment_seq_;
+        if (completed_count_ == completed_.size()) {
+            return false;
+        }
         std::array<char, 512> path{};
-        const int written = std::snprintf(
-            path.data(), path.size(), "%s/%04d%02u%02u_%02d%02d%02d_%03d_%s_%04u.opus",
-            config_.output_dir.c_str(), static_cast<int>(date.year()), static_cast<unsigned>(date.month()),
-            static_cast<unsigned>(date.day()), static_cast<int>(time.hours().count()),
-            static_cast<int>(time.minutes().count()), static_cast<int>(time.seconds().count()),
-            static_cast<int>(time.subseconds().count()),
-            config_.source_tag.empty() ? "amb" : config_.source_tag.c_str(), segment_seq_);
+        const int written = format_segment_path(path, config_.output_dir.c_str(), config_.source_tag.c_str(),
+                                                start_epoch_ms, ++segment_seq_);
         if (written <= 0 || static_cast<std::size_t>(written) >= path.size()) {
             return false;
         }
@@ -203,6 +221,8 @@ uint16_t AudioPipeline::pre_skip_48k() const noexcept {
 }
 
 bool AudioPipeline::close_active_segment() noexcept {
+    const auto start_ms = stats_.active_segment_start_ms;
+    const auto duration_ms = stats_.active_segment_duration_ms;
     stats_.recording_active = false;
     stats_.active_segment_start_ms = 0;
     stats_.active_segment_duration_ms = 0;
@@ -214,7 +234,7 @@ bool AudioPipeline::close_active_segment() noexcept {
         std::remove(last_segment_path_.c_str());
         return false;
     }
-    ++stats_.segments_written;
+    store_completion(last_segment_path_, start_ms, duration_ms, muxer_.bytes_written(), 0);
     return true;
 }
 
@@ -234,7 +254,7 @@ int AudioPipeline::flush_segment() noexcept {
 }
 
 int AudioPipeline::update_mode(std::string source_tag, int bitrate_bps) {
-    if (!initialized_) {
+    if (!initialized_ || !valid_source_tag(source_tag)) {
         return -1;
     }
     if (!encoder_->set_bitrate(bitrate_bps)) {
@@ -248,10 +268,91 @@ int AudioPipeline::update_mode(std::string source_tag, int bitrate_bps) {
     return 0;
 }
 
+int AudioPipeline::set_ram_flashback_mode(bool enabled, std::size_t max_ram_bytes) {
+    if (!initialized_ || (enabled && (encoder_->is_stub() || max_ram_bytes < RamFlashbackRing::kMaxPacketBytes))) {
+        return -1;
+    }
+    if (enabled == config_.ram_flashback_only && (!enabled || max_ram_bytes == config_.flashback_max_bytes)) {
+        return 0;
+    }
+    RamFlashbackRing ring;
+    if (enabled) {
+        ring.reserve(max_ram_bytes, config_.flashback_duration_ms / config_.frame_ms,
+                     config_.flashback_duration_ms);
+    }
+    if (flush_segment() != 0) {
+        return -2;
+    }
+    flashback_ring_ = std::move(ring);
+    config_.ram_flashback_only = enabled;
+    config_.flashback_max_bytes = max_ram_bytes;
+    return 0;
+}
+
 bool AudioPipeline::freeze_flashback(const std::string& output_path) const {
     return initialized_ && config_.ram_flashback_only &&
            flashback_ring_.freeze_to_ogg_opus(output_path, config_.sample_rate_hz,
                                              config_.channels, pre_skip_48k());
+}
+
+bool AudioPipeline::freeze_flashback_to_dir(const std::string& output_dir, int64_t timestamp_ms,
+                                            std::string& output_path) {
+    const auto duration_ms = static_cast<int64_t>(flashback_ring_.duration_ms());
+    if (output_dir.empty() || completed_count_ == completed_.size() || duration_ms == 0 ||
+        timestamp_ms < duration_ms) {
+        return false;
+    }
+
+    const auto start_ms = timestamp_ms - duration_ms;
+    std::array<char, 512> path{};
+    const int written = format_segment_path(path, output_dir.c_str(), config_.source_tag.c_str(),
+                                            start_ms, ++segment_seq_);
+    if (written <= 0 || static_cast<std::size_t>(written) >= path.size()) {
+        return false;
+    }
+    output_path.assign(path.data(), static_cast<std::size_t>(written));
+    if (!freeze_flashback(output_path)) {
+        return false;
+    }
+
+    std::error_code error;
+    const auto bytes = std::filesystem::file_size(output_path, error);
+    if (error) {
+        std::remove(output_path.c_str());
+        return false;
+    }
+    constexpr int kFlashbackFlag = 8;
+    store_completion(output_path, start_ms, duration_ms, bytes, kFlashbackFlag);
+    return true;
+}
+
+const CompletedSegmentMeta* AudioPipeline::peek_completed_segment() const noexcept {
+    return completed_count_ == 0 ? nullptr : &completed_[completed_head_];
+}
+
+void AudioPipeline::pop_completed_segment() noexcept {
+    if (completed_count_ != 0) {
+        completed_head_ = (completed_head_ + 1) % completed_.size();
+        --completed_count_;
+    }
+}
+
+void AudioPipeline::store_completion(const std::string& path, int64_t start_ms, int64_t duration_ms,
+                                     uint64_t size_bytes, int flags) noexcept {
+    auto& event = completed_[(completed_head_ + completed_count_) % completed_.size()];
+    std::copy_n(path.c_str(), path.size() + 1, event.file_path.data());
+    const std::string_view tag = config_.source_tag.empty()
+        ? std::string_view{"amb"} : std::string_view{config_.source_tag};
+    std::copy(tag.begin(), tag.end(), event.source_tag.begin());
+    event.source_tag[tag.size()] = '\0';
+    event.start_epoch_ms = start_ms;
+    event.duration_ms = duration_ms;
+    event.size_bytes = size_bytes;
+    event.sample_rate_hz = config_.sample_rate_hz;
+    event.channels = config_.channels;
+    event.flags = flags;
+    ++completed_count_;
+    ++stats_.segments_written;
 }
 
 }  // namespace echovault

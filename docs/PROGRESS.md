@@ -4,13 +4,21 @@
 
 ## Current Status
 
-* **Active Phase**: V1 Foundation (`V1-00`–`V1-03` Completed)
-* **Next Single Focus Task**: **`V1-04`** — JNI events and LITTLE-core affinity.
+* **Active Phase**: V1 Foundation (`V1-00`–`V1-04` Completed)
+* **Next Single Focus Task**: **`V1-05`** — Direct Boot storage and start policy.
 * **Repository VCS**: Git initialized with `third_party/opus` submodule pinned at `v1.6.1`.
 
 ---
 
 ## Completed Milestones
+
+### `V1-04` (`2026-12-12`)
+
+* Exposed typed completion events, statistics, and RAM flashback mode and freeze controls. A bounded native FIFO applies backpressure until the owner drains it.
+* Validated direct-buffer capacity, alignment and interleaving before handing PCM to the pipeline. LITTLE-core affinity respects the existing thread mask.
+* `cmake -S native-audio-engine -B build-host -G Ninja && cmake --build build-host && ctest --test-dir build-host --output-on-failure --verbose` → `1/1` passed. Covers FIFO completion metadata for rotated segments and RAM export.
+* `JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10 ./gradlew :app:compileDebugKotlin :xposed-module:compileDebugKotlin :app:testDebugUnitTest --rerun :app:assembleDebug :app:packageMagiskModule --no-daemon` → `BUILD SUCCESSFUL`, 7/7 JVM tests passed, including JNI JVM signature checks. Both native ABIs rebuilt.
+* `sh -n magisk-module/customize.sh` → exit 0. Magisk ZIP integrity and contents verified. `llvm-readelf -lW` reported `0x4000` for every APK `PT_LOAD` on both ABIs. An Android device was visible via ADB. No app was installed and no JNI instrumentation ran on it during this ticket.
 
 ### `V1-03` (`2026-12-12`)
 

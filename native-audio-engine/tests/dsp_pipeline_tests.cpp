@@ -383,24 +383,41 @@ void test_segment_rotation_and_flashback() {
         const auto packets = read_audio_packets(dir / name.data(), frame_counts[i] * 960);
         EV_CHECK(packets.size() == frame_counts[i], "Each rotated segment has the exact frame count");
         check_packets_decode(packets);
+        const auto* event = pipeline.peek_completed_segment();
+        EV_CHECK(event != nullptr, "Each finalized file emits a completion event");
+        if (event) {
+            const auto path = dir / name.data();
+            EV_CHECK(path == event->file_path.data() && std::string_view(event->source_tag.data()) == "amb" &&
+                     event->start_epoch_ms == 10000 + static_cast<int64_t>(i) * 1000 &&
+                     event->duration_ms == static_cast<int64_t>(frame_counts[i]) * 20 &&
+                     event->size_bytes == std::filesystem::file_size(path) && event->channels == 1 &&
+                     event->sample_rate_hz == 16000 && event->flags == 0, "Complete event matches its file");
+            pipeline.pop_completed_segment();
+        }
     }
+    EV_CHECK(!pipeline.peek_completed_segment(), "Exhausted queue is empty");
 
     const auto ram_dir = dir / "flashback";
     std::filesystem::create_directory(ram_dir);
     config.output_dir = ram_dir.string();
-    config.ram_flashback_only = true;
     config.flashback_duration_ms = 60;
     EV_CHECK(pipeline.init(config), "Flashback pipeline initializes");
+    EV_CHECK(pipeline.set_ram_flashback_mode(true, 16000) == 0, "Flashback mode changes at runtime");
     watch_allocations = true;
     const int buffered = pipeline.process_pcm(speech, 20000);
     watch_allocations = false;
     EV_CHECK(buffered == 0 && std::filesystem::is_empty(ram_dir), "Flashback ingest writes no files");
     EV_CHECK(allocation_count == 0, "Flashback packet pushes allocate no C++ heap");
-    const auto frozen = ram_dir / "frozen.opus";
-    EV_CHECK(pipeline.freeze_flashback(frozen.string()), "Explicit freeze persists the recent audio");
+    std::string frozen;
+    EV_CHECK(pipeline.freeze_flashback_to_dir(ram_dir.string(), 22340, frozen),
+             "Explicit freeze persists the recent audio");
     const auto packets = read_audio_packets(frozen, 2880);
     EV_CHECK(packets.size() == 3, "Time bound retains exactly three recent frames");
     check_packets_decode(packets);
+    const auto* flashback = pipeline.peek_completed_segment();
+    EV_CHECK(flashback && flashback->flags == 8 && flashback->start_epoch_ms == 22280 &&
+             flashback->duration_ms == 60, "Flashback freeze exposes its completion metadata");
+    EV_CHECK(pipeline.set_ram_flashback_mode(false, 0) == 0, "Disk mode can resume without recreating handle");
 
     auto encoder = echovault::create_opus_encoder();
     EV_CHECK(encoder->init(16000, 1, 24000), "Flashback fixture encoder initializes");

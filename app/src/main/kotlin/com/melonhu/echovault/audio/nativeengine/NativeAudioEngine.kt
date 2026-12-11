@@ -2,9 +2,20 @@ package com.melonhu.echovault.audio.nativeengine
 
 import java.nio.ByteBuffer
 
+internal class NativeCompletedSegment(
+    val filePath: String,
+    val sourceTag: String,
+    val startEpochMs: Long,
+    val durationMs: Long,
+    val sizeBytes: Long,
+    val sampleRateHz: Int,
+    val channels: Int,
+    val flags: Int
+)
+
 /**
  * JNI wrapper over native-audio-engine (libechovault_jni.so).
- * Lifecycle is strictly controlled through opaque native handle pointers.
+ * Each handle belongs to one worker, which serializes every use and destroys it once.
  */
 internal object NativeAudioEngine {
 
@@ -53,6 +64,15 @@ internal object NativeAudioEngine {
     external fun nativeFlushSegment(handle: Long): Int
 
     external fun nativeSetMode(handle: Long, sourceTag: String, bitrateBps: Int): Int
+
+    external fun nativePollCompletedSegment(handle: Long): NativeCompletedSegment?
+
+    external fun nativeSetRamFlashbackMode(handle: Long, enabled: Boolean, maxRamBytes: Int): Int
+
+    external fun nativeFreezeRamFlashback(handle: Long, outputDir: String, timestampMs: Long): String?
+
+    /** Processed, gated, encoded, encoded bytes and written segments. */
+    external fun nativeGetStats(handle: Long): LongArray
 
     external fun nativePinToLittleCores(): Boolean
 

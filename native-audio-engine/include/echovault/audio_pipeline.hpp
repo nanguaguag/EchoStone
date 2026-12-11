@@ -8,6 +8,7 @@
 #include "echovault/ring_buffer.hpp"
 #include "echovault/vad_interface.hpp"
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -45,6 +46,17 @@ struct PipelineStats {
     int64_t active_segment_duration_ms = 0;
 };
 
+struct CompletedSegmentMeta {
+    std::array<char, 512> file_path{};
+    std::array<char, 32> source_tag{};
+    int64_t start_epoch_ms = 0;
+    int64_t duration_ms = 0;
+    uint64_t size_bytes = 0;
+    int sample_rate_hz = 0;
+    int channels = 0;
+    int flags = 0;
+};
+
 /**
  * Pure C++20 real-time acoustic pipeline:
  * 500ms ingress chunks -> 20ms frames -> L1 HPF -> L2 EnergyGate -> L3 VAD + RingBuffer -> OggOpus.
@@ -65,8 +77,15 @@ public:
     int process_pcm(std::span<const int16_t> pcm_interleaved, int64_t timestamp_ms) noexcept;
     int flush_segment() noexcept;
     int update_mode(std::string source_tag, int bitrate_bps);
+    int set_ram_flashback_mode(bool enabled, std::size_t max_ram_bytes);
     // Runs on the pipeline owner, outside PCM ingestion.
     bool freeze_flashback(const std::string& output_path) const;
+    bool freeze_flashback_to_dir(const std::string& output_dir, int64_t timestamp_ms,
+                                 std::string& output_path);
+
+    // Poll from the same owner as ingestion. Consume only after delivery succeeds.
+    [[nodiscard]] const CompletedSegmentMeta* peek_completed_segment() const noexcept;
+    void pop_completed_segment() noexcept;
 
     [[nodiscard]] PipelineStats stats() const noexcept { return stats_; }
     [[nodiscard]] const PipelineConfig& config() const noexcept { return config_; }
@@ -80,6 +99,10 @@ private:
     bool close_active_segment() noexcept;
     bool encode_and_mux_frame(std::span<const int16_t> pcm_frame, int64_t frame_epoch_ms) noexcept;
     [[nodiscard]] uint16_t pre_skip_48k() const noexcept;
+    void store_completion(const std::string& path, int64_t start_ms, int64_t duration_ms,
+                          uint64_t size_bytes, int flags) noexcept;
+
+    static constexpr std::size_t kCompletedCapacity = 64;
 
     PipelineConfig config_;
     BiquadHpf hpf_;
@@ -98,6 +121,9 @@ private:
     std::size_t leftover_samples_ = 0;
     int64_t leftover_epoch_ms_ = 0;
     uint32_t segment_seq_ = 0;
+    std::array<CompletedSegmentMeta, kCompletedCapacity> completed_{};
+    std::size_t completed_head_ = 0;
+    std::size_t completed_count_ = 0;
 
     PipelineStats stats_{};
     bool initialized_ = false;

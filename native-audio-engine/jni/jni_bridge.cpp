@@ -1,12 +1,13 @@
 #include "echovault/audio_pipeline.hpp"
 
-#include <android/log.h>
 #include <jni.h>
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <span>
 #include <string>
+#include <utility>
 
 namespace echovault::jni {
 bool pin_calling_thread_to_little_cores() noexcept;
@@ -14,19 +15,22 @@ bool pin_calling_thread_to_little_cores() noexcept;
 
 namespace {
 
-constexpr const char* kLogTag = "EchoVaultJni";
-
-std::string jstring_to_std(JNIEnv* env, jstring value) {
-    if (value == nullptr) {
-        return {};
+bool read_string(JNIEnv* env, jstring value, std::string& out) {
+    if (value == nullptr || env->ExceptionCheck()) {
+        return false;
     }
-    const char* utf = env->GetStringUTFChars(value, nullptr);
-    if (utf == nullptr) {
-        return {};
+    const char* chars = env->GetStringUTFChars(value, nullptr);
+    if (chars == nullptr) {
+        return false;
     }
-    std::string out(utf);
-    env->ReleaseStringUTFChars(value, utf);
-    return out;
+    try {
+        out.assign(chars);
+    } catch (...) {
+        env->ReleaseStringUTFChars(value, chars);
+        throw;
+    }
+    env->ReleaseStringUTFChars(value, chars);
+    return !env->ExceptionCheck();
 }
 
 echovault::AudioPipeline* from_handle(jlong handle) noexcept {
@@ -39,101 +43,170 @@ extern "C" {
 
 JNIEXPORT jlong JNICALL
 Java_com_melonhu_echovault_audio_nativeengine_NativeAudioEngine_nativeCreate(
-    JNIEnv* env,
-    jobject /* thiz */,
-    jint sample_rate_hz,
-    jint channels,
-    jint bitrate_bps,
-    jfloat hpf_cutoff_hz,
-    jfloat energy_threshold_dbfs,
-    jint pre_roll_seconds,
-    jstring output_dir,
-    jstring source_tag) {
-
-    echovault::PipelineConfig config{};
-    config.sample_rate_hz = static_cast<int>(sample_rate_hz);
-    config.channels = static_cast<int>(channels);
-    config.bitrate_bps = static_cast<int>(bitrate_bps);
-    config.hpf_cutoff_hz = static_cast<float>(hpf_cutoff_hz);
-    config.energy_threshold_dbfs = static_cast<float>(energy_threshold_dbfs);
-    config.pre_roll_seconds = static_cast<int>(pre_roll_seconds);
-    config.output_dir = jstring_to_std(env, output_dir);
-    config.source_tag = jstring_to_std(env, source_tag);
-
-    auto pipeline = std::make_unique<echovault::AudioPipeline>();
-    if (!pipeline->init(config)) {
-        __android_log_print(ANDROID_LOG_ERROR, kLogTag, "AudioPipeline init failed");
-        return 0L;
+    JNIEnv* env, jobject, jint sample_rate_hz, jint channels, jint bitrate_bps,
+    jfloat hpf_cutoff_hz, jfloat energy_threshold_dbfs, jint pre_roll_seconds,
+    jstring output_dir, jstring source_tag) {
+    try {
+        echovault::PipelineConfig config;
+        config.sample_rate_hz = sample_rate_hz;
+        config.channels = channels;
+        config.bitrate_bps = bitrate_bps;
+        config.hpf_cutoff_hz = hpf_cutoff_hz;
+        config.energy_threshold_dbfs = energy_threshold_dbfs;
+        config.pre_roll_seconds = pre_roll_seconds;
+        if (!read_string(env, output_dir, config.output_dir) ||
+            !read_string(env, source_tag, config.source_tag)) {
+            return 0;
+        }
+        auto pipeline = std::make_unique<echovault::AudioPipeline>();
+        return pipeline->init(config)
+            ? static_cast<jlong>(reinterpret_cast<uintptr_t>(pipeline.release())) : 0;
+    } catch (...) {
+        return 0;
     }
-
-    return static_cast<jlong>(reinterpret_cast<uintptr_t>(pipeline.release()));
 }
 
 JNIEXPORT jint JNICALL
 Java_com_melonhu_echovault_audio_nativeengine_NativeAudioEngine_nativeProcessPcmDirect(
-    JNIEnv* env,
-    jobject /* thiz */,
-    jlong handle,
-    jobject pcm_buffer,
-    jint byte_length,
-    jlong timestamp_ms) {
-
+    JNIEnv* env, jobject, jlong handle, jobject pcm_buffer, jint byte_length, jlong timestamp_ms) {
     auto* pipeline = from_handle(handle);
-    if (pipeline == nullptr || pcm_buffer == nullptr || byte_length < 0) {
+    if (!pipeline || !pcm_buffer || byte_length < 0 || timestamp_ms < 0 || env->ExceptionCheck()) {
         return -1;
     }
 
-    void* raw_addr = env->GetDirectBufferAddress(pcm_buffer);
-    const jlong cap = env->GetDirectBufferCapacity(pcm_buffer);
-    if (raw_addr == nullptr || cap < byte_length || (byte_length % 2) != 0) {
+    void* address = env->GetDirectBufferAddress(pcm_buffer);
+    if (env->ExceptionCheck()) {
         return -2;
     }
-
-    const auto* samples = static_cast<const int16_t*>(raw_addr);
-    const std::size_t sample_count = static_cast<std::size_t>(byte_length) / sizeof(int16_t);
-    return pipeline->process_pcm(std::span<const int16_t>(samples, sample_count), timestamp_ms);
+    const jlong capacity = env->GetDirectBufferCapacity(pcm_buffer);
+    const auto frame_stride = sizeof(int16_t) * pipeline->config().channels;
+    if (env->ExceptionCheck() || !address || capacity < byte_length ||
+        byte_length % frame_stride != 0 || reinterpret_cast<uintptr_t>(address) % alignof(int16_t) != 0) {
+        return -2;
+    }
+    return pipeline->process_pcm(
+        std::span(static_cast<const int16_t*>(address), byte_length / sizeof(int16_t)), timestamp_ms);
 }
 
 JNIEXPORT jint JNICALL
 Java_com_melonhu_echovault_audio_nativeengine_NativeAudioEngine_nativeFlushSegment(
-    JNIEnv* /* env */,
-    jobject /* thiz */,
-    jlong handle) {
+    JNIEnv*, jobject, jlong handle) {
     auto* pipeline = from_handle(handle);
-    return (pipeline != nullptr) ? pipeline->flush_segment() : -1;
+    return pipeline ? pipeline->flush_segment() : -1;
 }
 
 JNIEXPORT jint JNICALL
 Java_com_melonhu_echovault_audio_nativeengine_NativeAudioEngine_nativeSetMode(
-    JNIEnv* env,
-    jobject /* thiz */,
-    jlong handle,
-    jstring source_tag,
-    jint bitrate_bps) {
+    JNIEnv* env, jobject, jlong handle, jstring source_tag, jint bitrate_bps) {
     auto* pipeline = from_handle(handle);
-    if (pipeline == nullptr) {
+    try {
+        std::string tag;
+        return pipeline && read_string(env, source_tag, tag)
+            ? pipeline->update_mode(std::move(tag), bitrate_bps) : -1;
+    } catch (...) {
+        return -2;
+    }
+}
+
+JNIEXPORT jobject JNICALL
+Java_com_melonhu_echovault_audio_nativeengine_NativeAudioEngine_nativePollCompletedSegment(
+    JNIEnv* env, jobject, jlong handle) {
+    auto* pipeline = from_handle(handle);
+    const auto* event = pipeline ? pipeline->peek_completed_segment() : nullptr;
+    if (!event || env->ExceptionCheck()) {
+        return nullptr;
+    }
+    const auto klass = env->FindClass("com/melonhu/echovault/audio/nativeengine/NativeCompletedSegment");
+    if (!klass || env->ExceptionCheck()) {
+        return nullptr;
+    }
+    const auto constructor = env->GetMethodID(klass, "<init>", "(Ljava/lang/String;Ljava/lang/String;JJJIII)V");
+    if (!constructor || env->ExceptionCheck()) {
+        return nullptr;
+    }
+    const auto path = env->NewStringUTF(event->file_path.data());
+    if (!path || env->ExceptionCheck()) {
+        return nullptr;
+    }
+    const auto source = env->NewStringUTF(event->source_tag.data());
+    if (!source || env->ExceptionCheck()) {
+        return nullptr;
+    }
+    const auto result = env->NewObject(
+        klass, constructor, path, source, static_cast<jlong>(event->start_epoch_ms),
+        static_cast<jlong>(event->duration_ms), static_cast<jlong>(event->size_bytes),
+        static_cast<jint>(event->sample_rate_hz), static_cast<jint>(event->channels),
+        static_cast<jint>(event->flags));
+    if (result && !env->ExceptionCheck()) {
+        pipeline->pop_completed_segment();
+        return result;
+    }
+    return nullptr;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_melonhu_echovault_audio_nativeengine_NativeAudioEngine_nativeSetRamFlashbackMode(
+    JNIEnv*, jobject, jlong handle, jboolean enabled, jint max_ram_bytes) {
+    auto* pipeline = from_handle(handle);
+    if (!pipeline || max_ram_bytes < 0) {
         return -1;
     }
-    return pipeline->update_mode(jstring_to_std(env, source_tag), static_cast<int>(bitrate_bps));
+    try {
+        return pipeline->set_ram_flashback_mode(enabled == JNI_TRUE, static_cast<std::size_t>(max_ram_bytes));
+    } catch (...) {
+        return -2;
+    }
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_melonhu_echovault_audio_nativeengine_NativeAudioEngine_nativeFreezeRamFlashback(
+    JNIEnv* env, jobject, jlong handle, jstring output_dir, jlong timestamp_ms) {
+    auto* pipeline = from_handle(handle);
+    try {
+        std::string directory;
+        std::string path;
+        if (!pipeline || !read_string(env, output_dir, directory) ||
+            !pipeline->freeze_flashback_to_dir(directory, timestamp_ms, path)) {
+            return nullptr;
+        }
+        const auto result = env->NewStringUTF(path.c_str());
+        return env->ExceptionCheck() ? nullptr : result;
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+JNIEXPORT jlongArray JNICALL
+Java_com_melonhu_echovault_audio_nativeengine_NativeAudioEngine_nativeGetStats(
+    JNIEnv* env, jobject, jlong handle) {
+    auto* pipeline = from_handle(handle);
+    if (env->ExceptionCheck()) {
+        return nullptr;
+    }
+    const auto stats = pipeline ? pipeline->stats() : echovault::PipelineStats{};
+    const std::array<jlong, 5> values{
+        static_cast<jlong>(stats.frames_processed), static_cast<jlong>(stats.frames_gated_out),
+        static_cast<jlong>(stats.frames_encoded), static_cast<jlong>(stats.bytes_encoded),
+        static_cast<jlong>(stats.segments_written)
+    };
+    const auto result = env->NewLongArray(values.size());
+    if (!result || env->ExceptionCheck()) {
+        return nullptr;
+    }
+    env->SetLongArrayRegion(result, 0, values.size(), values.data());
+    return env->ExceptionCheck() ? nullptr : result;
 }
 
 JNIEXPORT jboolean JNICALL
 Java_com_melonhu_echovault_audio_nativeengine_NativeAudioEngine_nativePinToLittleCores(
-    JNIEnv* /* env */,
-    jobject /* thiz */) {
+    JNIEnv*, jobject) {
     return echovault::jni::pin_calling_thread_to_little_cores() ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT void JNICALL
 Java_com_melonhu_echovault_audio_nativeengine_NativeAudioEngine_nativeDestroy(
-    JNIEnv* /* env */,
-    jobject /* thiz */,
-    jlong handle) {
-    auto* pipeline = from_handle(handle);
-    if (pipeline != nullptr) {
-        pipeline->flush_segment();
-        delete pipeline;
-    }
+    JNIEnv*, jobject, jlong handle) {
+    delete from_handle(handle);
 }
 
 }  // extern "C"

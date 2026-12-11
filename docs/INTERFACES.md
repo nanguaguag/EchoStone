@@ -50,6 +50,11 @@ internal object NativeAudioEngine {
      */
     external fun nativeSetMode(handle: Long, sourceTag: String, bitrateBps: Int): Int
 
+    external fun nativePollCompletedSegment(handle: Long): NativeCompletedSegment?
+    external fun nativeSetRamFlashbackMode(handle: Long, enabled: Boolean, maxRamBytes: Int): Int
+    external fun nativeFreezeRamFlashback(handle: Long, outputDir: String, timestampMs: Long): String?
+    external fun nativeGetStats(handle: Long): LongArray
+
     /**
      * Pins current processing thread to energy-efficient LITTLE cores when available.
      */
@@ -63,7 +68,8 @@ internal object NativeAudioEngine {
 ```
 
 ### 1.2 Memory Ownership & Real-Time Safety Rules
-* **Zero Global State**: Every call takes `jlong handle` pointing to `echovault::AudioPipeline`.
+* **Worker Ownership**: A nonzero `jlong` owns one `AudioPipeline`. The owner serializes every use, drains completion events after PCM and flush, destroys once, and invalidates the Kotlin handle.
+* **Completion Events**: The native FIFO holds 64 events. It stops opening disk segments when full until the worker polls. The DTO includes path, source tag, start epoch, duration, file bytes, sample rate, channels and flags. A RAM export generates a completion with flag 8. Stats order is processed, gated, encoded, encoded bytes and written segments.
 * **Buffer Ownership**: Kotlin allocates and retains ownership of `DirectByteBuffer`; C++ reads `GetDirectBufferAddress()` synchronously within `nativeProcessPcmDirect()` and NEVER caches the raw pointer across calls.
 * **Hot-Path Allocation Ban**: `AudioPipeline::process()` uses pre-allocated `RingBuffer`, fixed `20ms` (`320` samples/ch @ 16kHz) scratch frames, and pre-sized Opus output packets (`max 4000 bytes`).
 

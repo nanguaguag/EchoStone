@@ -91,8 +91,8 @@ EchoVault handles post-reboot resumption via two distinct paths:
 
 - **State Ownership**: Zero global mutable state in C++. Kotlin owns an opaque `jlong` native pointer (`EchoAudioEngine*`) created by `nativeCreate` and freed by `nativeDestroy`.
 - **Audio Ingress**: Kotlin reads large batches from `AudioRecord` (`500ms–1000ms` buffer = e.g., `25 x 20ms` frames @ 16kHz) into a pre-allocated direct `ByteBuffer` and calls `nativeProcessPcm(handle, directBuffer, sampleCount, timestampMs)`.
-- **Thread Pinning**: When processing in dedicated native worker mode or JNI worker loop, C++ optionally applies `sched_setaffinity` to energy-efficient LITTLE cores (read from `/sys/devices/system/cpu/cpu*/cpu_capacity` or `cpufreq/cpuinfo_max_freq`).
-- **Audio Egress**: C++ writes finalized RFC 7845 OggOpus `.opus` segments directly to the POSIX directory/file path opened in the active DE/CE tier (or via `ParcelFileDescriptor` FD), returning lightweight `SegmentEvent` structs to Kotlin via `nativePollEvents`.
+- **Thread Pinning**: When processing in dedicated native worker mode or JNI worker loop, C++ optionally applies `sched_setaffinity` to LITTLE cores within the thread’s allowed mask. It reads `/sys/devices/system/cpu/cpu*/cpu_capacity` or falls back to `cpufreq/cpuinfo_max_freq`, and leaves the mask alone if there is no reliable distinction.
+- **Audio Egress**: C++ writes finalized RFC 7845 OggOpus `.opus` segments directly to the POSIX directory/file path opened in the active DE/CE tier (or via `ParcelFileDescriptor` FD), returning typed `NativeCompletedSegment` events to the owner via `nativePollCompletedSegment`. A fixed native FIFO provides backpressure when the owner fails to drain it.
 
 ### 4.2 `:xposed-module` (`system_server` / VoIP Apps) ↔ `:app` (`priv-app`)
 
