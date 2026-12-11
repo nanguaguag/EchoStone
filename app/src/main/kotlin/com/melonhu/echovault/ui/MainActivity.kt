@@ -1,6 +1,7 @@
 package com.melonhu.echovault.ui
 
 import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -9,10 +10,15 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.melonhu.echovault.ui.theme.EchoVaultTheme
 
-class MainActivity : ComponentActivity() {
+open class MainActivity : ComponentActivity() {
+
+    protected open val armOnLaunch: Boolean = false
+    private var handledArmRequest = false
+    private var awaitingArmPermission = false
 
     private val viewModel: DiagnosticsViewModel by viewModels()
 
@@ -20,10 +26,16 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
         viewModel.refreshDiagnostics()
+        if (awaitingArmPermission) {
+            awaitingArmPermission = false
+            if (hasMicrophonePermission()) viewModel.setGuardianEnabled(true)
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        handledArmRequest = savedInstanceState?.getBoolean("handledArmRequest") ?: false
+        awaitingArmPermission = savedInstanceState?.getBoolean("awaitingArmPermission") ?: false
         enableEdgeToEdge()
 
         setContent {
@@ -46,6 +58,27 @@ class MainActivity : ComponentActivity() {
         viewModel.refreshDiagnostics()
     }
 
+    override fun onPostResume() {
+        super.onPostResume()
+        if (!armOnLaunch || handledArmRequest) return
+        handledArmRequest = true
+        if (hasMicrophonePermission()) {
+            viewModel.setGuardianEnabled(true)
+        } else {
+            awaitingArmPermission = true
+            requestRequiredPermissions()
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean("handledArmRequest", handledArmRequest)
+        outState.putBoolean("awaitingArmPermission", awaitingArmPermission)
+    }
+
+    private fun hasMicrophonePermission(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
     private fun requestRequiredPermissions() {
         val perms = buildList {
             add(Manifest.permission.RECORD_AUDIO)
@@ -55,4 +88,8 @@ class MainActivity : ComponentActivity() {
         }
         permissionLauncher.launch(perms.toTypedArray())
     }
+}
+
+class GuardianArmActivity : MainActivity() {
+    override val armOnLaunch: Boolean = true
 }

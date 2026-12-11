@@ -1,93 +1,98 @@
 package com.melonhu.echovault.boot
 
-import android.app.ForegroundServiceStartNotAllowedException
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
-import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.melonhu.echovault.EchoVaultApp
 import com.melonhu.echovault.R
 import com.melonhu.echovault.audio.EchoRuntimeCoordinator
 import com.melonhu.echovault.service.EchoKeepAliveService
-import com.melonhu.echovault.ui.MainActivity
+import com.melonhu.echovault.ui.GuardianArmActivity
+
+internal enum class BootStartAction {
+    SKIP,
+    START,
+    PROMPT
+}
 
 internal object RecordingStartPolicy {
-
-    private const val TAG = "RecordingStartPolicy"
     private const val DE_PREFS_NAME = "echovault_de_boot_prefs"
     private const val KEY_GUARDIAN_ARMED = "guardian_armed"
     private const val BOOT_PROMPT_NOTIFICATION_ID = 2001
 
-    fun isGuardianArmedInDePrefs(context: Context): Boolean {
-        val deContext = context.createDeviceProtectedStorageContext()
-        val prefs = deContext.getSharedPreferences(DE_PREFS_NAME, Context.MODE_PRIVATE)
-        return prefs.getBoolean(KEY_GUARDIAN_ARMED, false)
-    }
+    fun isGuardianArmedInDePrefs(context: Context): Boolean =
+        context.createDeviceProtectedStorageContext()
+            .getSharedPreferences(DE_PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_GUARDIAN_ARMED, false)
 
     fun setGuardianArmedInDePrefs(context: Context, armed: Boolean) {
-        val deContext = context.createDeviceProtectedStorageContext()
-        deContext.getSharedPreferences(DE_PREFS_NAME, Context.MODE_PRIVATE)
+        context.createDeviceProtectedStorageContext()
+            .getSharedPreferences(DE_PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_GUARDIAN_ARMED, armed)
             .apply()
     }
 
-    fun tryStartGuardianAfterBoot(context: Context): Boolean {
-        if (!isGuardianArmedInDePrefs(context)) {
-            EchoRuntimeCoordinator.recordEvent("Boot", "Guardian disarmed in DE config; skipping start")
-            return false
+    fun decideBootStartAction(sdkInt: Int, guardianArmed: Boolean, alreadyRunning: Boolean): BootStartAction =
+        when {
+            !guardianArmed || alreadyRunning -> BootStartAction.SKIP
+            sdkInt >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> BootStartAction.PROMPT
+            else -> BootStartAction.START
         }
 
-        val serviceIntent = Intent(context, EchoKeepAliveService::class.java)
-        return try {
-            ContextCompat.startForegroundService(context, serviceIntent)
-            EchoRuntimeCoordinator.recordEvent("Boot", "Ambient Guardian started post-boot")
-            true
-        } catch (ex: Throwable) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                ex is ForegroundServiceStartNotAllowedException
-            ) {
-                Log.w(TAG, "OS boot policy blocked direct microphone FGS start; posting action prompt")
-                EchoRuntimeCoordinator.recordEvent(
-                    "Boot",
-                    "Android 14+ deferred mic FGS at boot; posted arming prompt"
-                )
-                postBootArmingPrompt(context)
-                false
-            } else {
-                Log.e(TAG, "Failed to start guardian service post-boot", ex)
-                EchoRuntimeCoordinator.recordEvent("Boot", "Service start error: ${ex.javaClass.simpleName}")
-                false
-            }
-        }
+    fun tryStartGuardianAfterBoot(context: Context): Boolean {
+        val action = decideBootStartAction(
+            Build.VERSION.SDK_INT,
+            isGuardianArmedInDePrefs(context),
+            EchoRuntimeCoordinator.serviceRunning.value
+        )
+        return performBootStart(action, { startGuardian(context) }, {
+            postBootArmingPrompt(context)
+            EchoRuntimeCoordinator.recordEvent("Boot", "Microphone start deferred until user action")
+        })
     }
+
+    fun performBootStart(action: BootStartAction, start: () -> Boolean, prompt: () -> Unit): Boolean {
+        if (action == BootStartAction.SKIP) return false
+        if (action == BootStartAction.START && start()) return true
+        prompt()
+        return false
+    }
+
+    fun startGuardian(context: Context): Boolean = tryStartForeground {
+        ContextCompat.startForegroundService(context, Intent(context, EchoKeepAliveService::class.java))
+    }
+
+    fun tryStartForeground(start: () -> Unit): Boolean = try {
+        start()
+        true
+    } catch (_: IllegalStateException) {
+        // Includes ForegroundServiceStartNotAllowedException on API 31+.
+        false
+    } catch (_: SecurityException) {
+        false
+    }
+
+    fun armingIntent(context: Context): Intent =
+        Intent(context, GuardianArmActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+    fun armingPendingIntent(context: Context): PendingIntent =
+        PendingIntent.getActivity(context, 0, armingIntent(context), PendingIntent.FLAG_IMMUTABLE)
 
     private fun postBootArmingPrompt(context: Context) {
         EchoVaultApp.ensureNotificationChannels(context)
-        val launchIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val pendingIntent = PendingIntent.getActivity(
-            context,
-            0,
-            launchIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
         val notification = NotificationCompat.Builder(context, EchoVaultApp.CHANNEL_BOOT_PROMPT)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("EchoVault Ready to Arm")
-            .setContentText("Tap to resume 24h Ambient Guardian after reboot")
-            .setContentIntent(pendingIntent)
+            .setContentTitle(context.getString(R.string.boot_prompt_title))
+            .setContentText(context.getString(R.string.boot_prompt_text))
+            .setContentIntent(armingPendingIntent(context))
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .build()
-
-        val nm = context.getSystemService(NotificationManager::class.java)
-        nm?.notify(BOOT_PROMPT_NOTIFICATION_ID, notification)
+        context.getSystemService(NotificationManager::class.java)?.notify(BOOT_PROMPT_NOTIFICATION_ID, notification)
     }
 }

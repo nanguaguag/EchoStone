@@ -4,13 +4,22 @@ import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
-import com.melonhu.echovault.storage.StorageTierManager
+import android.content.Intent
+import android.content.IntentFilter
+import androidx.core.content.ContextCompat
+import com.melonhu.echovault.boot.DirectBootReceiver
 
 class EchoVaultApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
         ensureNotificationChannels(this)
+        ContextCompat.registerReceiver(
+            this,
+            DirectBootReceiver(),
+            IntentFilter(Intent.ACTION_USER_UNLOCKED),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
     }
 
     companion object {
@@ -36,9 +45,6 @@ class EchoVaultApp : Application() {
             }
             nm.createNotificationChannel(guardianChannel)
             nm.createNotificationChannel(bootChannel)
-
-            // Pre-create DE directories safely without touching CE when locked.
-            StorageTierManager.create(context).ensureActiveTierDirectories()
         }
     }
 }

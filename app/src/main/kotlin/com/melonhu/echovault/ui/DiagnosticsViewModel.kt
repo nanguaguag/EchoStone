@@ -109,11 +109,12 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
         viewModelScope.launch(Dispatchers.IO) {
             RecordingStartPolicy.setGuardianArmedInDePrefs(ctx, enabled)
             if (enabled) {
-                val intent = Intent(ctx, EchoKeepAliveService::class.java)
-                ContextCompat.startForegroundService(ctx, intent)
-                EchoRuntimeCoordinator.recordEvent("UI", "Guardian service start requested")
+                val started = RecordingStartPolicy.startGuardian(ctx)
+                EchoRuntimeCoordinator.recordEvent(
+                    "UI", if (started) "Guardian service start requested" else "Guardian start unavailable"
+                )
             } else {
-                EchoKeepAliveService.stop(ctx)
+                ctx.stopService(Intent(ctx, EchoKeepAliveService::class.java))
                 EchoRuntimeCoordinator.recordEvent("UI", "Guardian service stop requested")
             }
         }

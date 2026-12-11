@@ -4,13 +4,20 @@
 
 ## Current Status
 
-* **Active Phase**: V1 Foundation (`V1-00`–`V1-04` Completed)
-* **Next Single Focus Task**: **`V1-05`** — Direct Boot storage and start policy.
+* **Active Phase**: V1 Foundation (`V1-00`–`V1-05` Completed)
+* **Next Single Focus Task**: **`V1-06`** — SQLite segment index and context metadata.
 * **Repository VCS**: Git initialized with `third_party/opus` submodule pinned at `v1.6.1`.
 
 ---
 
 ## Completed Milestones
+
+### `V1-05` (`2026-12-12`)
+
+* Guarded all CE path resolution before unlock. DE migration validates the sealed Ogg tail, atomically publishes in the CE date bucket, returns migrated files and preserves collisions.
+* Moved boot storage work off the main thread. Runtime unlock delivery and BOOT_COMPLETED drive migration. Android 14–16 use a notification and Quick Settings shortcut to resume Guardian from a visible activity.
+* `JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10 ./gradlew :app:compileDebugKotlin :xposed-module:compileDebugKotlin :app:testDebugUnitTest --rerun :app:assembleDebug :app:packageMagiskModule --no-daemon` → `BUILD SUCCESSFUL`, 10/10 JVM tests passed, including the API 29–36 decision matrix, foreground start fallback and DE/CE migration fixtures.
+* `sh -n magisk-module/customize.sh` → exit 0. Magisk ZIP integrity and entries verified. `llvm-readelf -lW` reported `0x4000` for every APK `PT_LOAD` on both ABIs.
 
 ### `V1-04` (`2026-12-12`)
 

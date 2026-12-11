@@ -136,6 +136,8 @@ Where `<source>` is one of:
 * `voip` — VoIP bypass (V3)
 * `bt` — External Bluetooth mic (V3)
 
+`StorageTierManager.requireCeAvailable()` guards all CE path lookups. `migrateDeStagingToCeIfUnlocked()` returns the destination files whose DE sources were removed, including matching copies published by an interrupted migration. Incomplete files stay in DE. CE names omit the date component already in the directory.
+
 ### 3.2 Container Format
 * **V1**: Standard **RFC 7845 OggOpus** (`OpusHead` + `OpusTags` + audio Ogg pages, 20ms frames, `OPUS_APPLICATION_VOIP`, VBR + DTX).
 * **V2/V3 Encryption Wrapper**: Local hot chunks encrypted via ARMv8-accelerated `AES-256-GCM` (`.opus.enc`); Cold storage uses chunked seekable encrypted daily archives supporting `HTTP Range` byte-offset decryption (dual security tiers: one-way X25519 `age` public key OR TEE/StrongBox-escrowed key).

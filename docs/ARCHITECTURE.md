@@ -79,9 +79,11 @@ EchoVault handles post-reboot resumption via two distinct paths:
 1. **Cellular Calls (`EchoInCallService`) — Always Active in Direct Boot**:
    - Bound directly by system `Telecom` (`android.permission.BIND_INCALL_SERVICE`) when a call starts. System binding grants foreground microphone eligibility even before first unlock (proven BCR architecture).
 2. **24h Ambient Guardian (`EchoKeepAliveService`) — Graceful 3-Layer Recovery**:
-   - **Android 10–13 (or ROM-exempted `priv-app`)**: `DirectBootReceiver` starts ambient capture directly.
-   - **Android 14–16 Strict Enforcement**: `RecordingStartPolicy` catches `ForegroundServiceStartNotAllowedException` cleanly (zero crash loop) and posts a high-priority actionable notification (`"Tap to arm 24h Guardian after reboot"`) + Quick Settings `TileService`.
+   - **Android 10–13**: `DirectBootReceiver` attempts to start an armed Guardian. An OS start rejection falls back to the arming notification.
+   - **Android 14–16**: `RecordingStartPolicy` posts an arming notification for an armed Guardian that is stopped. The notification and Quick Settings tile open an internal activity that starts the microphone FGS once visible and permission is granted.
    - **Optional Root Boot-Arming (`V1-11` / User Opt-In)**: Because EchoVault runs on Magisk/KernelSU/APatch, an optional `magisk-module/service.sh` or privileged `appops` exemption can initialize state/notifications cleanly without risking bootloop crashes.
+
+The process registers for `USER_UNLOCKED` at runtime. `BOOT_COMPLETED` retries interrupted migration. The I/O worker copies only sealed OggOpus staging files with a valid final page, publishes each target atomically in CE, and removes the DE source after publication.
 
 ---
 

@@ -3,41 +3,38 @@ package com.melonhu.echovault.boot
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import com.melonhu.echovault.EchoVaultApp
 import com.melonhu.echovault.audio.EchoRuntimeCoordinator
 import com.melonhu.echovault.storage.StorageTierManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 /**
  * Direct-Boot-aware lifecycle receiver.
  * Uses DeviceProtectedStorageContext exclusively before USER_UNLOCKED.
  */
 class DirectBootReceiver : BroadcastReceiver() {
-
     override fun onReceive(context: Context, intent: Intent?) {
         val action = intent?.action ?: return
-        EchoVaultApp.ensureNotificationChannels(context)
-        val storage = StorageTierManager.create(context)
-        storage.ensureActiveTierDirectories()
+        if (action != Intent.ACTION_LOCKED_BOOT_COMPLETED &&
+            action != Intent.ACTION_BOOT_COMPLETED && action != Intent.ACTION_USER_UNLOCKED
+        ) return
 
-        when (action) {
-            Intent.ACTION_LOCKED_BOOT_COMPLETED -> {
-                EchoRuntimeCoordinator.recordEvent("Boot", "LOCKED_BOOT_COMPLETED (DE tier active)")
-                RecordingStartPolicy.tryStartGuardianAfterBoot(context)
-            }
-
-            Intent.ACTION_BOOT_COMPLETED -> {
-                EchoRuntimeCoordinator.recordEvent("Boot", "BOOT_COMPLETED received")
-                if (!EchoRuntimeCoordinator.serviceRunning.value) {
-                    RecordingStartPolicy.tryStartGuardianAfterBoot(context)
+        val app = context.applicationContext
+        val pending = goAsync()
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val storage = StorageTierManager.create(app)
+                storage.ensureActiveTierDirectories()
+                if (action != Intent.ACTION_LOCKED_BOOT_COMPLETED) {
+                    val migrated = storage.migrateDeStagingToCeIfUnlocked()
+                    EchoRuntimeCoordinator.recordEvent("Storage", "Staged segments migrated=${migrated.size}")
                 }
-            }
-
-            Intent.ACTION_USER_UNLOCKED -> {
-                val migrated = storage.migrateDeStagingToCeIfUnlocked()
-                EchoRuntimeCoordinator.recordEvent(
-                    "Storage",
-                    "USER_UNLOCKED: CE vault ready (migrated=$migrated)"
-                )
+                if (action != Intent.ACTION_USER_UNLOCKED) {
+                    RecordingStartPolicy.tryStartGuardianAfterBoot(app)
+                }
+            } finally {
+                pending.finish()
             }
         }
     }
