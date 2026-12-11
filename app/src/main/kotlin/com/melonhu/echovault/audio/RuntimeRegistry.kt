@@ -3,6 +3,7 @@ package com.melonhu.echovault.audio
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -28,6 +29,9 @@ internal object EchoRuntimeCoordinator {
     private val _serviceRunning = MutableStateFlow(false)
     val serviceRunning: StateFlow<Boolean> = _serviceRunning.asStateFlow()
 
+    private val _ambientMicOpen = MutableStateFlow(false)
+    val ambientMicOpen: StateFlow<Boolean> = _ambientMicOpen.asStateFlow()
+
     private val _nativeLoaded = MutableStateFlow(false)
     val nativeLoaded: StateFlow<Boolean> = _nativeLoaded.asStateFlow()
 
@@ -41,6 +45,10 @@ internal object EchoRuntimeCoordinator {
         _serviceRunning.value = running
     }
 
+    fun setAmbientMicOpen(open: Boolean) {
+        _ambientMicOpen.value = open
+    }
+
     fun setNativeStatus(loaded: Boolean, littleCoresPinned: Boolean?) {
         _nativeLoaded.value = loaded
         _littleCoresPinned.value = littleCoresPinned
@@ -49,7 +57,6 @@ internal object EchoRuntimeCoordinator {
     fun recordEvent(source: String, message: String) {
         val nowText = timeFormatter.format(Instant.now())
         val entry = DiagnosticEvent(nowText, source, message)
-        val current = _events.value
-        _events.value = (listOf(entry) + current).take(MAX_EVENTS)
+        _events.update { current -> (listOf(entry) + current).take(MAX_EVENTS) }
     }
 }

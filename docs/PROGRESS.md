@@ -4,13 +4,21 @@
 
 ## Current Status
 
-* **Active Phase**: V1 Foundation (`V1-00`–`V1-06` Completed)
-* **Next Single Focus Task**: **`V1-07`** — Ambient AudioRecord capture and native segment lifecycle.
+* **Active Phase**: V1 Foundation (`V1-00`–`V1-07` implementation complete)
+* **Next Single Focus Task**: **`V1-08`** — External mic concurrency and playback arbitration.
 * **Repository VCS**: Git initialized with `third_party/opus` submodule pinned at `v1.6.1`.
 
 ---
 
 ## Completed Milestones
+
+### `V1-07` (`2026-12-12`)
+
+* Added dedicated-worker AudioRecord capture with reusable 500 ms direct reads, responsive mic interruption, JNI completion draining, and tier-aware publication into SQLite or DE staging.
+* Added app-local context collection and a CE publication journal for retrying index writes.
+* `JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10 ./gradlew :app:compileDebugKotlin :xposed-module:compileDebugKotlin :app:testDebugUnitTest --rerun :app:assembleDebug :app:packageMagiskModule --no-daemon` → `BUILD SUCCESSFUL`, 16/16 JVM tests passed. Capture tests cover the direct buffer, split reads, mic handoff and reopening.
+* `sh -n magisk-module/customize.sh` → exit 0. Magisk ZIP integrity and `0x4000` ELF alignment verified on both ABIs.
+* ADB Android 13 debug APK installation succeeded. The application logged `PCM burst bytes=16000 nativeFrames=25` from AudioRecord on the device. This short hardware run yielded zero `.opus` files. Confirming on-device audio-triggered segment sealing and indexing remains part of V1-12 hardware verification. Guardian was stopped and the test microphone grant was removed.
 
 ### `V1-06` (`2026-12-12`)
 

@@ -3,7 +3,6 @@ package com.melonhu.echovault.service
 import android.app.Notification
 import android.app.PendingIntent
 import android.app.Service
-import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
@@ -11,44 +10,68 @@ import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.melonhu.echovault.EchoVaultApp
+import com.melonhu.echovault.R
+import com.melonhu.echovault.audio.AndroidMicCaptureSource
+import com.melonhu.echovault.audio.CaptureResult
+import com.melonhu.echovault.audio.CaptureSourceMode
+import com.melonhu.echovault.audio.ContextAnchorProvider
 import com.melonhu.echovault.audio.EchoRuntimeCoordinator
+import com.melonhu.echovault.audio.NativeCaptureSink
+import com.melonhu.echovault.audio.PcmCaptureLoop
+import com.melonhu.echovault.audio.PcmCaptureSource
+import com.melonhu.echovault.audio.SegmentPublisher
 import com.melonhu.echovault.audio.nativeengine.NativeAudioEngine
+import com.melonhu.echovault.boot.RecordingStartPolicy
 import com.melonhu.echovault.ipc.EchoBridgeProvider
+import com.melonhu.echovault.storage.SegmentIndex
 import com.melonhu.echovault.storage.StorageTierManager
 import com.melonhu.echovault.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.io.IOException
 import java.util.concurrent.Executors
 
-/**
- * Direct-Boot-aware ForegroundService managing native acoustic pipeline lifecycle off main thread.
- */
+/** Direct-Boot-aware foreground service for ambient capture. */
 class EchoKeepAliveService : Service() {
-
-    private val audioExecutor = Executors.newSingleThreadExecutor { runnable ->
+    private val audioDispatcher = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "EchoVault-AudioWorker").apply { isDaemon = true }
-    }
-    private val serviceScope = CoroutineScope(SupervisorJob() + audioExecutor.asCoroutineDispatcher())
-
-    @Volatile
-    private var nativeHandle: Long = 0L
+    }.asCoroutineDispatcher()
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var modeJob: Job? = null
+    private var captureJob: Job? = null
+    private var source: PcmCaptureSource? = null
 
     override fun onCreate() {
         super.onCreate()
         EchoVaultApp.ensureNotificationChannels(this)
-        promoteToForeground()
+        if (!RecordingStartPolicy.tryStartForeground(::promoteToForeground)) {
+            EchoRuntimeCoordinator.recordEvent("Service", "Microphone foreground service unavailable")
+            stopSelf()
+            return
+        }
 
+        val activeMode = EchoRuntimeCoordinator.arbitrator.activeMode
+        val microphone = AndroidMicCaptureSource.ambient(this)
+        source = microphone
         EchoRuntimeCoordinator.setServiceRunning(true)
         EchoBridgeProvider.guardianActiveFlag = true
         EchoRuntimeCoordinator.arbitrator.updateSignals { it.copy(guardianEnabled = true) }
 
-        serviceScope.launch {
-            initializeNativePipelineSkeleton()
+        modeJob = serviceScope.launch {
+            activeMode.collect { mode ->
+                if (mode != CaptureSourceMode.AMBIENT_GUARDIAN) microphone.interruptRead()
+            }
         }
+        captureJob = serviceScope.launch(audioDispatcher) { captureAmbient(microphone) }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -65,19 +88,65 @@ class EchoKeepAliveService : Service() {
         EchoBridgeProvider.guardianActiveFlag = false
         EchoRuntimeCoordinator.setServiceRunning(false)
         EchoRuntimeCoordinator.arbitrator.updateSignals { it.copy(guardianEnabled = false) }
-
-        val handleToRelease = nativeHandle
-        nativeHandle = 0L
-        if (handleToRelease != 0L) {
-            // Release off main thread cleanly before shutting down scope.
-            audioExecutor.execute {
-                NativeAudioEngine.nativeDestroy(handleToRelease)
+        captureJob?.cancel()
+        modeJob?.cancel()
+        serviceScope.launch {
+            try {
+                source?.interruptRead()
+                captureJob?.join()
+            } finally {
+                audioDispatcher.close()
+                serviceScope.cancel()
             }
         }
-        serviceScope.cancel()
-        audioExecutor.shutdown()
         EchoRuntimeCoordinator.recordEvent("Service", "EchoKeepAliveService stopped")
         super.onDestroy()
+    }
+
+    private suspend fun captureAmbient(microphone: PcmCaptureSource) {
+        val storage = StorageTierManager.create(this)
+        val contextAnchors = ContextAnchorProvider(this)
+        val loop = PcmCaptureLoop(SAMPLE_RATE_HZ, CHANNELS)
+        val ambientMode = CaptureSourceMode.AMBIENT_GUARDIAN
+        val activeMode = EchoRuntimeCoordinator.arbitrator.activeMode
+        val coroutine = currentCoroutineContext()
+        val loaded = NativeAudioEngine.ensureLoaded()
+        val pinned = loaded && NativeAudioEngine.nativePinToLittleCores()
+        EchoRuntimeCoordinator.setNativeStatus(loaded, pinned)
+        if (!loaded) {
+            EchoRuntimeCoordinator.recordEvent("Native", "Audio engine unavailable")
+            return
+        }
+        var retryMs = 1000L
+        while (coroutine.isActive) {
+            activeMode.first { it == ambientMode }
+            val result = try {
+                SegmentIndex.open(this, storage).use { index ->
+                    val paths = storage.ensureActiveTierDirectories()
+                    val publisher = SegmentPublisher(storage, paths, index, SOURCE_TAG)
+                    val sink = NativeCaptureSink.open(SAMPLE_RATE_HZ, CHANNELS, SOURCE_TAG, publisher, contextAnchors)
+                    sink?.use {
+                        loop.capture(
+                            microphone, it,
+                            shouldCapture = {
+                                coroutine.isActive && activeMode.value == ambientMode &&
+                                    storage.currentTier() == paths.tier
+                            },
+                            onMicrophoneOpen = EchoRuntimeCoordinator::setAmbientMicOpen
+                        )
+                    } ?: CaptureResult.PROCESS_FAILED
+                }
+            } catch (_: IOException) {
+                CaptureResult.PROCESS_FAILED
+            }
+            if (result == CaptureResult.YIELDED) {
+                retryMs = 1000L
+            } else {
+                EchoRuntimeCoordinator.recordEvent("Capture", "Ambient capture retry (${result.name})")
+                delay(retryMs)
+                retryMs = (retryMs * 2).coerceAtMost(30000L)
+            }
+        }
     }
 
     private fun promoteToForeground() {
@@ -91,63 +160,23 @@ class EchoKeepAliveService : Service() {
     }
 
     private fun buildForegroundNotification(): Notification {
-        val openIntent = Intent(this, MainActivity::class.java)
-        val pendingIntent = PendingIntent.getActivity(
-            this,
-            0,
-            openIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        val pending = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
         )
-
         return NotificationCompat.Builder(this, EchoVaultApp.CHANNEL_GUARDIAN)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("EchoVault Guardian Active")
-            .setContentText("Acoustic pipeline armed (V1 skeleton)")
+            .setContentTitle(getString(R.string.guardian_notification_title))
+            .setContentText(getString(R.string.guardian_notification_text))
             .setOngoing(true)
-            .setContentIntent(pendingIntent)
+            .setContentIntent(pending)
             .build()
-    }
-
-    private fun initializeNativePipelineSkeleton() {
-        val loaded = NativeAudioEngine.ensureLoaded()
-        if (!loaded) {
-            EchoRuntimeCoordinator.setNativeStatus(false, null)
-            EchoRuntimeCoordinator.recordEvent(
-                "Native",
-                "JNI load failed: ${NativeAudioEngine.lastLoadError() ?: "unknown"}"
-            )
-            return
-        }
-
-        val pinned = NativeAudioEngine.nativePinToLittleCores()
-        val storage = StorageTierManager.create(this).ensureActiveTierDirectories()
-        val handle = NativeAudioEngine.nativeCreate(
-            sampleRateHz = 16000,
-            channels = 1,
-            bitrateBps = 24000,
-            hpfCutoffHz = 120.0f,
-            energyThresholdDbfs = -42.0f,
-            preRollSeconds = 3,
-            outputDir = storage.audioOutputDir.absolutePath,
-            sourceTag = "amb"
-        )
-        nativeHandle = handle
-        EchoRuntimeCoordinator.setNativeStatus(handle != 0L, pinned)
-        EchoRuntimeCoordinator.recordEvent(
-            "Native",
-            "Pipeline ready (handle=${handle != 0L}, littleCorePinned=$pinned, tier=${storage.tier})"
-        )
     }
 
     companion object {
         private const val NOTIFICATION_ID = 1001
+        private const val SAMPLE_RATE_HZ = 16000
+        private const val CHANNELS = 1
+        private const val SOURCE_TAG = "amb"
         const val ACTION_STOP = "com.melonhu.echovault.action.STOP_GUARDIAN"
-
-        fun stop(context: Context) {
-            val intent = Intent(context, EchoKeepAliveService::class.java).apply {
-                action = ACTION_STOP
-            }
-            context.startService(intent)
-        }
     }
 }

@@ -7,7 +7,7 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.Properties
 
-/** Versioned, app-private metadata for a finalized DE segment. */
+/** Versioned, app-private metadata for staging and retrying a finalized segment. */
 internal object SegmentSidecar {
     private const val VERSION = "1"
     private const val MAX_BYTES = 16384L
@@ -15,7 +15,9 @@ internal object SegmentSidecar {
     fun pathFor(audioFile: File): File = File(audioFile.parentFile, "${audioFile.name}.meta")
 
     fun write(audioFile: File, record: SegmentRecord) {
-        require(record.storageTier == StorageTier.DE_STAGING && record.relativePath == audioFile.name)
+        require(audioFile.extension == "opus")
+        val staging = record.storageTier == StorageTier.DE_STAGING
+        require(!staging || record.relativePath == audioFile.name)
         val destination = pathFor(audioFile).toPath()
         val temp = Files.createTempFile(destination.parent, ".echovault-meta-", ".part")
         try {
@@ -39,11 +41,12 @@ internal object SegmentSidecar {
             sidecar.inputStream().use(values::load)
             fun field(name: String): String = requireNotNull(values.getProperty(name))
             require(field("version") == VERSION)
-            require(field("path") == audioFile.name)
+            val tier = values.getProperty("tier")?.let(StorageTier::valueOf) ?: StorageTier.DE_STAGING
+            require(tier != StorageTier.DE_STAGING || field("path") == audioFile.name)
             return SegmentRecord(
                 segmentUuid = field("uuid"),
                 relativePath = field("path"),
-                storageTier = StorageTier.DE_STAGING,
+                storageTier = tier,
                 sourceType = field("source"),
                 startEpochMs = field("start").toLong(),
                 durationMs = field("duration").toLong(),
@@ -72,6 +75,7 @@ internal object SegmentSidecar {
         setProperty("version", VERSION)
         setProperty("uuid", segmentUuid)
         setProperty("path", relativePath)
+        setProperty("tier", storageTier.name)
         setProperty("source", sourceType)
         setProperty("start", startEpochMs.toString())
         setProperty("duration", durationMs.toString())

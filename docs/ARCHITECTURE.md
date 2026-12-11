@@ -152,6 +152,7 @@ CMake resolves `opus` deterministically without breaking offline workflows:
 * **Large-Buffer Burst Processing**:
   * `AudioRecord` configures a `500ms–1000ms` hardware/ring read buffer to reduce AP wakeups from `50 Hz` to `1–2 Hz`.
   * Each burst (`8,000`–`16,000` samples) is sliced inside C++ into **`20ms` (`320`-sample)** DSP/Opus frames on a LITTLE-core-pinned loop.
+  * The ambient worker requests 500 ms reads into one reusable direct buffer. A separate control coroutine interrupts a blocked read when arbitration withdraws the mic, so the owner can release hardware before flushing the native stream. The owner restarts on tier changes and ambient resume.
 * **3-Stage Filter Funnel**:
   * **L1 — `BiquadHpf`**: 2nd-order Butterworth high-pass filter (`fc = 120 Hz`, `Q = 0.7071`) attenuating pocket fabric friction and wind rumble (`>24 dB` attenuation below `30 Hz`).
   * **L2 — `EnergyGate` + Optional `WebRTC VAD`**: Per-channel RMS dBFS and Zero-Crossing Rate (ZCR) bounds. Either channel can qualify, with both features tested on the same channel. V1 defaults to 125–9000 crossings per second and 1200 ms of hangover. `EnergyZcrVad` exposes the same features through `IVadDetector`. That boundary can also host pure-C `WebRTC VAD (libfvad)` or the deferred V2 Silero VAD.
@@ -159,6 +160,7 @@ CMake resolves `opus` deterministically without breaking offline workflows:
 * **Encoding & Container**:
   * `libopus` (`OPUS_APPLICATION_VOIP`, `VBR=ON`, `DTX=ON`, `16–32 kbps` dynamic target) muxed into standard **RFC 7845 OggOpus (`.opus`)** segments (immediately inspectable and `sherpa-onnx`-compatible in V2).
   * A disk segment starts at the first retained pre-roll frame and rotates at a configurable frame boundary, with a 300-second default cap. The audio owner serializes ingress, rotation, flush and RAM export.
+  * The capture worker drains native completion events after reads and flush. A closed file leaves the capture directory only during publication into its tier. Device staging writes the metadata sidecar before publishing audio. CE publication journals the metadata in the capture directory until SQLite records the segment.
 
 ### 6.2 Audio Source Priority & Anti-Pollution State Machine (`AudioArbitrator`)
 
