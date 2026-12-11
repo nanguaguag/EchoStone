@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdio>
 #include <cstring>
 
 namespace echovault {
@@ -69,8 +70,7 @@ bool OggOpusMuxer::open(const std::string& file_path,
         return false;
     }
 
-    file_ = std::fopen(file_path.c_str(), "wb");
-    if (file_ == nullptr) {
+    if (!file_.open(file_path.c_str())) {
         return false;
     }
 
@@ -83,8 +83,8 @@ bool OggOpusMuxer::open(const std::string& file_path,
     payload_buffer_.clear();
 
     if (!write_opus_head(input_sample_rate_hz, channels, pre_skip_48k) || !write_opus_tags()) {
-        std::fclose(file_);
-        file_ = nullptr;
+        file_.close();
+        std::remove(file_path.c_str());
         return false;
     }
     return true;
@@ -142,7 +142,7 @@ bool OggOpusMuxer::write_single_packet_page(std::span<const uint8_t> packet,
 
 bool OggOpusMuxer::write_audio_packet(std::span<const uint8_t> opus_packet,
                                       uint32_t granule_increment_48k) noexcept {
-    if (file_ == nullptr || opus_packet.empty()) {
+    if (!file_.is_open() || opus_packet.empty()) {
         return false;
     }
 
@@ -151,7 +151,8 @@ bool OggOpusMuxer::write_audio_packet(std::span<const uint8_t> opus_packet,
         return false;
     }
 
-    if ((lacing_table_.size() + lacing_needed > kMaxPageLacing) ||
+    if (packets_in_page_ >= kPacketsPerPageTarget ||
+        (lacing_table_.size() + lacing_needed > kMaxPageLacing) ||
         (payload_buffer_.size() + opus_packet.size() > 65536U)) {
         if (!flush_current_page(/*is_bos=*/false, /*is_eos=*/false)) {
             return false;
@@ -169,14 +170,11 @@ bool OggOpusMuxer::write_audio_packet(std::span<const uint8_t> opus_packet,
     granule_pos_48k_ += granule_increment_48k;
     ++packets_in_page_;
 
-    if (packets_in_page_ >= kPacketsPerPageTarget) {
-        return flush_current_page(/*is_bos=*/false, /*is_eos=*/false);
-    }
     return true;
 }
 
 bool OggOpusMuxer::flush_current_page(bool is_bos, bool is_eos) noexcept {
-    if (file_ == nullptr) {
+    if (!file_.is_open()) {
         return false;
     }
 
@@ -208,27 +206,26 @@ bool OggOpusMuxer::flush_current_page(bool is_bos, bool is_eos) noexcept {
     const uint32_t crc = compute_ogg_crc32(page_buffer_);
     write_le32(hdr + 22, crc);
 
-    const std::size_t written = std::fwrite(page_buffer_.data(), 1, total_size, file_);
+    const bool written = file_.write(page_buffer_);
     lacing_table_.clear();
     payload_buffer_.clear();
     packets_in_page_ = 0;
 
-    if (written != total_size) {
+    if (!written) {
         return false;
     }
-    bytes_written_ += static_cast<uint64_t>(written);
+    bytes_written_ += static_cast<uint64_t>(total_size);
     return true;
 }
 
 bool OggOpusMuxer::close() noexcept {
-    if (file_ == nullptr) {
+    if (!file_.is_open()) {
         return true;
     }
     // Emit final page (with EOS flag) even if no pending audio packets remain.
     const bool ok = flush_current_page(/*is_bos=*/false, /*is_eos=*/true);
-    const int rc = std::fclose(file_);
-    file_ = nullptr;
-    return ok && (rc == 0);
+    const bool closed = file_.close();
+    return ok && closed;
 }
 
 }  // namespace echovault

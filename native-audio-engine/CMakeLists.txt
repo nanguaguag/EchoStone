@@ -53,10 +53,16 @@ elseif(NOT ECHOVAULT_HAS_OPUS)
     message(STATUS "EchoVault: libopus not bundled yet; building with StubOpusEncoder behind IOpusEncoder")
 endif()
 
+add_library(echovault_file_io STATIC platform/segment_file.cpp)
+target_include_directories(echovault_file_io PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include/echovault")
+target_compile_options(echovault_file_io PRIVATE -Wall -Wextra -Wpedantic
+    $<$<NOT:$<BOOL:${ANDROID}>>:-Werror>)
+
 add_library(echovault_dsp STATIC
     src/biquad_hpf.cpp
     src/energy_gate.cpp
     src/ring_buffer.cpp
+    src/ram_flashback_ring.cpp
     src/opus_encoder.cpp
     src/ogg_opus_muxer.cpp
     src/audio_pipeline.cpp
@@ -79,6 +85,8 @@ target_compile_options(echovault_dsp
         -Wpedantic
         $<$<NOT:$<BOOL:${ANDROID}>>:-Werror>
 )
+
+target_link_libraries(echovault_dsp PRIVATE echovault_file_io)
 
 if(ECHOVAULT_HAS_OPUS)
     target_link_libraries(echovault_dsp PRIVATE ${ECHOVAULT_OPUS_TARGET})

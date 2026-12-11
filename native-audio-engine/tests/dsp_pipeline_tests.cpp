@@ -8,15 +8,33 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <new>
 #include <numbers>
 #include <vector>
 
 #if ECHOVAULT_HAS_OPUS
 #include <opus.h>
 #endif
+
+namespace {
+thread_local bool watch_allocations = false;
+thread_local std::size_t allocation_count = 0;
+}
+
+void* operator new(std::size_t size) {
+    allocation_count += watch_allocations;
+    if (void* ptr = std::malloc(std::max<std::size_t>(size, 1))) {
+        return ptr;
+    }
+    throw std::bad_alloc{};
+}
+
+void operator delete(void* ptr) noexcept { std::free(ptr); }
+void operator delete(void* ptr, std::size_t) noexcept { std::free(ptr); }
 
 namespace {
 
@@ -206,6 +224,39 @@ void test_ring_buffer_chronological_wrap() {
              "RingBuffer preserves chronological order after overwrite");
 }
 
+void test_three_second_ring_and_pipeline_preroll() {
+    constexpr std::size_t kCapacity = 48000;
+    std::vector<int16_t> input(kCapacity + 320);
+    for (std::size_t i = 0; i < input.size(); ++i) {
+        input[i] = static_cast<int16_t>(i % 30000);
+    }
+    echovault::PcmRingBuffer ring(kCapacity);
+    std::vector<int16_t> output(kCapacity);
+    watch_allocations = true;
+    ring.push(std::span(input).first(16000));
+    ring.push(std::span(input).subspan(16000));
+    const auto drained = ring.read_chronological(output);
+    watch_allocations = false;
+    EV_CHECK(drained == kCapacity && std::equal(output.begin(), output.end(), input.begin() + 320),
+             "Three seconds of PCM drain in exact chronological order after wrap");
+
+    echovault::AudioPipeline pipeline;
+    EV_CHECK(pipeline.init({}), "Three-second pre-roll pipeline initializes");
+    std::vector<int16_t> silence(4 * 16000);
+    const auto speech = generate_sine(800.0, 16000, 20, 9000.0);
+    watch_allocations = true;
+    const auto idle = pipeline.process_pcm(silence, 1000);
+    const auto part = pipeline.process_pcm(std::span(speech).first(160), 5000);
+    const auto onset = pipeline.process_pcm(std::span(speech).subspan(160), 5010);
+    watch_allocations = false;
+    const auto stats = pipeline.stats();
+    EV_CHECK(idle == 0 && part == 0 && onset == 0, "Split PCM frame processes successfully");
+    EV_CHECK(stats.frames_encoded == 151 && stats.active_segment_duration_ms == 3020,
+             "Exactly 150 pre-roll frames plus the onset are encoded");
+    EV_CHECK(stats.active_segment_start_ms == 2000, "Segment starts three seconds before the partial-frame onset");
+    EV_CHECK(allocation_count == 0, "Pre-roll, split frames and encoding make no C++ heap allocations");
+}
+
 void test_pipeline_burst_and_preroll_encoding() {
     echovault::PipelineConfig cfg{};
     cfg.sample_rate_hz = 16000;
@@ -238,6 +289,148 @@ void test_pipeline_burst_and_preroll_encoding() {
     EV_CHECK(stats_after_speech.bytes_encoded > 0, "Opus encoder produced non-zero payload");
     EV_CHECK(pipeline.flush_segment() == 0, "flush_segment succeeds");
 }
+
+#if ECHOVAULT_HAS_OPUS
+std::vector<std::vector<uint8_t>> read_audio_packets(const std::filesystem::path& path,
+                                                      uint64_t expected_granule) {
+    std::ifstream in(path, std::ios::binary);
+    const std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)), {});
+    std::vector<std::vector<uint8_t>> packets;
+    std::size_t pos = 0;
+    int page = 0;
+    bool eos = false;
+    while (pos + 27 <= bytes.size()) {
+        const auto count = bytes[pos + 26];
+        const std::size_t body = pos + 27 + count;
+        if (body > bytes.size()) {
+            break;
+        }
+        std::size_t end = body;
+        for (std::size_t i = pos + 27; i < body; ++i) {
+            end += bytes[i];
+        }
+        if (end > bytes.size()) {
+            break;
+        }
+        EV_CHECK(std::memcmp(bytes.data() + pos, "OggS", 4) == 0, "Ogg page marker valid");
+        if (page < 2) {
+            const char* header = page == 0 ? "OpusHead" : "OpusTags";
+            EV_CHECK(end - body >= 8 && std::memcmp(bytes.data() + body, header, 8) == 0,
+                     "Opus identification and comment headers are present");
+        } else {
+            std::size_t begin_packet = body;
+            std::size_t end_packet = body;
+            for (std::size_t lace = pos + 27; lace < body; ++lace) {
+                end_packet += bytes[lace];
+                if (bytes[lace] < 255) {
+                    packets.emplace_back(bytes.begin() + begin_packet, bytes.begin() + end_packet);
+                    begin_packet = end_packet;
+                }
+            }
+        }
+        if ((bytes[pos + 5] & 4) != 0) {
+            eos = read_le64(bytes.data() + pos + 6) == expected_granule && end == bytes.size();
+        }
+        pos = end;
+        ++page;
+    }
+    EV_CHECK(eos && pos == bytes.size(), "Complete stream ends with the expected EOS granule");
+    return packets;
+}
+
+void check_packets_decode(const std::vector<std::vector<uint8_t>>& packets) {
+    int error = OPUS_OK;
+    OpusDecoder* decoder = opus_decoder_create(16000, 1, &error);
+    EV_CHECK(error == OPUS_OK && decoder != nullptr, "Opus decoder creates successfully");
+    if (!decoder) {
+        return;
+    }
+    std::array<int16_t, 320> decoded{};
+    for (const auto& packet : packets) {
+        const int samples = opus_decode(decoder, packet.data(), static_cast<opus_int32>(packet.size()),
+                                        decoded.data(), decoded.size(), 0);
+        EV_CHECK(samples == 320, "Each Opus packet decodes to one full frame");
+    }
+    opus_decoder_destroy(decoder);
+}
+
+void test_segment_rotation_and_flashback() {
+    const auto dir = std::filesystem::temp_directory_path() / "echovault_rotation_test";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+
+    echovault::PipelineConfig config;
+    config.output_dir = dir.string();
+    config.max_segment_seconds = 1;
+    const auto speech = generate_sine(800.0, 16000, 2340, 10000.0);
+    echovault::AudioPipeline pipeline;
+    EV_CHECK(pipeline.init(config), "Rotation pipeline initializes");
+    watch_allocations = true;
+    const int result = pipeline.process_pcm(speech, 10000);
+    watch_allocations = false;
+    const auto active = pipeline.stats();
+    EV_CHECK(result == 0 && active.active_segment_start_ms == 12000 && active.active_segment_duration_ms == 340,
+             "Rollover retains the frame timeline");
+    EV_CHECK(active.segments_written == 2 && active.frames_encoded == 117, "No frame lost on rotation");
+    EV_CHECK(pipeline.flush_segment() == 0 && pipeline.stats().segments_written == 3,
+             "Flushing writes the final partial segment");
+    EV_CHECK(allocation_count == 0, "Opening, rolling and writing full segments allocate no C++ heap");
+
+    const std::array<std::size_t, 3> frame_counts{50, 50, 17};
+    for (std::size_t i = 0; i < frame_counts.size(); ++i) {
+        std::array<char, 64> name{};
+        std::snprintf(name.data(), name.size(), "19700101_0000%02zu_000_amb_%04zu.opus", i + 10, i + 1);
+        const auto packets = read_audio_packets(dir / name.data(), frame_counts[i] * 960);
+        EV_CHECK(packets.size() == frame_counts[i], "Each rotated segment has the exact frame count");
+        check_packets_decode(packets);
+    }
+
+    const auto ram_dir = dir / "flashback";
+    std::filesystem::create_directory(ram_dir);
+    config.output_dir = ram_dir.string();
+    config.ram_flashback_only = true;
+    config.flashback_duration_ms = 60;
+    EV_CHECK(pipeline.init(config), "Flashback pipeline initializes");
+    watch_allocations = true;
+    const int buffered = pipeline.process_pcm(speech, 20000);
+    watch_allocations = false;
+    EV_CHECK(buffered == 0 && std::filesystem::is_empty(ram_dir), "Flashback ingest writes no files");
+    EV_CHECK(allocation_count == 0, "Flashback packet pushes allocate no C++ heap");
+    const auto frozen = ram_dir / "frozen.opus";
+    EV_CHECK(pipeline.freeze_flashback(frozen.string()), "Explicit freeze persists the recent audio");
+    const auto packets = read_audio_packets(frozen, 2880);
+    EV_CHECK(packets.size() == 3, "Time bound retains exactly three recent frames");
+    check_packets_decode(packets);
+
+    auto encoder = echovault::create_opus_encoder();
+    EV_CHECK(encoder->init(16000, 1, 24000), "Flashback fixture encoder initializes");
+    std::vector<std::vector<uint8_t>> encoded;
+    std::array<uint8_t, 4000> scratch{};
+    for (std::size_t i = 0; i < 8; ++i) {
+        const auto frame = std::span(speech).subspan(i * 320, 320);
+        int length = encoder->encode_frame(frame, scratch);
+        EV_CHECK(length > 0, "Generated a flashback packet");
+        if (length <= 0) {
+            return;
+        }
+        encoded.emplace_back(scratch.begin(), scratch.begin() + length);
+    }
+    echovault::RamFlashbackRing ring;
+    ring.reserve(encoded[6].size() + encoded[7].size(), 8, 160);
+    for (const auto& packet : encoded) {
+        if (packet.size() <= encoded[6].size() + encoded[7].size()) {
+            EV_CHECK(ring.push(packet, 20), "Packet accepted by the byte ring");
+        }
+    }
+    const auto wrapped = ram_dir / "wrapped.opus";
+    EV_CHECK(ring.freeze_to_ogg_opus(wrapped.string(), 16000, 1, 0), "Wrapped bytes export as Opus");
+    const auto retained = read_audio_packets(wrapped, 1920);
+    EV_CHECK(retained == std::vector<std::vector<uint8_t>>(encoded.end() - 2, encoded.end()),
+             "Byte cap evicts oldest whole packets and preserves chronological order");
+    check_packets_decode(retained);
+    std::filesystem::remove_all(dir);
+}
+#endif
 
 void test_ogg_opus_muxer_1s_roundtrip() {
 #if ECHOVAULT_HAS_OPUS
@@ -373,6 +566,10 @@ int main() {
     test_zcr_bounds_and_stereo_detection();
     test_pipeline_rejects_pocket_noise();
     test_ring_buffer_chronological_wrap();
+    test_three_second_ring_and_pipeline_preroll();
+#if ECHOVAULT_HAS_OPUS
+    test_segment_rotation_and_flashback();
+#endif
     test_pipeline_burst_and_preroll_encoding();
     test_ogg_opus_muxer_1s_roundtrip();
 

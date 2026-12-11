@@ -83,7 +83,11 @@ struct PipelineConfig {
     float energy_threshold_dbfs = -42.0f;
     int pre_roll_seconds = 3;
     int hangover_ms = 1200;
+    int max_segment_seconds = 300;
     ZcrBounds zcr_bounds{};     // enabled; 125–9000 crossings/s, checked per channel
+    bool ram_flashback_only = false;
+    std::size_t flashback_max_bytes = RamFlashbackRing::kDefaultBytes;
+    uint32_t flashback_duration_ms = RamFlashbackRing::kDefaultDurationMs;
     std::string output_dir;
     std::string source_tag = "amb";
 };
@@ -107,6 +111,8 @@ public:
 
 } // namespace echovault
 ```
+
+`AudioPipeline::stats()` exposes the start epoch and encoded duration in milliseconds for the active disk segment. `freeze_flashback(path)` is an explicit synchronous export on the pipeline's owner outside PCM ingestion. The RAM history remains available for subsequent exports until pipeline reinitialization or destruction.
 
 ---
 

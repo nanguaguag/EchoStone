@@ -4,13 +4,21 @@
 
 ## Current Status
 
-* **Active Phase**: V1 Foundation (`V1-00`–`V1-02` Completed; v1.2 Architecture Patches Applied)
-* **Next Single Focus Task**: **`V1-03`** — Pre-roll and RAM flashback pipeline.
+* **Active Phase**: V1 Foundation (`V1-00`–`V1-03` Completed)
+* **Next Single Focus Task**: **`V1-04`** — JNI events and LITTLE-core affinity.
 * **Repository VCS**: Git initialized with `third_party/opus` submodule pinned at `v1.6.1`.
 
 ---
 
 ## Completed Milestones
+
+### `V1-03` (`2026-12-12`)
+
+* Preserved 3-second pre-roll timestamps across wrapped storage and split frames. Segments rotate at frame boundaries with a 300-second default cap.
+* Added an explicit native RAM-only mode with bounded chronological packet storage and Ogg export. The muxer uses exclusive descriptor writes via a separate platform target.
+* `cmake -S native-audio-engine -B build-host -G Ninja && cmake --build build-host && ctest --test-dir build-host --output-on-failure --verbose` → `1/1` passed with static Opus. Asserts zero C++ allocations across pre-roll, disk rotation and RAM ingestion; verifies rotated and frozen packets decode.
+* `JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10 ./gradlew :app:compileDebugKotlin :xposed-module:compileDebugKotlin :app:testDebugUnitTest --rerun :app:assembleDebug :app:packageMagiskModule --no-daemon` → `BUILD SUCCESSFUL`, 5/5 JVM tests passed and both native ABIs rebuilt.
+* `sh -n magisk-module/customize.sh` → exit 0. Magisk archive integrity and required entries verified. `llvm-readelf -lW` verified `0x4000` on every APK `PT_LOAD` segment on both ABIs.
 
 ### `V1-02` — Stereo HPF and RMS/ZCR speech gate (`2026-12-12`)
 

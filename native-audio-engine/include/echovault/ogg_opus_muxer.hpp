@@ -1,7 +1,8 @@
 #pragma once
 
+#include "echovault/segment_file.hpp"
+
 #include <cstdint>
-#include <cstdio>
 #include <span>
 #include <string>
 #include <vector>
@@ -32,7 +33,7 @@ public:
 
     bool close() noexcept;
 
-    [[nodiscard]] bool is_open() const noexcept { return file_ != nullptr; }
+    [[nodiscard]] bool is_open() const noexcept { return file_.is_open(); }
     [[nodiscard]] uint64_t bytes_written() const noexcept { return bytes_written_; }
     [[nodiscard]] uint64_t granule_position_48k() const noexcept { return granule_pos_48k_; }
 
@@ -54,7 +55,7 @@ private:
                                   bool is_bos,
                                   bool is_eos) noexcept;
 
-    std::FILE* file_ = nullptr;
+    SegmentFile file_;
     uint32_t serial_number_ = 0x45563031U;
     uint32_t page_sequence_ = 0;
     uint64_t granule_pos_48k_ = 0;

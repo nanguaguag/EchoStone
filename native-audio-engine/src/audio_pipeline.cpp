@@ -2,8 +2,8 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdio>
-#include <ctime>
 #include <utility>
 
 namespace echovault {
@@ -16,35 +16,46 @@ bool AudioPipeline::init(const PipelineConfig& config,
                          std::unique_ptr<IVadDetector> vad,
                          std::unique_ptr<IOpusEncoder> encoder) {
     if (config.sample_rate_hz <= 0 || (config.channels != 1 && config.channels != 2) ||
-        config.frame_ms <= 0) {
+        config.frame_ms <= 0 || config.frame_ms > 120 || config.max_segment_seconds <= 0 ||
+        config.pre_roll_seconds < 0 || config.pre_roll_seconds > 5 ||
+        (config.ram_flashback_only &&
+         (config.flashback_max_bytes < RamFlashbackRing::kMaxPacketBytes ||
+          config.flashback_duration_ms < static_cast<uint32_t>(config.frame_ms)))) {
+        return false;
+    }
+    const auto samples_ms = static_cast<int64_t>(config.sample_rate_hz) * config.frame_ms;
+    if (samples_ms % 1000 != 0 || samples_ms < 1000) {
         return false;
     }
 
     flush_segment();
+    initialized_ = false;
     config_ = config;
-    frame_sample_count_ = static_cast<std::size_t>(
-        (config_.sample_rate_hz / 1000) * config_.frame_ms * config_.channels);
-    if (frame_sample_count_ == 0) {
-        return false;
-    }
-
+    frame_sample_count_ = static_cast<std::size_t>(samples_ms / 1000) * config_.channels;
     hpf_.configure(config_.sample_rate_hz, config_.hpf_cutoff_hz);
     energy_gate_.configure(config_.energy_threshold_dbfs, config_.frame_ms, config_.hangover_ms,
                            config_.sample_rate_hz, config_.channels, config_.zcr_bounds);
 
-    const std::size_t pre_roll_samples = static_cast<std::size_t>(
-        std::max(config_.pre_roll_seconds, 0) * config_.sample_rate_hz * config_.channels);
-    ring_buffer_.reserve(pre_roll_samples);
-
     vad_ = std::move(vad);
     encoder_ = encoder ? std::move(encoder) : create_opus_encoder();
-    if (!encoder_->init(config_.sample_rate_hz, config_.channels, config_.bitrate_bps)) {
+    if (!encoder_->init(config_.sample_rate_hz, config_.channels, config_.bitrate_bps) ||
+        (config_.ram_flashback_only && encoder_->is_stub())) {
         return false;
+    }
+
+    const auto pre_roll_frames = static_cast<std::size_t>(config_.pre_roll_seconds * 1000 / config_.frame_ms);
+    const std::size_t pre_roll_samples = pre_roll_frames * frame_sample_count_;
+    ring_buffer_.reserve(pre_roll_samples);
+    flashback_ring_ = RamFlashbackRing{};
+    if (config_.ram_flashback_only) {
+        flashback_ring_.reserve(config_.flashback_max_bytes,
+                                config_.flashback_duration_ms / config_.frame_ms,
+                                config_.flashback_duration_ms);
     }
 
     frame_scratch_.assign(frame_sample_count_, 0);
     pre_roll_scratch_.assign(pre_roll_samples, 0);
-    opus_packet_scratch_.assign(kMaxOpusPacketBytes, 0);
+    opus_packet_scratch_.assign(RamFlashbackRing::kMaxPacketBytes, 0);
     last_segment_path_.reserve(512);
     last_segment_path_.clear();
     leftover_samples_ = 0;
@@ -55,179 +66,192 @@ bool AudioPipeline::init(const PipelineConfig& config,
 }
 
 int AudioPipeline::process_pcm(std::span<const int16_t> pcm_interleaved, int64_t timestamp_ms) noexcept {
-    if (!initialized_) {
+    if (!initialized_ || pcm_interleaved.size() % config_.channels != 0) {
         return -1;
     }
-    if (pcm_interleaved.empty()) {
-        return 0;
-    }
 
+    const auto samples_per_second = static_cast<int64_t>(config_.sample_rate_hz) * config_.channels;
     std::size_t offset = 0;
-    const std::size_t total = pcm_interleaved.size();
-    int64_t frame_epoch_ms = timestamp_ms;
-
-    if (leftover_samples_ > 0) {
-        const std::size_t needed = frame_sample_count_ - leftover_samples_;
-        const std::size_t take = std::min(needed, total);
-        std::copy_n(pcm_interleaved.data(), take, frame_scratch_.data() + leftover_samples_);
+    bool ok = true;
+    while (offset < pcm_interleaved.size()) {
+        if (leftover_samples_ == 0) {
+            leftover_epoch_ms_ = timestamp_ms + static_cast<int64_t>(offset) * 1000 / samples_per_second;
+        }
+        const auto take = std::min(frame_sample_count_ - leftover_samples_, pcm_interleaved.size() - offset);
+        std::copy_n(pcm_interleaved.data() + offset, take, frame_scratch_.data() + leftover_samples_);
         leftover_samples_ += take;
         offset += take;
-
         if (leftover_samples_ == frame_sample_count_) {
-            process_single_frame(frame_scratch_, frame_epoch_ms);
-            frame_epoch_ms += config_.frame_ms;
+            ok = process_single_frame(frame_scratch_, leftover_epoch_ms_) && ok;
             leftover_samples_ = 0;
         }
     }
-
-    while (offset + frame_sample_count_ <= total) {
-        std::copy_n(pcm_interleaved.data() + offset, frame_sample_count_, frame_scratch_.data());
-        process_single_frame(frame_scratch_, frame_epoch_ms);
-        frame_epoch_ms += config_.frame_ms;
-        offset += frame_sample_count_;
-    }
-
-    const std::size_t trailing = total - offset;
-    if (trailing > 0) {
-        std::copy_n(pcm_interleaved.data() + offset, trailing, frame_scratch_.data());
-        leftover_samples_ = trailing;
-    }
-
-    return 0;
+    return ok ? 0 : -2;
 }
 
-void AudioPipeline::process_single_frame(std::span<int16_t> frame_pcm,
+bool AudioPipeline::process_single_frame(std::span<int16_t> frame_pcm,
                                          int64_t frame_epoch_ms) noexcept {
     ++stats_.frames_processed;
-
     hpf_.process_in_place(frame_pcm, config_.channels);
-    const EnergyMetrics metrics = energy_gate_.evaluate(frame_pcm);
-    const bool speech = metrics.gate_open && (vad_
-        ? vad_->is_speech(frame_pcm, config_.sample_rate_hz)
-        : stats_.recording_active || metrics.speech_candidate);
+    if (config_.ram_flashback_only) {
+        return encode_and_mux_frame(frame_pcm, frame_epoch_ms);
+    }
 
-    if (!speech) {
-        if (stats_.recording_active) {
-            close_active_segment();
-        }
+    const EnergyMetrics metrics = energy_gate_.evaluate(frame_pcm);
+    const bool candidate = metrics.speech_candidate &&
+                           (!vad_ || vad_->is_speech(frame_pcm, config_.sample_rate_hz));
+    const bool recording = stats_.recording_active;
+    if (!candidate && !(recording && metrics.gate_open)) {
+        const bool closed = close_active_segment();
         ring_buffer_.push(frame_pcm);
         ++stats_.frames_gated_out;
-        stats_.recording_active = false;
-        return;
+        return closed;
     }
 
-    if (!stats_.recording_active) {
-        open_next_segment(frame_epoch_ms);
-        if (!pre_roll_scratch_.empty()) {
-            const std::size_t pre_samples = ring_buffer_.read_chronological(pre_roll_scratch_);
-            for (std::size_t pos = 0; pos + frame_sample_count_ <= pre_samples;
-                 pos += frame_sample_count_) {
-                const auto pre_frame =
-                    std::span<const int16_t>(pre_roll_scratch_).subspan(pos, frame_sample_count_);
-                encode_and_mux_frame(pre_frame);
-            }
-            ring_buffer_.clear();
+    bool ok = true;
+    if (!recording) {
+        const auto preroll = ring_buffer_.read_chronological(pre_roll_scratch_);
+        const auto frames = static_cast<int64_t>(preroll / frame_sample_count_);
+        auto epoch_ms = frame_epoch_ms - frames * config_.frame_ms;
+        for (std::size_t pos = 0; pos < preroll; pos += frame_sample_count_) {
+            const auto pre_frame = std::span<const int16_t>(pre_roll_scratch_).subspan(pos, frame_sample_count_);
+            ok = encode_and_mux_frame(pre_frame, epoch_ms) && ok;
+            epoch_ms += config_.frame_ms;
+        }
+        ring_buffer_.clear();
+    }
+    return encode_and_mux_frame(frame_pcm, frame_epoch_ms) && ok;
+}
+
+bool AudioPipeline::encode_and_mux_frame(std::span<const int16_t> pcm_frame,
+                                         int64_t frame_epoch_ms) noexcept {
+    bool ok = true;
+    if (!config_.ram_flashback_only) {
+        const auto max_duration = static_cast<int64_t>(config_.max_segment_seconds) * 1000;
+        if (stats_.active_segment_duration_ms > 0 &&
+            stats_.active_segment_duration_ms + config_.frame_ms > max_duration) {
+            ok = close_active_segment();
+        }
+        if (!stats_.recording_active && !open_next_segment(frame_epoch_ms)) {
+            return false;
         }
     }
 
-    stats_.recording_active = true;
-    encode_and_mux_frame(frame_pcm);
-}
-
-void AudioPipeline::encode_and_mux_frame(std::span<const int16_t> pcm_frame) noexcept {
     const int encoded = encoder_->encode_frame(pcm_frame, opus_packet_scratch_);
-    if (encoded <= 0) {
-        return;
+    if (encoded <= 0 || static_cast<std::size_t>(encoded) > opus_packet_scratch_.size()) {
+        return false;
+    }
+
+    const auto packet = std::span<const uint8_t>(opus_packet_scratch_).first(static_cast<std::size_t>(encoded));
+    if (config_.ram_flashback_only) {
+        if (!flashback_ring_.push(packet, config_.frame_ms)) {
+            return false;
+        }
+        stats_.recording_active = true;
+    } else if (muxer_.is_open() && !muxer_.write_audio_packet(packet, config_.frame_ms * 48)) {
+        muxer_.close();
+        std::remove(last_segment_path_.c_str());
+        stats_.recording_active = false;
+        stats_.active_segment_start_ms = 0;
+        stats_.active_segment_duration_ms = 0;
+        return false;
     }
 
     ++stats_.frames_encoded;
     stats_.bytes_encoded += static_cast<uint64_t>(encoded);
-
-    if (muxer_.is_open()) {
-        const uint32_t granule_inc_48k = static_cast<uint32_t>(config_.frame_ms * 48);
-        muxer_.write_audio_packet(
-            std::span<const uint8_t>(opus_packet_scratch_).subspan(0, static_cast<std::size_t>(encoded)),
-            granule_inc_48k);
+    if (!config_.ram_flashback_only) {
+        stats_.active_segment_duration_ms += config_.frame_ms;
     }
+    return ok;
 }
 
 bool AudioPipeline::open_next_segment(int64_t start_epoch_ms) noexcept {
-    if (config_.output_dir.empty() || encoder_->is_stub()) {
-        return false;
-    }
+    if (!config_.output_dir.empty() && !encoder_->is_stub()) {
+        using namespace std::chrono;
+        const sys_time<milliseconds> start{milliseconds{start_epoch_ms}};
+        const auto day = floor<days>(start);
+        const year_month_day date{day};
+        const hh_mm_ss time{start - day};
 
-    const std::time_t secs = static_cast<std::time_t>(start_epoch_ms / 1000);
-    const int millis = static_cast<int>(std::max<int64_t>(start_epoch_ms % 1000, 0));
-    std::tm tm_utc{};
-#if defined(_WIN32)
-    gmtime_s(&tm_utc, &secs);
-#else
-    gmtime_r(&secs, &tm_utc);
-#endif
+        ++segment_seq_;
+        std::array<char, 512> path{};
+        const int written = std::snprintf(
+            path.data(), path.size(), "%s/%04d%02u%02u_%02d%02d%02d_%03d_%s_%04u.opus",
+            config_.output_dir.c_str(), static_cast<int>(date.year()), static_cast<unsigned>(date.month()),
+            static_cast<unsigned>(date.day()), static_cast<int>(time.hours().count()),
+            static_cast<int>(time.minutes().count()), static_cast<int>(time.seconds().count()),
+            static_cast<int>(time.subseconds().count()),
+            config_.source_tag.empty() ? "amb" : config_.source_tag.c_str(), segment_seq_);
+        if (written <= 0 || static_cast<std::size_t>(written) >= path.size()) {
+            return false;
+        }
 
-    ++segment_seq_;
-    std::array<char, 512> path_buf{};
-    const int written = std::snprintf(
-        path_buf.data(),
-        path_buf.size(),
-        "%s/%04d%02d%02d_%02d%02d%02d_%03d_%s_%04u.opus",
-        config_.output_dir.c_str(),
-        tm_utc.tm_year + 1900,
-        tm_utc.tm_mon + 1,
-        tm_utc.tm_mday,
-        tm_utc.tm_hour,
-        tm_utc.tm_min,
-        tm_utc.tm_sec,
-        millis,
-        config_.source_tag.empty() ? "amb" : config_.source_tag.c_str(),
-        segment_seq_);
-    if (written <= 0 || static_cast<std::size_t>(written) >= path_buf.size()) {
-        return false;
-    }
-
-    last_segment_path_.assign(path_buf.data(), static_cast<std::size_t>(written));
-    const int rate_scale = std::max(48000 / config_.sample_rate_hz, 1);
-    const uint16_t pre_skip_48k = static_cast<uint16_t>(
-        std::max(encoder_->lookahead_samples(), 0) * rate_scale);
-
-    return muxer_.open(
-        last_segment_path_,
-        config_.sample_rate_hz,
-        config_.channels,
-        pre_skip_48k,
-        0x45560000U + segment_seq_);
-}
-
-void AudioPipeline::close_active_segment() noexcept {
-    if (muxer_.is_open()) {
-        if (muxer_.close()) {
-            ++stats_.segments_written;
+        last_segment_path_.assign(path.data(), static_cast<std::size_t>(written));
+        if (!muxer_.open(last_segment_path_, config_.sample_rate_hz, config_.channels,
+                         pre_skip_48k(), 0x45560000U + segment_seq_)) {
+            return false;
         }
     }
+    stats_.recording_active = true;
+    stats_.active_segment_start_ms = start_epoch_ms;
+    return true;
+}
+
+uint16_t AudioPipeline::pre_skip_48k() const noexcept {
+    const auto lookahead = static_cast<int64_t>(std::max(encoder_->lookahead_samples(), 0));
+    return static_cast<uint16_t>(std::min<int64_t>(lookahead * 48000 / config_.sample_rate_hz, UINT16_MAX));
+}
+
+bool AudioPipeline::close_active_segment() noexcept {
+    stats_.recording_active = false;
+    stats_.active_segment_start_ms = 0;
+    stats_.active_segment_duration_ms = 0;
+    if (!muxer_.is_open()) {
+        return true;
+    }
+    if (muxer_.granule_position_48k() == 0 || !muxer_.close()) {
+        muxer_.close();
+        std::remove(last_segment_path_.c_str());
+        return false;
+    }
+    ++stats_.segments_written;
+    return true;
 }
 
 int AudioPipeline::flush_segment() noexcept {
     if (!initialized_) {
         return -1;
     }
-    close_active_segment();
-    stats_.recording_active = false;
+    const bool closed = close_active_segment();
     leftover_samples_ = 0;
     ring_buffer_.clear();
     energy_gate_.reset();
+    hpf_.reset();
     if (vad_) {
         vad_->reset();
     }
-    return 0;
+    return closed ? 0 : -2;
 }
 
 int AudioPipeline::update_mode(std::string source_tag, int bitrate_bps) {
     if (!initialized_) {
         return -1;
     }
+    if (!encoder_->set_bitrate(bitrate_bps)) {
+        return -2;
+    }
+    if (config_.source_tag != source_tag && flush_segment() != 0) {
+        return -2;
+    }
     config_.source_tag = std::move(source_tag);
     config_.bitrate_bps = bitrate_bps;
-    return encoder_->set_bitrate(bitrate_bps) ? 0 : -2;
+    return 0;
+}
+
+bool AudioPipeline::freeze_flashback(const std::string& output_path) const {
+    return initialized_ && config_.ram_flashback_only &&
+           flashback_ring_.freeze_to_ogg_opus(output_path, config_.sample_rate_hz,
+                                             config_.channels, pre_skip_48k());
 }
 
 }  // namespace echovault

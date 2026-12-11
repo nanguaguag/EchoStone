@@ -128,6 +128,8 @@ EchoVault handles post-reboot resumption via two distinct paths:
    - Built natively on macOS/Linux Host PCs with `cmake` + `ninja` + `clang++` and executed via `ctest --output-on-failure`.
    - Validates HPF 120Hz pocket-rumble rejection, RMS/ZCR gating & hangover, RingBuffer 3–5s pre-roll continuity, OggOpus CRC/header framing, and Opus encode/decode round-trip without touching a phone.
 
+The muxer writes through a separate POSIX descriptor target. It opens files exclusively with mode `0600` and writes preallocated Ogg pages without a `FILE` buffer. The DSP target's sources and headers stay portable C++20.
+
 ### 5.2 `libopus` Resolution Order
 
 CMake resolves `opus` deterministically without breaking offline workflows:
@@ -151,9 +153,10 @@ CMake resolves `opus` deterministically without breaking offline workflows:
 * **3-Stage Filter Funnel**:
   * **L1 — `BiquadHpf`**: 2nd-order Butterworth high-pass filter (`fc = 120 Hz`, `Q = 0.7071`) attenuating pocket fabric friction and wind rumble (`>24 dB` attenuation below `30 Hz`).
   * **L2 — `EnergyGate` + Optional `WebRTC VAD`**: Per-channel RMS dBFS and Zero-Crossing Rate (ZCR) bounds. Either channel can qualify, with both features tested on the same channel. V1 defaults to 125–9000 crossings per second and 1200 ms of hangover. `EnergyZcrVad` exposes the same features through `IVadDetector`. That boundary can also host pure-C `WebRTC VAD (libfvad)` or the deferred V2 Silero VAD.
-  * **L3 — `IVadDetector` + `RingBuffer` / RAM Flashback**: Pre-roll circular buffer retains **3–5 seconds** of recent HPF-cleaned PCM; in optional **RAM-Only Flashback (Dashcam) Mode**, up to **30 minutes (~5.3 MiB @ 24kbps)** of compressed Opus frames reside exclusively in RAM (zero disk writes) until explicitly persisted (e.g., via LSPosed double-tap Volume-Down).
+  * **L3 — `IVadDetector` + `RingBuffer` / RAM Flashback**: Pre-roll retains **3–5 seconds** of recent HPF-cleaned PCM. The optional native RAM-only mode keeps up to **30 minutes** of compressed audio subject to a **5.5 MiB packet byte budget**. Explicit freeze writes the retained packets to OggOpus. The LSPosed trigger is deferred to V2.
 * **Encoding & Container**:
   * `libopus` (`OPUS_APPLICATION_VOIP`, `VBR=ON`, `DTX=ON`, `16–32 kbps` dynamic target) muxed into standard **RFC 7845 OggOpus (`.opus`)** segments (immediately inspectable and `sherpa-onnx`-compatible in V2).
+  * A disk segment starts at the first retained pre-roll frame and rotates at a configurable frame boundary, with a 300-second default cap. The audio owner serializes ingress, rotation, flush and RAM export.
 
 ### 6.2 Audio Source Priority & Anti-Pollution State Machine (`AudioArbitrator`)
 

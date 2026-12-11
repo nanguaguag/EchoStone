@@ -4,6 +4,7 @@
 #include "echovault/energy_gate.hpp"
 #include "echovault/ogg_opus_muxer.hpp"
 #include "echovault/opus_encoder.hpp"
+#include "echovault/ram_flashback_ring.hpp"
 #include "echovault/ring_buffer.hpp"
 #include "echovault/vad_interface.hpp"
 
@@ -24,7 +25,11 @@ struct PipelineConfig {
     float energy_threshold_dbfs = -42.0f;
     int pre_roll_seconds = 3;
     int hangover_ms = 1200;
+    int max_segment_seconds = 300;
     ZcrBounds zcr_bounds{};
+    bool ram_flashback_only = false;
+    std::size_t flashback_max_bytes = RamFlashbackRing::kDefaultBytes;
+    uint32_t flashback_duration_ms = RamFlashbackRing::kDefaultDurationMs;
     std::string output_dir;
     std::string source_tag = "amb";
 };
@@ -36,6 +41,8 @@ struct PipelineStats {
     uint64_t bytes_encoded = 0;
     uint64_t segments_written = 0;
     bool recording_active = false;
+    int64_t active_segment_start_ms = 0;
+    int64_t active_segment_duration_ms = 0;
 };
 
 /**
@@ -58,6 +65,8 @@ public:
     int process_pcm(std::span<const int16_t> pcm_interleaved, int64_t timestamp_ms) noexcept;
     int flush_segment() noexcept;
     int update_mode(std::string source_tag, int bitrate_bps);
+    // Runs on the pipeline owner, outside PCM ingestion.
+    bool freeze_flashback(const std::string& output_path) const;
 
     [[nodiscard]] PipelineStats stats() const noexcept { return stats_; }
     [[nodiscard]] const PipelineConfig& config() const noexcept { return config_; }
@@ -66,17 +75,17 @@ public:
     }
 
 private:
-    static constexpr std::size_t kMaxOpusPacketBytes = 4000;
-
-    void process_single_frame(std::span<int16_t> frame_pcm, int64_t frame_epoch_ms) noexcept;
+    bool process_single_frame(std::span<int16_t> frame_pcm, int64_t frame_epoch_ms) noexcept;
     bool open_next_segment(int64_t start_epoch_ms) noexcept;
-    void close_active_segment() noexcept;
-    void encode_and_mux_frame(std::span<const int16_t> pcm_frame) noexcept;
+    bool close_active_segment() noexcept;
+    bool encode_and_mux_frame(std::span<const int16_t> pcm_frame, int64_t frame_epoch_ms) noexcept;
+    [[nodiscard]] uint16_t pre_skip_48k() const noexcept;
 
     PipelineConfig config_;
     BiquadHpf hpf_;
     EnergyGate energy_gate_;
     PcmRingBuffer ring_buffer_;
+    RamFlashbackRing flashback_ring_;
     OggOpusMuxer muxer_;
     std::unique_ptr<IVadDetector> vad_;
     std::unique_ptr<IOpusEncoder> encoder_;
@@ -87,6 +96,7 @@ private:
     std::string last_segment_path_;
     std::size_t frame_sample_count_ = 0;
     std::size_t leftover_samples_ = 0;
+    int64_t leftover_epoch_ms_ = 0;
     uint32_t segment_seq_ = 0;
 
     PipelineStats stats_{};
