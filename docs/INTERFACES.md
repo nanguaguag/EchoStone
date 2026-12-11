@@ -144,7 +144,7 @@ Where `<source>` is one of:
 
 ---
 
-## 4. Local Metadata Database Schema Draft (V1 SQLite → V2 SQLCipher + FTS5)
+## 4. Local Metadata Database Schema (V1 SQLite → V2 SQLCipher + FTS5)
 
 > V1 creates plain SQLite in CE storage (`ce_files/vault/db/echovault.db`); V2 migrates cleanly to SQLCipher + FTS5 + `sqlite-vec` without altering core column names.
 
@@ -177,6 +177,10 @@ CREATE TABLE IF NOT EXISTS audio_segments (
 CREATE INDEX IF NOT EXISTS idx_segments_start_ms ON audio_segments(start_epoch_ms);
 CREATE INDEX IF NOT EXISTS idx_segments_tier ON audio_segments(storage_tier);
 ```
+
+The APK ships the matching DDL as `segment_schema.sql`. `SegmentStore` uses inclusive start and exclusive end timestamps for range queries. Expiry queries return only unpinned CE rows strictly older than the cutoff.
+
+A finalized DE recording may carry an adjacent `<filename>.opus.meta`. The version 1 sidecar is an atomically published Java Properties file with a stable segment UUID, capture parameters, timestamps, flags and optional redacted metadata. Unlock migration publishes the audio, inserts or updates the UUID in SQLite, then removes the DE audio and sidecar. An interrupted publication can be retried without creating another row. Legacy DE audio without sidecar metadata still migrates.
 
 ---
 

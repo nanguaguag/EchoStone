@@ -66,7 +66,9 @@ internal class StorageTierManager(
      * Publishes finalized OggOpus files atomically in CE, then removes the DE copy.
      * Safe no-op if the device is still locked. Call from an I/O worker.
      */
-    fun migrateDeStagingToCeIfUnlocked(): List<File> = synchronized(migrationLock) {
+    fun migrateDeStagingToCeIfUnlocked(
+        indexPublishedFile: ((source: File, target: File) -> Unit)? = null
+    ): List<File> = synchronized(migrationLock) {
         if (currentTier() == StorageTier.DE_STAGING) return@synchronized emptyList()
         val staged = deStagingDir.listFiles { file ->
             file.extension == "opus" && Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS)
@@ -74,20 +76,25 @@ internal class StorageTierManager(
         val audioRoot = ceAudioRoot()
         staged.mapNotNull { source ->
             val date = dateBucket(source.name) ?: return@mapNotNull null
+            if (indexPublishedFile == null && SegmentSidecar.pathFor(source).exists()) return@mapNotNull null
             try {
-                if (isFinalizedOpus(source)) migrate(source, File(audioRoot, date)) else null
+                if (isFinalizedOpus(source)) migrate(source, File(audioRoot, date), indexPublishedFile) else null
             } catch (_: IOException) {
                 null // Leave the source in DE so a subsequent migration can retry.
             }
         }
     }
 
-    private fun migrate(source: File, targetDir: File): File? {
+    private fun migrate(
+        source: File,
+        targetDir: File,
+        indexPublishedFile: ((File, File) -> Unit)?
+    ): File? {
         Files.createDirectories(targetDir.toPath())
         var target = File(targetDir, source.name.substringAfter('_'))
         while (target.exists()) {
             // A prior copy may have been published before the DE removal completed.
-            if (sameContents(source, target)) return target.takeIf { source.delete() }
+            if (sameContents(source, target)) return finishMigration(source, target, indexPublishedFile)
             val sequence = target.nameWithoutExtension.substringAfterLast('_').toLongOrNull() ?: return null
             val next = (sequence + 1).toString().padStart(4, '0')
             target = File(targetDir, "${target.nameWithoutExtension.substringBeforeLast('_')}_$next.opus")
@@ -100,10 +107,17 @@ internal class StorageTierManager(
                 output.fd.sync()
             }
             Files.move(temp, target.toPath(), StandardCopyOption.ATOMIC_MOVE)
-            return target.takeIf { source.delete() }
+            return finishMigration(source, target, indexPublishedFile)
         } finally {
             Files.deleteIfExists(temp)
         }
+    }
+
+    private fun finishMigration(source: File, target: File, indexPublishedFile: ((File, File) -> Unit)?): File? {
+        indexPublishedFile?.invoke(source, target)
+        if (!source.delete()) return null
+        SegmentSidecar.pathFor(source).delete()
+        return target
     }
 
     private fun sameContents(first: File, second: File): Boolean {

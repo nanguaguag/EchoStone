@@ -3,7 +3,9 @@ package com.melonhu.echovault.boot
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.database.sqlite.SQLiteException
 import com.melonhu.echovault.audio.EchoRuntimeCoordinator
+import com.melonhu.echovault.storage.SegmentIndex
 import com.melonhu.echovault.storage.StorageTierManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -27,8 +29,12 @@ class DirectBootReceiver : BroadcastReceiver() {
                 val storage = StorageTierManager.create(app)
                 storage.ensureActiveTierDirectories()
                 if (action != Intent.ACTION_LOCKED_BOOT_COMPLETED) {
-                    val migrated = storage.migrateDeStagingToCeIfUnlocked()
-                    EchoRuntimeCoordinator.recordEvent("Storage", "Staged segments migrated=${migrated.size}")
+                    try {
+                        val migrated = SegmentIndex.open(app, storage).use { it.migrateStaging() }
+                        EchoRuntimeCoordinator.recordEvent("Storage", "Staged segments migrated=${migrated.size}")
+                    } catch (_: SQLiteException) {
+                        EchoRuntimeCoordinator.recordEvent("Storage", "Segment index unavailable. Staging kept for retry.")
+                    }
                 }
                 if (action != Intent.ACTION_USER_UNLOCKED) {
                     RecordingStartPolicy.tryStartGuardianAfterBoot(app)

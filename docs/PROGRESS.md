@@ -4,13 +4,20 @@
 
 ## Current Status
 
-* **Active Phase**: V1 Foundation (`V1-00`–`V1-05` Completed)
-* **Next Single Focus Task**: **`V1-06`** — SQLite segment index and context metadata.
+* **Active Phase**: V1 Foundation (`V1-00`–`V1-06` Completed)
+* **Next Single Focus Task**: **`V1-07`** — Ambient AudioRecord capture and native segment lifecycle.
 * **Repository VCS**: Git initialized with `third_party/opus` submodule pinned at `v1.6.1`.
 
 ---
 
 ## Completed Milestones
+
+### `V1-06` (`2026-12-12`)
+
+* Added the CE-only SQLiteOpenHelper index with range, expiry, tier, flags and retention operations. The APK contains exactly the documented DDL.
+* Versioned DE metadata sidecars preserve the UUID and optional context anchors. Migration publishes audio, indexes the UUID, and then clears the DE files. Added display redaction and salted peer hashes.
+* `JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10 ./gradlew :app:compileDebugKotlin :xposed-module:compileDebugKotlin :app:testDebugUnitTest --rerun :app:assembleDebug :app:packageMagiskModule --no-daemon` → `BUILD SUCCESSFUL`, 13/13 JVM tests passed, including interrupted migration, sidecar round trip and peer redaction.
+* `/usr/bin/sqlite3 :memory: < app/src/main/assets/segment_schema.sql` → exit 0. Python SQLite verified 22 documented columns and insert, range and pinned-flag behavior. `sh -n magisk-module/customize.sh` → exit 0. Magisk ZIP integrity and APK ELF `0x4000` alignment verified on both ABIs.
 
 ### `V1-05` (`2026-12-12`)
 

@@ -83,7 +83,7 @@ EchoVault handles post-reboot resumption via two distinct paths:
    - **Android 14–16**: `RecordingStartPolicy` posts an arming notification for an armed Guardian that is stopped. The notification and Quick Settings tile open an internal activity that starts the microphone FGS once visible and permission is granted.
    - **Optional Root Boot-Arming (`V1-11` / User Opt-In)**: Because EchoVault runs on Magisk/KernelSU/APatch, an optional `magisk-module/service.sh` or privileged `appops` exemption can initialize state/notifications cleanly without risking bootloop crashes.
 
-The process registers for `USER_UNLOCKED` at runtime. `BOOT_COMPLETED` retries interrupted migration. The I/O worker copies only sealed OggOpus staging files with a valid final page, publishes each target atomically in CE, and removes the DE source after publication.
+The process registers for `USER_UNLOCKED` at runtime. `BOOT_COMPLETED` retries interrupted migration. The I/O worker copies only sealed OggOpus staging files with a valid final page and publishes each target atomically in CE. It indexes versioned DE sidecars through the CE-only Android SQLite repository before removing the staging files. The sidecar UUID makes retries idempotent.
 
 ---
 
