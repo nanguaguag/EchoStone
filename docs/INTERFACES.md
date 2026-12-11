@@ -182,6 +182,8 @@ The APK ships the matching DDL as `segment_schema.sql`. `SegmentStore` uses incl
 
 A finalized DE recording may carry an adjacent `<filename>.opus.meta`. The version 1 sidecar is an atomically published Java Properties file with a stable segment UUID, capture parameters, timestamps, flags and optional redacted metadata. Unlock migration publishes the audio, inserts or updates the UUID in SQLite, then removes the DE audio and sidecar. An interrupted publication can be retried without creating another row. Legacy DE audio without sidecar metadata still migrates.
 
+Call metadata stores a locally salted SHA-256 hash of normalized telephone digits and a direction-only masked label. The per-install salt lives in DE app-private config so the call worker can use it before unlock. The audio filename and diagnostic events carry no peer identifier.
+
 ---
 
 ## 5. `:xposed-module` ↔ `:app` IPC Protocol

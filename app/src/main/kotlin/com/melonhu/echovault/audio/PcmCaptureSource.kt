@@ -32,11 +32,12 @@ internal class PcmCaptureLoop(
         source: PcmCaptureSource,
         sink: PcmCaptureSink,
         shouldCapture: () -> Boolean,
+        alreadyOpen: Boolean = false,
         onMicrophoneOpen: (Boolean) -> Unit = {}
     ): CaptureResult {
         if (!shouldCapture()) return CaptureResult.YIELDED
         try {
-            if (!source.open(sampleRateHz, channels, burstBytes)) return CaptureResult.OPEN_FAILED
+            if (!alreadyOpen && !source.open(sampleRateHz, channels, burstBytes)) return CaptureResult.OPEN_FAILED
             onMicrophoneOpen(true)
             var framesRead = 0L
             var firstFrameMs = 0L

@@ -10,4 +10,5 @@
     <string name="boot_prompt_text">Tap to resume ambient capture after reboot</string>
     <string name="guardian_notification_title">EchoVault Guardian armed</string>
     <string name="guardian_notification_text">Ambient capture follows the active audio source</string>
+    <string name="call_recording_notification">EchoVault cellular recording</string>
 </resources>

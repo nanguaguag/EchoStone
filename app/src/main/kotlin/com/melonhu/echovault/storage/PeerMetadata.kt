@@ -2,7 +2,7 @@ package com.melonhu.echovault.storage
 
 import java.security.MessageDigest
 
-internal enum class CallDirection { IN, OUT }
+internal enum class CallDirection { IN, OUT, UNKNOWN }
 
 internal data class PeerMetadata(val numberHash: String?, val displayRedacted: String) {
     companion object {

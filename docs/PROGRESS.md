@@ -4,13 +4,20 @@
 
 ## Current Status
 
-* **Active Phase**: V1 Foundation (`V1-00`–`V1-08` implementation complete)
-* **Next Single Focus Task**: **`V1-09`** — `InCallService` cellular VOICE_CALL recording.
+* **Active Phase**: V1 Foundation (`V1-00`–`V1-09` implementation complete)
+* **Next Single Focus Task**: **`V1-10`** — 30-day WorkManager retention.
 * **Repository VCS**: Git initialized with `third_party/opus` submodule pinned at `v1.6.1`.
 
 ---
 
 ## Completed Milestones
+
+### `V1-09` (`2026-12-12`)
+
+* Telecom selects an active call and suppresses ambient input. A separate call worker waits for ambient release, probes VOICE_CALL stereo then mono, and publishes segments through the same native/index lifecycle.
+* Call direction and a salted normalized peer hash go to private metadata. The one raw handle extraction is used only by the redaction utility. The notification and diagnostics carry no peer identifier.
+* `JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10 ./gradlew :app:compileDebugKotlin :xposed-module:compileDebugKotlin :app:testDebugUnitTest --rerun :app:assembleDebug :app:packageMagiskModule --no-daemon` → `BUILD SUCCESSFUL`, 22/22 JVM tests passed. Tests exercise the call selection transitions, capture format fallback and redaction.
+* `sh -n magisk-module/customize.sh` → exit 0. Magisk ZIP integrity and APK ELF `0x4000` alignment verified on both ABIs. A live privileged cellular call was not tested in this ticket.
 
 ### `V1-08` (`2026-12-12`)
 

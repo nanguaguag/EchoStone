@@ -1,63 +1,115 @@
 package com.melonhu.echovault.service
 
+import android.Manifest
+import android.app.PendingIntent
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
 import android.os.Build
 import android.telecom.Call
 import android.telecom.InCallService
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import com.melonhu.echovault.EchoVaultApp
+import com.melonhu.echovault.R
+import com.melonhu.echovault.audio.CallCaptureTarget
 import com.melonhu.echovault.audio.EchoRuntimeCoordinator
+import com.melonhu.echovault.audio.VoiceCallRecorder
+import com.melonhu.echovault.boot.RecordingStartPolicy
+import com.melonhu.echovault.ui.MainActivity
 
-/**
- * BCR-style Direct-Boot-aware InCallService for cellular VOICE_CALL recording.
- * Red line: never log unredacted phone numbers or handles.
- */
+/** Telecom-bound Direct Boot recorder. Peer identity is processed only by the call worker. */
 class EchoInCallService : InCallService() {
+    private val callbacks = linkedMapOf<Call, Call.Callback>()
+    private lateinit var recorder: VoiceCallRecorder
+    private var selected: Call? = null
+    private var foreground = false
 
-    private val activeCallbacks = mutableMapOf<Call, Call.Callback>()
+    override fun onCreate() {
+        super.onCreate()
+        recorder = VoiceCallRecorder(this)
+    }
 
     override fun onCallAdded(call: Call) {
         super.onCallAdded(call)
+        if (callbacks.containsKey(call)) return
         val callback = object : Call.Callback() {
             override fun onStateChanged(call: Call, state: Int) {
-                syncCallArbitrationState()
-                EchoRuntimeCoordinator.recordEvent("InCall", "Call state changed -> ${stateLabel(state)}")
+                reconcile()
             }
         }
-        activeCallbacks[call] = callback
+        callbacks[call] = callback
         call.registerCallback(callback)
-        syncCallArbitrationState()
-        EchoRuntimeCoordinator.recordEvent("InCall", "Call added (activeCount=${activeCallbacks.size})")
+        reconcile()
     }
 
     override fun onCallRemoved(call: Call) {
+        callbacks.remove(call)?.let(call::unregisterCallback)
+        reconcile()
         super.onCallRemoved(call)
-        activeCallbacks.remove(call)?.let { call.unregisterCallback(it) }
-        syncCallArbitrationState()
-        EchoRuntimeCoordinator.recordEvent("InCall", "Call removed (activeCount=${activeCallbacks.size})")
     }
 
-    private fun syncCallArbitrationState() {
-        val hasActiveCall = activeCallbacks.keys.any { call ->
-            resolveCallState(call) == Call.STATE_ACTIVE
-        }
-        EchoRuntimeCoordinator.arbitrator.updateSignals {
-            it.copy(cellularCallActive = hasActiveCall)
-        }
+    override fun onDestroy() {
+        callbacks.forEach { (call, callback) -> call.unregisterCallback(callback) }
+        callbacks.clear()
+        recorder.close()
+        clearForeground()
+        super.onDestroy()
     }
 
-    private fun resolveCallState(call: Call): Int {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            call.details.state
+    private fun reconcile() {
+        val active = selectActiveCall(selected, callbacks.keys) { call -> call.stateForRecording() == Call.STATE_ACTIVE }
+        if (active === selected) return
+        selected = active
+        if (active == null) {
+            recorder.select(null)
+            clearForeground()
+            EchoRuntimeCoordinator.recordEvent("InCall", "Cellular recording ended")
+            return
+        }
+
+        val allowed = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED &&
+            checkSelfPermission("android.permission.CAPTURE_AUDIO_OUTPUT") == PackageManager.PERMISSION_GRANTED
+        if (allowed && !foreground) foreground = RecordingStartPolicy.tryStartForeground(::showForeground)
+        if (!foreground) EchoRuntimeCoordinator.recordEvent("InCall", "VOICE_CALL permissions or foreground unavailable")
+        recorder.select(CallCaptureTarget(active.details, recordingAllowed = foreground))
+    }
+
+    private fun showForeground() {
+        val pendingIntent = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(this, EchoVaultApp.CHANNEL_GUARDIAN)
+            .setContentTitle(getString(R.string.call_recording_notification))
+            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setContentIntent(pendingIntent)
+            .setOngoing(true)
+            .build()
+        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
         } else {
-            @Suppress("DEPRECATION")
-            call.state
+            0
         }
+        ServiceCompat.startForeground(this, CALL_NOTIFICATION_ID, notification, type)
     }
 
-    private fun stateLabel(state: Int): String = when (state) {
-        Call.STATE_DIALING -> "DIALING"
-        Call.STATE_RINGING -> "RINGING"
-        Call.STATE_ACTIVE -> "ACTIVE"
-        Call.STATE_HOLDING -> "HOLDING"
-        Call.STATE_DISCONNECTED -> "DISCONNECTED"
-        else -> "STATE_$state"
+    private fun clearForeground() {
+        if (foreground) stopForeground(STOP_FOREGROUND_REMOVE)
+        foreground = false
+    }
+
+    private fun Call.stateForRecording(): Int = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        details.state
+    } else {
+        @Suppress("DEPRECATION")
+        state
+    }
+
+    companion object {
+        private const val CALL_NOTIFICATION_ID = 1002
     }
 }
+
+/** Keep the same foreground call during updates, then choose another active call if one remains. */
+internal fun <T> selectActiveCall(current: T?, calls: Collection<T>, active: (T) -> Boolean): T? =
+    current?.takeIf { it in calls && active(it) } ?: calls.firstOrNull(active)

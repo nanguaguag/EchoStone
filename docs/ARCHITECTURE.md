@@ -164,7 +164,7 @@ CMake resolves `opus` deterministically without breaking offline workflows:
 
 ### 6.2 Audio Source Priority & Anti-Pollution State Machine (`AudioArbitrator`)
 
-1. **`CELLULAR_VOICE_CALL`** *(Highest Priority)*: Triggered by `EchoInCallService` (`onCallAdded` / `ACTIVE` state). Pauses ambient mic and records `AudioSource.VOICE_CALL`.
+1. **`CELLULAR_VOICE_CALL`** *(Highest Priority)*: `EchoInCallService` selects an active Telecom call and yields the ambient microphone before starting its own recording thread. The VOICE_CALL source tries 16 kHz stereo then mono before compatible rate fallbacks. The recorder releases the source and seals audio when the selected call stops being active.
 2. **`VOIP_BYPASS`** *(V3 Placeholder)*: Triggered by hooked VoIP process signaling active voice/video call.
 3. **`EXTERNAL_APP_BACKOFF`**: `AudioManager.AudioRecordingCallback` filters EchoVault's own session IDs and interrupts ambient capture on external activity. A 120 ms debounce follows the last release callback, with a device validation target of **150 ms** to resume. A renewed claim cancels the pending resume.
 4. **`MEDIA_PLAYBACK_SUPPRESSED`**: Playback and output-device callbacks refresh `AudioManager.isMusicActive()` and headset presence. If the user grants Usage Access, the foreground package can exempt allowlisted meeting apps. Speaker playback from entertainment or an unknown app suppresses ambient capture. Connected headset output bypasses speaker suppression.
