@@ -15,6 +15,7 @@
 | [docs/DECISIONS.md](docs/DECISIONS.md) | Numbered Architecture Decision Records (ADRs); do not reverse without explicit user approval | Binding |
 | [docs/INTERFACES.md](docs/INTERFACES.md) | JNI contracts, C++ DSP interfaces, IPC AIDL/Binder schema, file naming, DB schema | Binding |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Atomic V1 tasks (`V1-01`–`V1-12`) with verification criteria, plus V2/V3 milestones | Task Queue |
+| [workorders/README.md](workorders/README.md) | Detailed per-ticket Codex/Agent execution work orders (`V1-02`–`V1-12`) | Execution Specs |
 | [docs/PROGRESS.md](docs/PROGRESS.md) | Session handoff state, verified test results, blockers, single next focus task | Live State |
 | [初步系统架构与功能设计文档.md](初步系统架构与功能设计文档.md) | Initial product & high-level concept doc (synced with v1.1 pointer to `docs/ARCHITECTURE.md`) | Historical / Product Context |
 

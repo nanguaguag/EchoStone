@@ -5,7 +5,7 @@
 ## Current Status
 
 * **Active Phase**: V1 Foundation (`V1-00`, `V1-01` Completed; v1.2 Architecture Patches Applied)
-* **Next Single Focus Task**: **`V1-02`** — Deepen `BiquadHpf` (120Hz) & `EnergyGate` (RMS/ZCR + optional `WebRTC VAD` L2 evaluation) with expanded frequency-sweep & noisy-pocket Host CTest assertions (`native-audio-engine`)
+* **Next Single Focus Task**: **`V1-02`** — Follow [workorders/README.md](../workorders/README.md) and execute [V1-02](../workorders/V1-02_dsp_hpf_energy_gate_and_webrtc_vad_eval.md) through `V1-12` sequentially.
 * **Repository VCS**: Git initialized with `third_party/opus` submodule pinned at `v1.6.1`.
 
 ---
