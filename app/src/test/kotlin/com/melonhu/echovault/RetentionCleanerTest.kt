@@ -4,6 +4,7 @@ import com.melonhu.echovault.storage.RetentionCleaner
 import com.melonhu.echovault.storage.SegmentRecord
 import com.melonhu.echovault.storage.SegmentSidecar
 import com.melonhu.echovault.storage.StorageTier
+import com.melonhu.echovault.storage.StorageTierManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -42,7 +43,7 @@ class RetentionCleanerTest {
         unpublished.parentFile?.mkdirs()
         SegmentSidecar.write(unpublished, pending)
 
-        RetentionCleaner(root, store) { now }.prune()
+        RetentionCleaner(root, store, StorageTierManager(temp.root, { root }, { true })) { now }.prune()
 
         assertNull(store.findById(ids.getValue(expired)))
         assertFalse(File(root, "2026-10-01").exists())
@@ -63,7 +64,7 @@ class RetentionCleanerTest {
         val expired = record("2026-10-01/expired.opus", cutoff - 1)
         val id = store.insert(expired)
         val payload = file(root, expired.relativePath, expired.startEpochMs)
-        val cleaner = RetentionCleaner(root, store) { now }
+        val cleaner = RetentionCleaner(root, store, StorageTierManager(temp.root, { root }, { true })) { now }
 
         store.rejectAfterPayloadPrepare = true
         assertThrows(IOException::class.java, cleaner::prune)

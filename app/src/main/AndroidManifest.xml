@@ -64,10 +64,19 @@
             android:grantUriPermissions="true"
             android:exported="false" />
 
-        <receiver android:name=".storage.ShredReceiver" android:exported="false" android:directBootAware="true" />
+        <service
+            android:name=".ipc.GuardianControlService"
+            android:process=":guardian"
+            android:directBootAware="true"
+            android:exported="false" />
+
+        <receiver
+            android:name=".storage.ShredReceiver"
+            android:process=":guardian" android:exported="false" android:directBootAware="true" />
 
         <receiver
             android:name=".boot.DirectBootReceiver"
+            android:process=":guardian"
             android:directBootAware="true"
             android:exported="false">
             <intent-filter>
@@ -78,6 +87,7 @@
 
         <service
             android:name=".service.EchoKeepAliveService"
+            android:process=":guardian"
             android:directBootAware="true"
             android:exported="false"
             android:foregroundServiceType="microphone"
@@ -85,6 +95,7 @@
 
         <service
             android:name=".service.EchoInCallService"
+            android:process=":guardian"
             android:directBootAware="true"
             android:exported="true"
             android:foregroundServiceType="microphone"
@@ -114,6 +125,7 @@
 
         <provider
             android:name=".ipc.EchoBridgeProvider"
+            android:process=":guardian"
             android:authorities="${applicationId}.bridge"
             android:directBootAware="true"
             android:exported="true"

@@ -125,7 +125,7 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
         val row = state.value.selected ?: return
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
-                StorageTierManager.withPublicationLock {
+                storage.withPublicationLock {
                     val current = store.findById(row.id) ?: return@withPublicationLock
                     val flags = current.flags xor SegmentRecord.FLAG_PINNED
                     check(store.setFlags(row.id, flags))
@@ -138,8 +138,9 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
     fun shred() {
         pause()
         viewModelScope.launch(Dispatchers.IO) {
-            RecentAudioShredder.run(app)
+            val success = RecentAudioShredder.run(app)
             withContext(Dispatchers.Main) { back() }
+            if (!success) mutable.update { it.copy(status = "删除未完成，请检查 Guardian 连接") }
         }
     }
 

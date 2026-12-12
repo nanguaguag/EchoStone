@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Audit both standalone EchoDebug packages without contacting a device."""
+"""Audit standalone EchoDebug packages or a local production module without device access."""
+import argparse
 import os
 from pathlib import Path
 import re
@@ -23,15 +24,23 @@ def run(*args):
     return subprocess.check_output(args, text=True, errors="replace")
 
 
-def audit(abi):
-    apk = ROOT / f"app/build/outputs/apk/debug/app-{abi}-debug.apk"
+def audit(abi, apk, identity=IDENTITY):
     size = apk.stat().st_size
     require(0 < size < 20_000_000, f"{abi} APK size {size}")
     badging = run(TOOLS / "aapt2", "dump", "badging", apk)
-    require(badging.startswith(f"package: name='{IDENTITY}' "), "unexpected application ID")
-    require("application-label:'EchoDebug'" in badging, "wrong label")
+    require(badging.startswith(f"package: name='{identity}' "), "unexpected application ID")
+    label = "EchoDebug" if identity == IDENTITY else "EchoVault"
+    require(f"application-label:'{label}'" in badging, "wrong label")
     manifest = run(TOOLS / "aapt", "dump", "xmltree", apk, "AndroidManifest.xml")
-    require(f'"{IDENTITY}.bridge"' in manifest and "com.melonhu.echovault.bridge" not in manifest, "bridge")
+    other = "com.melonhu.echovault" if identity == IDENTITY else IDENTITY
+    require(f'"{identity}.bridge"' in manifest and f"{other}.bridge" not in manifest, "bridge")
+    components = re.split(r"\n      E: ", manifest)
+    for component in ("EchoKeepAliveService", "EchoInCallService", "DirectBootReceiver",
+                      "EchoBridgeProvider", "ShredReceiver", "GuardianControlService"):
+        matches = [item for item in components if f'.{component}"' in item]
+        require(len(matches) == 1 and '":guardian"' in matches[0], component)
+        if component == "GuardianControlService":
+            require(re.search(r"android:exported.*=\(type 0x12\)0x0\s", matches[0]), "control exposed")
     require('":ai"' in manifest and "AiInferenceService" in manifest, "inference service")
     run(TOOLS / "zipalign", "-c", "-P", "16", "4", apk)
     run(TOOLS / "apksigner", "verify", apk)
@@ -57,6 +66,10 @@ def audit(abi):
                     for line in process.stdout:
                         if "Class descriptor" in line:
                             hook = "Lcom/echovault/xposed/SystemServerHook$" in line
+                            if "Lcom/echovault/xposed/HookEntry;" in line:
+                                callbacks.add("entry")
+                            if "Lcom/echovault/xposed/SystemServerHook;" in line:
+                                callbacks.add("server")
                             if "Lcom/echovault/xposed/IpcBridgeClient;" in line:
                                 callbacks.add("client")
                         elif hook and "name " in line:
@@ -66,10 +79,24 @@ def audit(abi):
                     require(process.wait() == 0, "dexdump")
     require({"libechovault_jni.so", "libc++_shared.so", "libsqlcipher.so", "libsherpa-onnx-jni.so",
              "libonnxruntime.so"} <= libraries, "required libraries missing")
-    require(callbacks == {"client", "beforeHookedMethod", "afterHookedMethod"}, "Xposed callback missing")
+    require(callbacks == {"entry", "server", "client", "beforeHookedMethod", "afterHookedMethod"}, "Xposed callback missing")
     print(f"PASS {abi} {size} bytes, {len(libraries)} libraries, signature, identity, ZIP and Xposed")
 
 
 if __name__ == "__main__":
-    for target in ("arm64-v8a", "x86_64"):
-        audit(target)
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--module", type=Path)
+    parser.add_argument("--abi", choices=("arm64-v8a", "x86_64"), default="arm64-v8a")
+    args = parser.parse_args()
+    if args.module:
+        with zipfile.ZipFile(args.module) as archive, tempfile.TemporaryDirectory() as directory:
+            entry = "system/priv-app/EchoVault/EchoVault.apk"
+            require([path for path in archive.namelist() if path.endswith(".apk")] == [entry], "APK entries")
+            require(archive.testzip() is None and args.module.stat().st_size < 20_000_000, "module")
+            for script in ("customize.sh", "service.sh", "uninstall.sh"):
+                require(archive.read(script) == (ROOT / "magisk-module" / script).read_bytes(), script)
+            audit(args.abi, Path(archive.extract(entry, directory)), "com.melonhu.echovault")
+            print(f"PASS module {args.module.stat().st_size} bytes")
+    else:
+        for target in ("arm64-v8a", "x86_64"):
+            audit(target, ROOT / f"app/build/outputs/apk/debug/app-{target}-debug.apk")

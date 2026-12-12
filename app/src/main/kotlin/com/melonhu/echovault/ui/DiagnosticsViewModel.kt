@@ -3,12 +3,11 @@ package com.melonhu.echovault.ui
 import android.Manifest
 import android.app.AppOpsManager
 import android.app.Application
-import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.database.sqlite.SQLiteException
-import com.melonhu.echovault.audio.CaptureControls
-import com.melonhu.echovault.storage.RecentAudioShredder
+import com.melonhu.echovault.ipc.GuardianControlClient
+import com.melonhu.echovault.ipc.GuardianSnapshot
 import android.os.Build
 import android.os.Process
 import android.util.Log
@@ -17,12 +16,10 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.melonhu.echovault.audio.CaptureSourceMode
 import com.melonhu.echovault.audio.DiagnosticEvent
-import com.melonhu.echovault.audio.EchoRuntimeCoordinator
 import com.melonhu.echovault.audio.NativeCaptureMetrics
 import com.melonhu.echovault.audio.nativeengine.NativeAudioEngine
 import com.melonhu.echovault.boot.ForegroundGuardianAction
 import com.melonhu.echovault.boot.RecordingStartPolicy
-import com.melonhu.echovault.service.EchoKeepAliveService
 import com.melonhu.echovault.storage.SegmentRecord
 import com.melonhu.echovault.storage.SqlcipherSegmentStore
 import com.melonhu.echovault.storage.StorageTier
@@ -32,7 +29,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -63,6 +61,11 @@ internal data class VaultSummary(
 )
 
 internal data class DiagnosticsUiState(
+    val pid: Int = 0,
+    val mic: Boolean = false,
+    val ramActive: Boolean = false,
+    val sosReviewPending: Boolean = false,
+    val dozeExempt: Boolean = false,
     val dashcam: Boolean = false,
     val guardianArmed: Boolean = false,
     val serviceRunning: Boolean = false,
@@ -80,71 +83,50 @@ internal data class DiagnosticsUiState(
 )
 
 class DiagnosticsViewModel(application: Application) : AndroidViewModel(application) {
-    private val dashcam = MutableStateFlow(false)
+    private val client = GuardianControlClient(application)
+    private val dozeExempt = MutableStateFlow(false)
     private val privilegeFlow = MutableStateFlow(PrivilegeSnapshot())
     private val vaultFlow = MutableStateFlow(VaultSummary())
     private val checkRunning = MutableStateFlow(false)
     private val checkResult = MutableStateFlow<String?>(null)
 
-    private val capture = combine(
-        EchoRuntimeCoordinator.serviceRunning,
-        EchoRuntimeCoordinator.arbitrator.activeMode,
-        EchoRuntimeCoordinator.arbitrator.signals,
-        EchoRuntimeCoordinator.nativeLoaded,
-        EchoRuntimeCoordinator.littleCoresPinned
-    ) { running, mode, signals, loaded, pinned ->
+    private var lastStorageEvent: DiagnosticEvent? = null
+    private val runtime = client.snapshots().onEach { state ->
+        val event = state.events.firstOrNull { it.source == "Storage" }
+        if (event != lastStorageEvent) {
+            lastStorageEvent = event
+            refreshVault()
+        }
+    }.flowOn(Dispatchers.IO).map { snapshot ->
         DiagnosticsUiState(
-            serviceRunning = running,
-            activeMode = mode,
-            speakerAntiPollutionEnabled = signals.speakerAntiPollutionEnabled,
-            nativeLoaded = loaded,
-            littleCoresPinned = pinned
+            pid = snapshot.pid, mic = snapshot.mic, dashcam = snapshot.ramEnabled, ramActive = snapshot.ramActive,
+            sosReviewPending = snapshot.review, serviceRunning = snapshot.running, guardianArmed = snapshot.armed,
+            activeMode = snapshot.mode, speakerAntiPollutionEnabled = snapshot.speaker,
+            nativeLoaded = snapshot.loaded, littleCoresPinned = snapshot.pinned, nativeMetrics = snapshot.metrics,
+            bridgeApiVersion = snapshot.bridge, events = snapshot.events
         )
-    }
-
-    private val runtime = combine(
-        capture, EchoRuntimeCoordinator.captureMetrics,
-        EchoRuntimeCoordinator.bridgeApiVersion, EchoRuntimeCoordinator.events,
-        EchoRuntimeCoordinator.guardianArmed
-    ) { state, stats, bridge, events, armed ->
-        state.copy(guardianArmed = armed, nativeMetrics = stats, bridgeApiVersion = bridge, events = events)
     }
 
     internal val uiState: StateFlow<DiagnosticsUiState> = combine(
         runtime, privilegeFlow, vaultFlow, checkRunning, checkResult
     ) { state, privileges, vault, checking, result ->
         state.copy(privileges = privileges, vault = vault, nativeCheckRunning = checking, nativeCheckResult = result)
-    }.combine(dashcam) { state, ram -> state.copy(dashcam = ram) }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DiagnosticsUiState())
-
-    init {
-        viewModelScope.launch(Dispatchers.IO) {
-            RecordingStartPolicy.isGuardianArmedInDePrefs(getApplication())
-            EchoRuntimeCoordinator.events.map { events -> events.firstOrNull { it.source == "Storage" } }
-                .distinctUntilChanged().collect { refreshVault() }
-        }
-    }
+    }.combine(dozeExempt) { state, exempt -> state.copy(dozeExempt = exempt) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(replayExpirationMillis = 0), DiagnosticsUiState())
 
     fun setDashcam(enabled: Boolean) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val prefs = CaptureControls.preferences(getApplication())
-            if (prefs.edit().putBoolean("enabled", enabled).commit()) dashcam.value = enabled
-        }
+        viewModelScope.launch { client.call { it.setRamMode(enabled) } }
     }
 
-    fun freeze() = CaptureControls.requestFreeze()
-
-    fun shred() {
-        viewModelScope.launch(Dispatchers.IO) {
-            RecentAudioShredder.run(getApplication())
-            refreshVault()
-        }
+    fun freeze() {
+        viewModelScope.launch { client.call { it.requestRamFreeze() } }
     }
 
     fun refreshDiagnostics() {
         viewModelScope.launch(Dispatchers.IO) {
             val context = getApplication<Application>()
-            RecordingStartPolicy.isGuardianArmedInDePrefs(context)
-            dashcam.value = CaptureControls.preferences(context).getBoolean("enabled", false)
+            dozeExempt.value = context.getSystemService(android.os.PowerManager::class.java)
+                ?.isIgnoringBatteryOptimizations(context.packageName) == true
             val appFlags = context.applicationInfo.flags
             privilegeFlow.value = PrivilegeSnapshot(
                 recordAudioGranted = hasPermission(Manifest.permission.RECORD_AUDIO),
@@ -189,19 +171,16 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
     ) {
         val ctx = getApplication<Application>()
         viewModelScope.launch(Dispatchers.IO) {
-            val armed = RecordingStartPolicy.isGuardianArmedInDePrefs(ctx)
+            val status = client.call { GuardianSnapshot.from(it.snapshot()) } ?: return@launch
             when (
                 RecordingStartPolicy.decideForegroundGuardianAction(
-                    guardianArmed = armed,
-                    serviceRunning = EchoRuntimeCoordinator.serviceRunning.value,
+                    guardianArmed = status.armed,
+                    serviceRunning = status.running,
                     hasMicPermission = hasMicPermission
                 )
             ) {
                 ForegroundGuardianAction.RESUME_SERVICE -> {
-                    val started = RecordingStartPolicy.startGuardian(ctx)
-                    EchoRuntimeCoordinator.recordEvent(
-                        "UI", if (started) "Resumed armed Guardian" else "Guardian resume unavailable"
-                    )
+                    RecordingStartPolicy.startGuardian(ctx)
                 }
                 ForegroundGuardianAction.REQUEST_MIC_PERMISSION -> {
                     if (allowPermissionPrompt) {
@@ -216,22 +195,14 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
     fun setGuardianEnabled(enabled: Boolean) {
         val ctx = getApplication<Application>()
         viewModelScope.launch(Dispatchers.IO) {
-            RecordingStartPolicy.setGuardianArmedInDePrefs(ctx, enabled)
-            if (enabled) {
-                val started = RecordingStartPolicy.startGuardian(ctx)
-                EchoRuntimeCoordinator.recordEvent(
-                    "UI", if (started) "Guardian service start requested" else "Guardian start unavailable"
-                )
-            } else {
-                ctx.stopService(Intent(ctx, EchoKeepAliveService::class.java))
-                EchoRuntimeCoordinator.recordEvent("UI", "Guardian service stop requested")
+            if (client.call { it.setArmed(enabled) } == true && enabled) {
+                RecordingStartPolicy.startGuardian(ctx)
             }
         }
     }
 
     fun setSpeakerAntiPollution(enabled: Boolean) {
-        EchoRuntimeCoordinator.arbitrator.updateSignals { it.copy(speakerAntiPollutionEnabled = enabled) }
-        EchoRuntimeCoordinator.recordEvent("Arbiter", "Speaker anti-pollution=$enabled")
+        viewModelScope.launch { client.call { it.setSpeakerAntiPollution(enabled) } }
     }
 
     fun runNativeSmokeCheck() = runNativeCheck(freezeRam = false)
@@ -246,7 +217,6 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
                 val passed = performNativeCheck(freezeRam)
                 val result = if (passed) "$label passed" else "$label failed"
                 checkResult.value = result
-                EchoRuntimeCoordinator.recordEvent("Verify", result)
                 Log.i("EchoVaultVerify", result)
             } catch (_: IOException) {
                 checkResult.value = "$label storage unavailable"

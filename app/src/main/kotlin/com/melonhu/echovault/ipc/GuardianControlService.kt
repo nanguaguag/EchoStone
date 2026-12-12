@@ -1,0 +1,87 @@
+package com.melonhu.echovault.ipc
+
+import android.app.NotificationManager
+import android.app.Service
+import android.content.Intent
+import android.os.Binder
+import android.os.Bundle
+import android.os.IBinder
+import android.os.Process
+import com.melonhu.echovault.audio.CaptureControls
+import com.melonhu.echovault.audio.EchoRuntimeCoordinator as Runtime
+import com.melonhu.echovault.boot.RecordingStartPolicy
+import com.melonhu.echovault.service.EchoKeepAliveService
+import com.melonhu.echovault.sos.SosCoordinator as Sos
+import kotlinx.coroutines.runBlocking
+
+/** Non-exported. Transactions execute on Binder workers, never on the audio owner. */
+internal class GuardianControlService : Service() {
+    private val control = object : IGuardianControl.Stub() {
+        override fun onTransact(code: Int, data: android.os.Parcel, reply: android.os.Parcel?, flags: Int): Boolean {
+            if (Binder.getCallingUid() != Process.myUid()) throw SecurityException("Private control")
+            return super.onTransact(code, data, reply, flags)
+        }
+
+        override fun snapshot() = Bundle().apply {
+            putInt("pid", Process.myPid())
+            putBoolean("armed", RecordingStartPolicy.isGuardianArmedInDePrefs(applicationContext))
+            putBoolean("running", Runtime.serviceRunning.value)
+            putString("mode", Runtime.arbitrator.activeMode.value.name)
+            putBoolean("mic", Runtime.ambientMicOpen.value)
+            putString("foreground", Runtime.foregroundPackage.value)
+            putBoolean("speaker", Runtime.arbitrator.signals.value.speakerAntiPollutionEnabled)
+            putBoolean("native", Runtime.nativeLoaded.value)
+            Runtime.littleCoresPinned.value?.let { putBoolean("pinned", it) }
+            Runtime.bridgeApiVersion.value?.let { putInt("bridge", it) }
+            with(Runtime.captureMetrics.value) {
+                putLongArray("metrics", longArrayOf(framesProcessed, framesGated, framesEncoded,
+                    bytesEncoded, segmentsWritten))
+            }
+            putStringArray("events", Runtime.events.value.flatMap {
+                listOf(it.id.toString(), it.timestampText, it.source, it.message)
+            }.toTypedArray())
+            putBoolean("ramEnabled", CaptureControls.preferences(applicationContext).getBoolean("enabled", false))
+            putBoolean("ramActive", CaptureControls.ramActive)
+            putBoolean("sosEnabled", EchoBridgeProvider.sosPreferences(applicationContext).getBoolean("enabled", false))
+            putBoolean("available", Sos.available.value)
+            putBoolean("recording", Sos.recording.value)
+            putBoolean("review", Sos.review.value)
+            putStringArray("queue", Sos.queued.value.toTypedArray())
+        }
+
+        override fun setArmed(enabled: Boolean): Boolean {
+            val saved = RecordingStartPolicy.setGuardianArmedInDePrefs(applicationContext, enabled)
+            if (!enabled) stopService(Intent(applicationContext, EchoKeepAliveService::class.java))
+            return saved
+        }
+
+        override fun setSpeakerAntiPollution(enabled: Boolean) {
+            Runtime.arbitrator.updateSignals { it.copy(speakerAntiPollutionEnabled = enabled) }
+            Runtime.recordEvent("Arbiter", "Speaker anti-pollution=$enabled")
+        }
+
+        override fun setRamMode(enabled: Boolean) = !Runtime.serviceRunning.value &&
+            CaptureControls.preferences(applicationContext).edit().putBoolean("enabled", enabled).commit()
+
+        override fun requestRamFreeze() = CaptureControls.requestFreeze()
+
+        override fun shredActiveCapture() = runCatching {
+            runBlocking { CaptureControls.shredActive() }
+            Sos.queued.value = emptyList()
+        }.isSuccess
+
+        override fun setSosEnabled(enabled: Boolean) = !Runtime.serviceRunning.value &&
+            EchoBridgeProvider.sosPreferences(applicationContext).edit().putBoolean("enabled", enabled).commit()
+
+        override fun beginSosRecording(owner: IBinder) = Sos.startReviewCapture(owner)
+
+        override fun stopSosRecording(owner: IBinder) = Sos.endReviewCapture(owner)
+
+        override fun clearSosReview() {
+            Sos.review.value = false
+            getSystemService(NotificationManager::class.java)?.cancel(Sos.NOTIFICATION)
+        }
+    }
+
+    override fun onBind(intent: Intent): IBinder = control
+}

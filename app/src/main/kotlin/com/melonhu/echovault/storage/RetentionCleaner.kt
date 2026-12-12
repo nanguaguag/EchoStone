@@ -37,7 +37,7 @@ internal class RetentionCleanerWorker(
         if (storage.currentTier() != StorageTier.CE_HOT_VAULT) return@withContext Result.retry()
         try {
             SqlcipherSegmentStore(applicationContext, storage).use { store ->
-                RetentionCleaner(storage.ceAudioRoot(), store).prune()
+                RetentionCleaner(storage.ceAudioRoot(), store, storage).prune()
             }
             Result.success()
         } catch (_: IOException) {
@@ -79,20 +79,25 @@ internal class RetentionCleanerWorker(
 internal class RetentionCleaner(
     private val audioRoot: File,
     private val store: SegmentStore,
+    private val storage: StorageTierManager,
     private val clockMs: () -> Long = System::currentTimeMillis
 ) {
+    private fun locked(block: () -> Unit) {
+        storage.withPublicationLock(block)
+    }
+
     fun prune() {
         val now = clockMs()
         val age = Duration.ofDays(30).toMillis()
         val cutoff = now - age
-        StorageTierManager.withPublicationLock(::recoverTombstones)
+        locked(::recoverTombstones)
         for (record in store.queryExpired(cutoff)) {
             if (record.flags and SegmentRecord.RETENTION_PROTECTED != 0) continue
             val path = File(audioRoot, record.relativePath)
             val day = requireNotNull(path.parentFile)
             if (!dateBucket.matches(day.name)) continue
             val tombstone = File(day, ".purge-${record.id}-${path.name}")
-            StorageTierManager.withPublicationLock {
+            locked {
                 val deleted = store.deleteIfExpired(record.id, cutoff) {
                     if (Files.exists(path.toPath(), LinkOption.NOFOLLOW_LINKS)) {
                         if (!Files.isRegularFile(path.toPath(), LinkOption.NOFOLLOW_LINKS)) {
@@ -106,7 +111,7 @@ internal class RetentionCleaner(
             }
         }
 
-        StorageTierManager.withPublicationLock {
+        locked {
             val protected = store.pathsInTier(StorageTier.CE_HOT_VAULT) + pendingPublicationPaths()
             RetentionCleanerWorker.pruneExpiredAudioFiles(audioRoot, now, age, protected)
         }

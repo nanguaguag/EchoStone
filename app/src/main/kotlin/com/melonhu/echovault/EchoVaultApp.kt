@@ -20,7 +20,8 @@ class EchoVaultApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        if (getProcessName() != packageName) return
+        val guardian = getProcessName() == "$packageName:guardian"
+        if (!guardian && getProcessName() != packageName) return
         ensureNotificationChannels(this)
         ContextCompat.registerReceiver(
             this,
@@ -28,6 +29,10 @@ class EchoVaultApp : Application() {
             IntentFilter(Intent.ACTION_USER_UNLOCKED),
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
+        if (guardian) {
+            com.melonhu.echovault.sos.SosCoordinator.attach(this)
+            return
+        }
         CoroutineScope(Dispatchers.IO).launch {
             val storage = StorageTierManager.create(this@EchoVaultApp)
             if (storage.currentTier() == StorageTier.CE_HOT_VAULT) {

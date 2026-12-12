@@ -349,3 +349,30 @@ realtime. `search_ms` excludes UI debounce and requires at least three Unicode c
 `shred_completed` is 1 on completion and 0 on error. Absence means unmeasured.
 The separate debug-only `vault_probe` file holds elapsed start, pass status and synthetic
 query timings in microseconds. The probe accepts no external paths, data or SQL.
+
+### V2-11 app-private control
+
+`com.melonhu.echovault.ipc.IGuardianControl` binds explicitly to the non-exported
+Direct Boot aware control service. Each transaction requires the same Android UID.
+The client waits up to two seconds per binding attempt, retries acquisition once and
+always unbinds. Commands are never replayed after a transport failure. Synchronous
+calls run on I/O workers. The binding timeout does not interrupt in-flight Binder calls.
+
+* `snapshot()` returns a Bundle every 500 ms while observed. pid 0 means disconnected.
+  Fields are pid, armed, running, mode, mic, foreground, speaker, native, optional pinned
+  and bridge, metrics (five native counters in JNI order), events (id, time, source,
+  message), ramEnabled, ramActive, sosEnabled, available, recording, review and queue
+  (up to ten relative vault paths). No audio bytes or transcript text cross this channel.
+* `setArmed` persists the DE setting and stops on disable. A visible UI starts the
+  service after successful opt-in. `setSpeakerAntiPollution`, `setRamMode`,
+  `requestRamFreeze` and `setSosEnabled` target the guardian owner.
+* `shredActiveCapture` waits up to 5000 ms for native owners. Failure or disconnect
+  prevents the UI from starting file deletion. The guardian notification path calls
+  the same owner directly. A successful reset clears the SOS queue.
+* `beginSosRecording(owner)` and `stopSosRecording(owner)` use a Binder token.
+  `clearSosReview` acknowledges the visible review. Sharing still requires confirmation.
+* `de_files/config/.vault.lock` serializes publication across tiers. The sibling
+  `.keys.lock` guards key setup and CE database `.open.lock` serializes first import.
+  SQLCipher verifies `PRAGMA busy_timeout=5000` on open.
+* Main writes debug observations to v2_metrics. Guardian writes SOS and notification
+  deletion results to guardian_metrics to avoid cross-process SharedPreferences writes.

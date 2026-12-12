@@ -116,7 +116,7 @@ internal class SegmentPublisher(
     }
 
     private fun handleStorageFailures(action: () -> Unit): Boolean = try {
-        StorageTierManager.withPublicationLock(action)
+        storage.withPublicationLock(action)
         true
     } catch (_: IOException) {
         false

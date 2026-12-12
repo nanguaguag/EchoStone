@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import com.melonhu.echovault.audio.CaptureContext
 import com.melonhu.echovault.audio.SegmentPublisher
@@ -26,7 +27,6 @@ internal object SosCoordinator : SosTransportPort {
         app = context.applicationContext
     }
 
-    val foreground = MutableStateFlow(false)
     val review = MutableStateFlow(false)
     val available = MutableStateFlow(false)
     val recording = MutableStateFlow(false)
@@ -34,7 +34,6 @@ internal object SosCoordinator : SosTransportPort {
 
     fun request(context: Context) {
         review.value = true
-        if (foreground.value) return
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         val channel = "help-review"
         manager.createNotificationChannel(NotificationChannel(channel, "SOS review", NotificationManager.IMPORTANCE_HIGH))
@@ -42,13 +41,36 @@ internal object SosCoordinator : SosTransportPort {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val notification = NotificationCompat.Builder(context, channel)
             .setSmallIcon(android.R.drawable.ic_dialog_alert)
-            .setContentTitle("EchoDebug · SOS")
+            .setContentTitle(context.getString(com.melonhu.echovault.R.string.app_name) + " · SOS")
             .setContentText("Review a request for help. Nothing has been sent.")
             .setContentIntent(open).setAutoCancel(true).setTimeoutAfter(120000).build()
         if (manager.areNotificationsEnabled()) runCatching { manager.notify(NOTIFICATION, notification) }
     }
 
-    fun begin() {
+    private var session: IBinder? = null
+    private var death: IBinder.DeathRecipient? = null
+
+    @Synchronized
+    fun startReviewCapture(owner: IBinder) {
+        if (!available.value || recording.value) return
+        session?.let(::endReviewCapture)
+        val recipient = IBinder.DeathRecipient { endReviewCapture(owner) }
+        owner.linkToDeath(recipient, 0)
+        session = owner
+        death = recipient
+        begin()
+    }
+
+    @Synchronized
+    fun endReviewCapture(owner: IBinder) {
+        if (owner != session) return
+        recording.value = false
+        death?.let { runCatching { owner.unlinkToDeath(it, 0) } }
+        session = null
+        death = null
+    }
+
+    private fun begin() {
         if (available.value && !recording.value) {
             saveStart = VerificationMetrics.now()
             queued.value = emptyList()

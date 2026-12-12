@@ -1,6 +1,8 @@
 package com.melonhu.echovault.ui
 
 import android.text.format.Formatter
+import androidx.compose.ui.res.stringResource
+import com.melonhu.echovault.R
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -60,7 +62,7 @@ internal fun DebugConsoleScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("EchoDebug") },
+                title = { Text(stringResource(R.string.app_name)) },
                 actions = {
                     TextButton(onReview) { Text("SOS") }
                     IconButton(onClick = onRefresh) {
@@ -81,11 +83,11 @@ internal fun DebugConsoleScreen(
                     Column(Modifier.padding(16.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("RAM only · up to 30 min", Modifier.weight(1f))
-                            Switch(state.dashcam, onDashcam, enabled = !state.serviceRunning)
+                            Switch(state.dashcam, onDashcam, enabled = state.pid > 0 && !state.serviceRunning)
                         }
                         Text("Stop Guardian to change mode. Saving exports the current RAM buffer.",
                             style = MaterialTheme.typography.bodySmall)
-                        TextButton(onClick = onFreeze, enabled = state.dashcam && state.serviceRunning) {
+                        TextButton(onClick = onFreeze, enabled = state.ramActive) {
                             Text("Save RAM audio")
                         }
                         TextButton(onClick = onShred) {
@@ -144,6 +146,7 @@ private fun CaptureControls(
                 Switch(
                     checked = state.serviceRunning || state.guardianArmed,
                     onCheckedChange = onToggleGuardian,
+                    enabled = state.pid > 0,
                     modifier = Modifier.semantics { contentDescription = "Ambient Guardian" }
                 )
             }
@@ -252,6 +255,9 @@ private fun PrivilegeAudit(state: DiagnosticsUiState, requestPermissions: () -> 
             false -> "Default affinity"
             null -> "Idle"
         })
+        LabelValue("Guardian PID", state.pid.takeIf { it > 0 }?.toString() ?: "Disconnected")
+        LabelValue("Ambient microphone", if (state.mic) "Open" else "Closed")
+        LabelValue("Doze exemption", if (state.dozeExempt) "Granted" else "Default")
         LabelValue("System hook", state.bridgeApiVersion?.let { "API $it" } ?: "Awaiting heartbeat")
         if (!privileges.recordAudioGranted || !privileges.notificationsGranted) {
             TextButton(onClick = requestPermissions) { Text("Grant runtime permissions") }

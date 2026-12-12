@@ -1,12 +1,10 @@
 package com.melonhu.echovault.boot
 
 import android.annotation.SuppressLint
-import android.content.Intent
 import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
-import com.melonhu.echovault.audio.EchoRuntimeCoordinator
-import com.melonhu.echovault.service.EchoKeepAliveService
+import com.melonhu.echovault.ipc.GuardianControlClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -16,16 +14,25 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 class EchoGuardianTileService : TileService() {
+    private val client by lazy { GuardianControlClient(this) }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var listeningJob: Job? = null
 
     override fun onStartListening() {
         super.onStartListening()
         listeningJob?.cancel()
+        qsTile?.apply {
+            state = Tile.STATE_UNAVAILABLE
+            updateTile()
+        }
         listeningJob = scope.launch {
-            EchoRuntimeCoordinator.serviceRunning.collectLatest { running ->
+            client.snapshots().collectLatest { snapshot ->
                 qsTile?.apply {
-                    state = if (running) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
+                    state = when {
+                        snapshot.pid == 0 -> Tile.STATE_UNAVAILABLE
+                        snapshot.running -> Tile.STATE_ACTIVE
+                        else -> Tile.STATE_INACTIVE
+                    }
                     updateTile()
                 }
             }
@@ -43,12 +50,9 @@ class EchoGuardianTileService : TileService() {
     }
 
     private fun toggleGuardian() {
-        if (EchoRuntimeCoordinator.serviceRunning.value) {
-            val app = applicationContext
-            scope.launch(Dispatchers.IO) {
-                RecordingStartPolicy.setGuardianArmedInDePrefs(app, false)
-                app.stopService(Intent(app, EchoKeepAliveService::class.java))
-            }
+        if (qsTile?.state == Tile.STATE_UNAVAILABLE) return
+        if (qsTile?.state == Tile.STATE_ACTIVE) {
+            scope.launch { client.call { it.setArmed(false) } }
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startActivityAndCollapse(RecordingStartPolicy.armingPendingIntent(this))
         } else {

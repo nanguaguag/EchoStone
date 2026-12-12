@@ -193,7 +193,7 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
             }
         }
 
-    private fun open(context: Context): SQLiteDatabase = synchronized(openLock) {
+    private fun open(context: Context): SQLiteDatabase = openLock.run(storage.ceDatabaseDir()) {
         storage.requireCeAvailable()
         System.loadLibrary("sqlcipher")
         val dir = storage.ceDatabaseDir()
@@ -240,6 +240,9 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
         // Override the default destructive corruption handler, including wrong-key opens.
         val db = SQLiteDatabase.openOrCreateDatabase(file, key.clone(), null) { _, error -> throw error }
         try {
+            db.rawQuery(BUSY_TIMEOUT, emptyArray<String>()).use {
+                if (!it.moveToFirst() || it.getInt(0) != 5000) throw IOException("Database timeout unavailable")
+            }
             db.setForeignKeyConstraintsEnabled(true)
             db.rawQuery("PRAGMA journal_mode=DELETE", emptyArray<String>()).use {
                 if (!it.moveToFirst() || !it.getString(0).equals("delete", true)) throw IOException("Unsafe journal")
@@ -270,7 +273,8 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
     }
 
     companion object {
-        private val openLock = Any()
+        private val openLock = VaultLock(".open.lock")
+        internal const val BUSY_TIMEOUT = "PRAGMA busy_timeout=5000"
 
         // The schema separates complete statements with blank lines.
         fun schemaStatements(schema: String): List<String> =

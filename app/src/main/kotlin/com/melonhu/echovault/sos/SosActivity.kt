@@ -17,40 +17,43 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.melonhu.echovault.audio.EchoRuntimeCoordinator
-import com.melonhu.echovault.ipc.EchoBridgeProvider
+import androidx.lifecycle.lifecycleScope
+import com.melonhu.echovault.ipc.GuardianControlClient
+import com.melonhu.echovault.ipc.GuardianSnapshot
+import kotlinx.coroutines.Job
 import com.melonhu.echovault.ui.theme.EchoVaultTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal class SosActivity : ComponentActivity() {
+    private val client by lazy { GuardianControlClient(this) }
+    private var session: Job? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        SosCoordinator.attach(this)
-        SosCoordinator.review.value = false
+        lifecycleScope.launch { client.call { it.clearSosReview() } }
         setContent { EchoVaultTheme { Surface { Review() } } }
     }
 
     override fun onStop() {
-        if (!isChangingConfigurations) SosCoordinator.recording.value = false
+        session?.cancel()
         super.onStop()
     }
 
     @Composable
     private fun Review() {
         val scope = rememberCoroutineScope()
-        var enabled by remember { mutableStateOf(false) }
+        val state by remember { client.snapshots() }.collectAsStateWithLifecycle(GuardianSnapshot())
+        val enabled = state.sosEnabled
         var online by remember { mutableStateOf(true) }
         var message by remember { mutableStateOf("我需要帮助，请尽快联系我。") }
         var contact by remember { mutableStateOf("") }
         var sms by remember { mutableStateOf(false) }
         var error by remember { mutableStateOf("") }
-        val running by EchoRuntimeCoordinator.serviceRunning.collectAsStateWithLifecycle()
-        val available by SosCoordinator.available.collectAsStateWithLifecycle()
-        val recording by SosCoordinator.recording.collectAsStateWithLifecycle()
-        val queued by SosCoordinator.queued.collectAsStateWithLifecycle()
+        val recording = state.recording
+        val queued = state.queued
         val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             if (granted) scope.launch {
                 val location = withContext(Dispatchers.IO) { runCatching { SosContextCollector.location(this@SosActivity) }.getOrNull() }
@@ -60,7 +63,6 @@ internal class SosActivity : ComponentActivity() {
         val notices = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
         LaunchedEffect(Unit) {
             withContext(Dispatchers.IO) {
-                enabled = EchoBridgeProvider.sosPreferences(this@SosActivity).getBoolean("enabled", false)
                 online = SosContextCollector.online(this@SosActivity)
             }
         }
@@ -84,20 +86,21 @@ internal class SosActivity : ComponentActivity() {
                 Text("五连按提示与两分钟音频缓冲", Modifier.weight(1f))
                 Switch(enabled, { value ->
                     scope.launch {
-                        withContext(Dispatchers.IO) {
-                            EchoBridgeProvider.sosPreferences(this@SosActivity).edit().putBoolean("enabled", value).commit()
-                        }
-                        enabled = value
+                        if (client.call { it.setSosEnabled(value) } != true) error = "无法更新求助设置"
                     }
                     if (value && android.os.Build.VERSION.SDK_INT >= 33) {
                         notices.launch(Manifest.permission.POST_NOTIFICATIONS)
                     }
-                }, enabled = !running)
+                }, enabled = state.pid != 0 && !state.running)
             }
             Text("关闭 Guardian 后可修改。按键需特权模块。开启 Guardian 后才能缓冲，退出本页停止追加音频。")
-            if (available) {
+            if (state.available) {
                 OutlinedButton({
-                    if (recording) SosCoordinator.recording.value = false else SosCoordinator.begin()
+                    if (recording) {
+                        session?.cancel()
+                    } else if (session?.isActive != true) {
+                        session = lifecycleScope.launch { client.holdSosSession() }
+                    }
                 }) { Text(if (recording) "停止追加音频" else "保存前 2 分钟并追加最多 3 分钟") }
             }
             Text("已保存 ${queued.size} 段。取消分享不会删除本地录音。")

@@ -2,6 +2,9 @@ package com.melonhu.echovault.storage
 
 import com.melonhu.echovault.core.VerificationMetrics
 import android.content.Context
+import android.app.Application
+import com.melonhu.echovault.ipc.GuardianControlClient
+import com.melonhu.echovault.sos.SosCoordinator
 import com.melonhu.echovault.audio.CaptureControls
 import com.melonhu.echovault.audio.EchoRuntimeCoordinator
 import kotlinx.coroutines.Dispatchers
@@ -14,23 +17,41 @@ import java.nio.file.LinkOption
 internal object RecentAudioShredder {
     private const val WINDOW = 900_000L
 
+    internal suspend fun afterReset(reset: suspend () -> Boolean?, purge: () -> Unit) {
+        check(reset() == true)
+        purge()
+    }
+
+    private suspend fun resetOwner(context: Context): Boolean? {
+        if (Application.getProcessName() != "${context.packageName}:guardian") {
+            return GuardianControlClient(context).call { it.shredActiveCapture() }
+        }
+        CaptureControls.shredActive()
+        SosCoordinator.queued.value = emptyList()
+        return true
+    }
+
     suspend fun run(context: Context) = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         val success = runCatching {
             // Wait outside the publication lock so a closing owner can drain its FIFO.
-            CaptureControls.shredActive()
-            val storage = StorageTierManager.create(context)
-            StorageTierManager.withPublicationLock {
-                purgeFiles(storage.stagingRoot(), now)
-                if (storage.currentTier() == StorageTier.CE_HOT_VAULT) {
-                    SqlcipherSegmentStore(context, storage).use { store ->
-                        purgeVault(storage.ceAudioRoot(), store, now)
+            afterReset({ resetOwner(context) }) {
+                val storage = StorageTierManager.create(context)
+                storage.withPublicationLock {
+                    purgeFiles(storage.stagingRoot(), now)
+                    if (storage.currentTier() == StorageTier.CE_HOT_VAULT) {
+                        SqlcipherSegmentStore(context, storage).use { store ->
+                            purgeVault(storage.ceAudioRoot(), store, now)
+                        }
                     }
                 }
             }
         }.isSuccess
         VerificationMetrics.record(context, "shred_completed", if (success) 1 else 0)
-        EchoRuntimeCoordinator.recordEvent("Storage", if (success) "Recent audio deleted" else "Deletion incomplete")
+        if (Application.getProcessName() == "${context.packageName}:guardian") {
+            EchoRuntimeCoordinator.recordEvent("Storage", if (success) "Recent audio deleted" else "Deletion incomplete")
+        }
+        success
     }
 
     private fun overlaps(row: SegmentRecord, now: Long) =

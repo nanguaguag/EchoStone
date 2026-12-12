@@ -36,13 +36,14 @@ internal object RecordingStartPolicy {
             .getBoolean(KEY_GUARDIAN_ARMED, false)
             .also(EchoRuntimeCoordinator::setGuardianArmed)
 
-    fun setGuardianArmedInDePrefs(context: Context, armed: Boolean) {
-        EchoRuntimeCoordinator.setGuardianArmed(armed)
-        context.createDeviceProtectedStorageContext()
+    fun setGuardianArmedInDePrefs(context: Context, armed: Boolean): Boolean {
+        val saved = context.createDeviceProtectedStorageContext()
             .getSharedPreferences(DE_PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_GUARDIAN_ARMED, armed)
-            .apply()
+            .commit()
+        if (saved) EchoRuntimeCoordinator.setGuardianArmed(armed)
+        return saved
     }
 
     fun decideBootStartAction(sdkInt: Int, guardianArmed: Boolean, alreadyRunning: Boolean): BootStartAction =

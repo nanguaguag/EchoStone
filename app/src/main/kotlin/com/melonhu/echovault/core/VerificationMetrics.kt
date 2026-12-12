@@ -14,7 +14,9 @@ internal object VerificationMetrics {
         if (!BuildConfig.DEBUG || value < 0) return
         runCatching {
             if (StorageTierManager.create(context).currentTier() == StorageTier.CE_HOT_VAULT) {
-                context.getSharedPreferences("v2_metrics", Context.MODE_PRIVATE)
+                val guardian = android.app.Application.getProcessName() == "${context.packageName}:guardian"
+                val name = if (guardian) "guardian_metrics" else "v2_metrics"
+                context.getSharedPreferences(name, Context.MODE_PRIVATE)
                     .edit().putLong(metric, value).also { edit ->
                         additional?.let { edit.putLong(it.first, it.second) }
                     }.apply()

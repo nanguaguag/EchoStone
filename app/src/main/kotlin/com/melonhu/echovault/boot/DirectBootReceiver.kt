@@ -3,7 +3,7 @@ package com.melonhu.echovault.boot
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.database.sqlite.SQLiteException
+import android.app.Application
 import com.melonhu.echovault.audio.EchoRuntimeCoordinator
 import com.melonhu.echovault.core.ai.NightlyAiBatchWorker
 import com.melonhu.echovault.storage.RetentionCleanerScheduler
@@ -29,17 +29,20 @@ class DirectBootReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val storage = StorageTierManager.create(app)
+                if (Application.getProcessName() == app.packageName) {
+                    RetentionCleanerScheduler.scheduleDaily(app, storage)
+                    NightlyAiBatchWorker.schedule(app, storage)
+                    return@launch
+                }
                 storage.ensureActiveTierDirectories()
                 if (action != Intent.ACTION_LOCKED_BOOT_COMPLETED) {
                     try {
                         runCatching { storage.prepareKeys(storage.currentTier()) }
                         val migrated = SegmentIndex.open(app, storage).use { it.migrateStaging() }
                         EchoRuntimeCoordinator.recordEvent("Storage", "Staged segments migrated=${migrated.size}")
-                    } catch (_: SQLiteException) {
+                    } catch (_: Exception) {
                         EchoRuntimeCoordinator.recordEvent("Storage", "Segment index unavailable. Staging kept for retry.")
                     }
-                    RetentionCleanerScheduler.scheduleDaily(app, storage)
-                    NightlyAiBatchWorker.schedule(app, storage)
                 }
                 if (action != Intent.ACTION_USER_UNLOCKED) {
                     RecordingStartPolicy.tryStartGuardianAfterBoot(app)

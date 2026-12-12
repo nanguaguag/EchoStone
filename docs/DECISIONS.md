@@ -126,3 +126,11 @@ Use disposable CE fixtures and ephemeral keys for on-device storage checks durin
 soak. Keep synthetic results separate from live measurements. A process snapshot cannot
 establish power compliance over time. The host and device reports retain unobserved cases
 as pending. Only the debug variant exposes the probe, guarded by android.permission.DUMP.
+
+### ADR-019 implementation status · V2-11
+
+Delivered the app-private process boundary and local ABI packaging. The implementation
+keeps foreground recording visible and stoppable. It leaves OS priority, OEM cleanup,
+privacy indicators, emergency calls, alarms and the API 34+ boot prompt intact.
+No SystemUI hook, background app-op override or root recording watchdog was added.
+This is a partial implementation. The privileged soak remains blocked.

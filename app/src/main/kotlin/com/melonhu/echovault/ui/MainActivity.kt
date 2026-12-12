@@ -13,8 +13,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.Lifecycle
 import com.melonhu.echovault.sos.SosActivity
-import com.melonhu.echovault.sos.SosCoordinator
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.melonhu.echovault.ui.theme.EchoVaultTheme
@@ -50,10 +50,9 @@ open class MainActivity : ComponentActivity() {
         setContent {
             EchoVaultTheme {
                 val state by viewModel.uiState.collectAsStateWithLifecycle()
-                val review by SosCoordinator.review.collectAsStateWithLifecycle()
+                val review = state.sosReviewPending
                 LaunchedEffect(review) {
-                    if (review) {
-                        SosCoordinator.review.value = false
+                    if (review && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
                         startActivity(Intent(this@MainActivity, SosActivity::class.java))
                     }
                 }
@@ -79,7 +78,6 @@ open class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        SosCoordinator.foreground.value = true
         viewModel.refreshDiagnostics()
         if (!armOnLaunch && !awaitingArmPermission) {
             viewModel.reconcileArmedGuardianOnForeground(
@@ -94,7 +92,6 @@ open class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
-        SosCoordinator.foreground.value = false
         timeline.pause()
         super.onPause()
     }

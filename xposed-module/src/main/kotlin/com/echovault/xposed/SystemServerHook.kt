@@ -23,8 +23,8 @@ internal object SystemServerHook {
         try {
             val systemServer = XposedHelpers.findClass("com.android.server.SystemServer", lpparam.classLoader)
             XposedBridge.hookAllMethods(systemServer, "startOtherServices", object : XC_MethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
-                    if (!heartbeatQueued.compareAndSet(false, true)) return
+                override fun afterHookedMethod(param: MethodHookParam) = guardCallback {
+                    if (!heartbeatQueued.compareAndSet(false, true)) return@guardCallback
                     val server = param.thisObject
                     IpcBridgeClient.sendHeartbeatAsync(XposedBridge.getXposedVersion()) {
                         XposedHelpers.findFieldIfExists(server.javaClass, "mSystemContext")?.get(server) as? Context
@@ -38,8 +38,8 @@ internal object SystemServerHook {
             val power = PowerSosDetector()
             IpcBridgeClient.startShortcuts()
             XposedBridge.hookAllMethods(policy, "interceptKeyBeforeQueueing", object : XC_MethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
-                    val key = param.args.firstOrNull() as? KeyEvent ?: return
+                override fun beforeHookedMethod(param: MethodHookParam) = guardCallback {
+                    val key = param.args.firstOrNull() as? KeyEvent ?: return@guardCallback
                     if (key.keyCode == KeyEvent.KEYCODE_POWER &&
                         power.observe(key.action == KeyEvent.ACTION_DOWN, key.repeatCount, key.eventTime)
                     ) IpcBridgeClient.requestSosReview()
@@ -53,5 +53,17 @@ internal object SystemServerHook {
         } catch (_: RuntimeException) {
             HookEntry.log("SystemServer heartbeat hook unavailable")
         }
+    }
+}
+
+
+// A callback runs after hook registration and needs its own compatibility boundary.
+internal inline fun guardCallback(action: () -> Unit) {
+    try {
+        action()
+    } catch (_: LinkageError) {
+        // Leave Android's result untouched on incompatible framework builds.
+    } catch (_: RuntimeException) {
+        // Malformed hook parameters must not escape into system_server.
     }
 }

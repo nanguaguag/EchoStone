@@ -34,7 +34,7 @@ internal data class NativeCaptureMetrics(
 }
 
 /**
- * Process-local coordinator connecting services, receivers, and UI ViewModel.
+ * Process-local coordinator connecting services, receivers, and the private control Binder.
  * Never logs raw PCM or unredacted PII.
  */
 internal object EchoRuntimeCoordinator {

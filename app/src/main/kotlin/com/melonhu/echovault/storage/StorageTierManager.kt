@@ -43,8 +43,13 @@ internal class StorageTierManager(
     private val publicFile get() = File(deConfigDir, "sealing.pub")
     private val envelope get() = DeSealingEnvelope(publicFile)
     private val manager get() = HotVaultKeyManager({ File(ceFilesRoot(), "ce_files/vault") }, publicFile)
-    var keys: () -> HotVaultKeyManager.Keys = { manager.keys() }
+    var keys: () -> HotVaultKeyManager.Keys = {
+        requireCeAvailable()
+        keyLock.run(deConfigDir) { manager.keys() }
+    }
         internal set
+
+    fun <T> withPublicationLock(block: () -> T): T = publication.run(deConfigDir, block)
 
     fun prepareKeys(tier: StorageTier) {
         if (tier == StorageTier.CE_HOT_VAULT) {
@@ -104,8 +109,8 @@ internal class StorageTierManager(
      */
     fun migrateDeStagingToCeIfUnlocked(
         indexPublishedFile: ((source: File, target: File) -> Unit)? = null
-    ): List<File> = synchronized(migrationLock) {
-        if (currentTier() == StorageTier.DE_STAGING) return@synchronized emptyList()
+    ): List<File> = withPublicationLock {
+        if (currentTier() == StorageTier.DE_STAGING) return@withPublicationLock emptyList()
         val staged = deStagingDir.listFiles { file ->
             file.name.isAudioName() && Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS)
         }.orEmpty()
@@ -210,10 +215,9 @@ internal class StorageTierManager(
     }
 
     companion object {
-        private val migrationLock = Any()
+        private val publication = VaultLock(".vault.lock")
+        private val keyLock = VaultLock(".keys.lock")
         private val segmentName = Regex("""(\d{8})_\d{6}_\d{3}_[a-z0-9_]+_\d{4,10}\.opus(?:\.enc)?""")
-
-        fun <T> withPublicationLock(block: () -> T): T = synchronized(migrationLock, block)
 
         fun dateBucket(fileName: String): String? {
             val rawDate = segmentName.matchEntire(fileName)?.groupValues?.get(1) ?: return null

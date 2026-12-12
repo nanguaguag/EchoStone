@@ -48,6 +48,7 @@
 | **`V2-08`** | Visible SOS review, local audio queue and confirmed sharing (ADR-017) (`DONE`) | `V2-01`, `V2-04`, `V2-07` | `SosCoordinator.kt`, `SosTransportPort.kt`, `SosSmsFallback.kt`, `SosActivity.kt` | Unit tests verify pre-2m + 15–30s chunking, 3m cap, offline SMS truncation (`<=50` chars), and zero PII/transcript Logcat leaks. |
 | **`V2-09`** | Material 3 V2 timeline, "搜字听音" search & encrypted playback UI (`DONE`) | `V2-01`, `V2-02`, `V2-04`, `V2-05`, `V2-06`, `V2-08` | `EncryptedOpusPlayer.kt`, M3 Timeline/Bubble/Controls screens | Zero plaintext temp files on playback; M3-only compliance; search debounce & player seek unit tests + `lintDebug` + `assembleDebug` pass. |
 | **`V2-10`** | V2 benchmarks, 16KB/security audit & on-device verification harness (`HOST_READY`, synthetic device checks passed, live KPIs `PENDING_DEVICE`) | `V2-03`, `V2-04`, `V2-06`, `V2-08`, `V2-09` | `scripts/verify_v2_device.sh`, `docs/V2_DEVICE_VERIFICATION.md` | Host CTest, JVM tests, `lintDebug`, `dexdump`, all-`.so` `llvm-readelf` `0x4000`, APK `< 20 MB`, and [device evidence](V2_DEVICE_VERIFICATION.md). |
+| **`V2-11`** | **P0** Guardian isolation and verification (`PARTIAL — SOAK BLOCKED`) | `V2-10` | Private AIDL, six guardian components, publication locks, ABI ZIP | Host checks passed. Binder lifecycle and device contention pending. No OEM bypass, stealth or forced boot recording. |
 
 ## Phase 3: V3 — Full AI Pipeline & Zero-Knowledge Cold Vault *(Deferred)*
 * Implement `age` (X25519 + XChaCha20-Poly1305) daily cold archive + BIP-39 recovery + S3/WebDAV sync.

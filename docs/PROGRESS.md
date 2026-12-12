@@ -5,7 +5,7 @@
 ## Current Status
 
 * V2 branch from main a5c49bf. Ordinary EchoDebug installs only. V1 soak remains independent on main.
-* Next focus is the one-hour synthetic ASR benchmark on a charging, idle dedicated device. Privileged V2 checks remain PENDING_PRIV_DEVICE.
+* Next focus is V2-11 visible Guardian IPC acceptance on a separate test device. Soak remains blocked.
 
 ### V2 verification command
 
@@ -264,3 +264,44 @@ JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10 ./gradlew :xposed-module:compi
   one-hour charging ASR and unplug cancellation. Phone was awake on battery.
   PENDING_PRIV_DEVICE for system hooks, locked boot, Doze and VOICE_CALL.
   Skipped production module packaging to preserve V1 isolation.
+
+### V2-11 (2026-12-12) · PARTIAL
+
+* The six guardian components, private AIDL, diagnostic snapshots, RAM settings and
+  export, acknowledged deletion, SOS review lifetime, SQLCipher timeout and file locks
+  are implemented. Existing hook callbacks have runtime and linkage guards. No system
+  process-management bypass, privacy suppression or privileged recording restart was
+  added. The module helper is unchanged. No phone access, merge or soak restart.
+* Local checks on this working tree, including pre-existing uncommitted audit fixes:
+
+```bash
+export JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10
+sh -n magisk-module/customize.sh && sh -n magisk-module/service.sh && sh -n magisk-module/uninstall.sh
+bash -n scripts/verify_v2_device.sh
+cmake -S native-audio-engine -B build-host -G Ninja && cmake --build build-host && ctest --test-dir build-host --output-on-failure --verbose
+JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10 ./gradlew :xposed-module:compileDebugKotlin :xposed-module:testDebugUnitTest --rerun :app:testDebugUnitTest --rerun :app:lintDebug :app:assembleDebug :xposed-module:dependencies --configuration debugRuntimeClasspath --no-daemon
+export PATH="$JAVA_HOME/bin:$PATH"
+python3 scripts/verify_v2_apks.py
+JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10 ./gradlew -PechoInstallId=com.melonhu.echovault :app:packageMagiskModule --no-daemon
+python3 scripts/verify_v2_apks.py --module app/build/outputs/magisk/EchoVault-magisk-0.1.0-v1.zip
+JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10 ./gradlew :app:assembleDebug --no-daemon
+python3 scripts/verify_v2_apks.py
+```
+
+* Shell syntax exit 0. CTest 1/1, ECHOVAULT_HAS_OPUS=1, 0.08 s total.
+  Gradle BUILD SUCCESSFUL in 1m 13s. App 50/50, Xposed 6/6, lint 0 errors / 27 warnings.
+  R8 Kotlin metadata warnings persist. Xposed runtime kotlin-stdlib 2.3.0 and annotations 13.0.
+* EchoDebug arm64-v8a 17,960,720 bytes, x86_64 19,773,374 bytes. Production-ID debug
+  module BUILD SUCCESSFUL in 44s. ZIP 17,689,074 bytes, arm64 EchoVault.apk 17,960,696 bytes.
+  ZIP SHA-256 `76299263e4f08cad557ed5d3e3bf456ad43a62ee60b9afe1d70e8d8ef519ec55`.
+  Signature, ZIP, ID, bridge, six manifest placements, private control and dexdump
+  HookEntry, SystemServerHook, both existing callback methods and IpcBridgeClient passed.
+  NDK 28.2.13676358 llvm-readelf -lW showed 0x4000 for every LOAD in six libraries
+  per audited APK. No SystemUiPrivacyHook was built. Restored and rechecked both default
+  EchoDebug outputs after module packaging (10s). The module uses debug signing.
+* Independently exported the staged source with pinned Opus and verified AAR.
+  `JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10 ./gradlew :xposed-module:testDebugUnitTest --rerun :app:testDebugUnitTest --rerun --no-daemon`
+  passed in 28s, App 49/49 and Xposed 6/6. The additional working-tree test belongs
+  to the prior migration audit. Both suites include the separate JVM exclusion check.
+* PENDING_DEVICE for UI/guardian process death, SOS cancellation, live native reset,
+  concurrent SQLCipher and file operations. PENDING_PRIV_DEVICE for boot and Telecom.

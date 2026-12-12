@@ -95,7 +95,11 @@ check_below() {
     fi
 }
 check_below search_ms 100
+main_metrics=$metrics
+metrics=$(device shell run-as "$pkg" cat shared_prefs/guardian_metrics.xml 2>/dev/null || true)
 check_below sos_first_ms 5000
+printf 'Guardian notification deletion result (1 complete, 0 failed): %s\n' "$(metric shred_completed)"
+metrics=$main_metrics
 if [[ $(metric asr_audio_ms) == 3600000 ]]; then
     check_below asr_wall_ms 300000
 else

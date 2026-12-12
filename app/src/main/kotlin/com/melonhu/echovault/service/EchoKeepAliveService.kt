@@ -70,10 +70,15 @@ class EchoKeepAliveService : Service() {
         EchoVaultApp.ensureNotificationChannels(this)
         if (!RecordingStartPolicy.tryStartForeground(::promoteToForeground)) {
             EchoRuntimeCoordinator.recordEvent("Service", "Microphone foreground service unavailable")
-            if (RecordingStartPolicy.isGuardianArmedInDePrefs(this)) {
-                RecordingStartPolicy.postBootArmingPrompt(this)
+            serviceScope.launch {
+                try {
+                    if (RecordingStartPolicy.isGuardianArmedInDePrefs(applicationContext)) {
+                        RecordingStartPolicy.postBootArmingPrompt(applicationContext)
+                    }
+                } finally {
+                    stopSelf()
+                }
             }
-            stopSelf()
             return
         }
 

@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">EchoDebug</string>
     <string name="channel_guardian_name">EchoVault Guardian</string>
     <string name="channel_guardian_desc">Background acoustic memory capture and call recording status</string>
     <string name="channel_boot_prompt_name">Post-Reboot Arming</string>

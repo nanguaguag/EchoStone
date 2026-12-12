@@ -35,6 +35,8 @@ internal object IpcBridgeClient {
                 val bridge = systemContext?.let(::acquireBridge) ?: continue
                 if (sos && bridge.isSosShortcutEnabled) bridge.onSilentSosTriggered(System.currentTimeMillis(), 5)
                 if (freeze && bridge.isGuardianActive) bridge.onRamFlashbackTriggered(System.currentTimeMillis())
+            } catch (_: LinkageError) {
+                continue
             } catch (_: Exception) {
                 // Optional shortcut. The user can still export from the foreground UI.
             }
@@ -66,6 +68,8 @@ internal object IpcBridgeClient {
                 bridge.onHookHeartbeat(apiVersion, bootEpoch)
                 return
             }
+        } catch (_: LinkageError) {
+            return
         } catch (_: Exception) {
             // The provider can be unavailable while Android is still starting services.
         }

@@ -1,0 +1,16 @@
+package com.melonhu.echovault.ipc;
+
+import android.os.Bundle;
+
+interface IGuardianControl {
+    Bundle snapshot();
+    boolean setArmed(boolean enabled);
+    void setSpeakerAntiPollution(boolean enabled);
+    boolean setRamMode(boolean enabled);
+    void requestRamFreeze();
+    boolean shredActiveCapture();
+    boolean setSosEnabled(boolean enabled);
+    void beginSosRecording(IBinder owner);
+    void stopSosRecording(IBinder owner);
+    void clearSosReview();
+}

@@ -15,6 +15,7 @@ android {
 
     defaultConfig {
         applicationId = providers.gradleProperty("echoInstallId").get()
+        resValue("string", "app_name", if (applicationId == "com.melonhu.echovault") "EchoVault" else "EchoDebug")
         minSdk = 29
         targetSdk = 35
         versionCode = 1
@@ -157,9 +158,21 @@ tasks.register<Zip>("packageMagiskModule") {
     archiveFileName.set("EchoVault-magisk-${android.defaultConfig.versionName}.zip")
     destinationDirectory.set(layout.buildDirectory.dir("outputs/magisk"))
 
-    from(rootProject.layout.projectDirectory.dir("magisk-module"))
-    from(layout.buildDirectory.dir("outputs/apk/debug")) {
-        include("app-debug.apk")
+    from(rootProject.layout.projectDirectory.dir("magisk-module")) {
+        exclude("**/.DS_Store")
+    }
+    val abi = providers.gradleProperty("echoMagiskAbi").orElse("arm64-v8a").get()
+    require(abi in setOf("arm64-v8a", "x86_64"))
+    val apk = layout.buildDirectory.file("outputs/apk/debug/app-$abi-debug.apk")
+    val installId = android.defaultConfig.applicationId
+    inputs.property("targetAbi", abi)
+    inputs.property("installId", requireNotNull(installId))
+    duplicatesStrategy = DuplicatesStrategy.FAIL
+    doFirst {
+        check(installId == "com.melonhu.echovault") { "Production application ID required" }
+        check(apk.get().asFile.length() in 1L until 20_000_000L)
+    }
+    from(apk) {
         rename { "EchoVault.apk" }
         into("system/priv-app/EchoVault")
     }
