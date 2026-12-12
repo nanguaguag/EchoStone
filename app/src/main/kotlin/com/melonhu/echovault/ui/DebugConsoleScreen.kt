@@ -316,6 +316,6 @@ private fun modeLabel(mode: CaptureSourceMode): String = when (mode) {
     CaptureSourceMode.AMBIENT_GUARDIAN -> "Capturing ambient audio"
     CaptureSourceMode.MEDIA_PLAYBACK_SUPPRESSED -> "Paused for speaker media"
     CaptureSourceMode.EXTERNAL_APP_BACKOFF -> "Yielding to another app"
-    CaptureSourceMode.VOIP_BYPASS -> "VoIP active"
+    CaptureSourceMode.VOIP_BYPASS -> "网络通话期间暂停环境录音"
     CaptureSourceMode.CELLULAR_VOICE_CALL -> "Cellular call active"
 }

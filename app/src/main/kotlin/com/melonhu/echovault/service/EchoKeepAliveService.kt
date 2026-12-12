@@ -25,6 +25,7 @@ import com.melonhu.echovault.audio.EchoRuntimeCoordinator
 import com.melonhu.echovault.audio.ForegroundPackageTracker
 import com.melonhu.echovault.audio.MediaPollutionMonitor
 import com.melonhu.echovault.audio.MicConcurrencyMonitor
+import com.melonhu.echovault.audio.CommunicationBackoff
 import com.melonhu.echovault.audio.NativeCaptureSink
 import com.melonhu.echovault.audio.PcmCaptureLoop
 import com.melonhu.echovault.audio.PcmCaptureSource
@@ -137,6 +138,7 @@ class EchoKeepAliveService : Service() {
         val arbitrator = EchoRuntimeCoordinator.arbitrator
         try {
             coroutineScope {
+                launch { CommunicationBackoff(audio, handler, arbitrator).monitor() }
                 launch { MicConcurrencyMonitor(audio, handler, arbitrator).monitor() }
                 launch { MediaPollutionMonitor(this@EchoKeepAliveService, audio, handler, arbitrator, foregroundTracker).monitor() }
             }

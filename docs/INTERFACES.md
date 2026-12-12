@@ -442,3 +442,10 @@ responsible for trusted certificate distribution and revocation policy.
 Explicit export writes a ZIP containing record.opus.enc, record.tsq, record.tsr and
 audio.sha256 (hex) to the selected stream. It includes no audio keys. The API does not
 issue a timestamp or export automatically. A proof requires an external TSA response.
+
+### V3-04 restricted scope
+
+VOIP_BYPASS is a legacy enum value for communication backoff only. No PCM or peer
+metadata crosses IPC. EchoBridgeProvider only brokers acquire_system_bridge to a
+nonnegative system app ID. acquire_voip_sink returns null even for the system UID.
+The R8-retained VoipAudioHook.init remains an inert compatibility method.

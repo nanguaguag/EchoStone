@@ -10,7 +10,7 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage.LoadPackageParam
  */
 class HookEntry : IXposedHookLoadPackage {
 
-    override fun handleLoadPackage(lpparam: LoadPackageParam) {
+    override fun handleLoadPackage(lpparam: LoadPackageParam) = guardCallback {
         when (lpparam.packageName) {
             SYSTEM_SERVER_PKG -> SystemServerHook.init(lpparam)
             in VOIP_TARGET_PACKAGES -> VoipAudioHook.init(lpparam)

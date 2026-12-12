@@ -327,3 +327,10 @@ replace the separate SOS review. The visible launcher identity remains unchanged
 Only a caller-initiated request for a locally available pinned segment can create an
 evidence record. The I/O caller supplies a TSA certificate from an independent trusted
 source and transports the request. No automatic network submission or destructive PIN.
+
+### V3-04 communication backoff
+
+The guardian observes AudioManager communication mode. Android 12+ uses the mode
+listener, Android 10–11 samples once a second alongside existing recording callbacks.
+A communication claim suspends ambient capture. Telecom retains priority. OEM mode
+reporting and actual release latency require a separate device.

@@ -4,6 +4,26 @@
 
 ## Current Status
 
+### V3-04 · 2026-12-12 · PARTIAL
+
+Communication backoff, bridge rejection tests and guarded hook dispatch. No third-party
+capture, capture-policy override or VoIP PCM transport per agreed partial scope.
+Host and shell exit 0 in 0.406 s, CTest 1/1 0.09 s. Gradle BUILD SUCCESSFUL in 1m 19s,
+app 59/59, Xposed 6/6, lint 0 errors / 31 warnings, runtime stdlib and annotations only.
+EchoDebug audit PASS 1.494 s arm64 18594807 and x86_64 18498629 bytes, all twelve ELF
+LOAD 0x4000, identity, ZIP, signature and dexdump including inert VoipAudioHook.
+PENDING_DEVICE communication backoff latency. PENDING_PRIV_DEVICE system callbacks.
+No device access. Next V3-05.
+
+Verification commands
+
+```bash
+cmake -S native-audio-engine -B build-host -G Ninja && cmake --build build-host && ctest --test-dir build-host --output-on-failure --verbose
+sh -n magisk-module/customize.sh && sh -n magisk-module/service.sh && sh -n magisk-module/uninstall.sh
+export JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10; export PATH="$JAVA_HOME/bin:$PATH"; ./gradlew :xposed-module:compileDebugKotlin :xposed-module:testDebugUnitTest --rerun :app:testDebugUnitTest --rerun :app:lintDebug :app:assembleDebug :xposed-module:dependencies --configuration debugRuntimeClasspath --no-daemon
+python3 scripts/verify_v2_apks.py
+```
+
 ### V3-03 · 2026-12-12 · PARTIAL
 
 Foreground biometric lock and explicit timestamp preparation, acceptance and export API.

@@ -53,10 +53,7 @@ class EchoBridgeProvider : ContentProvider() {
     override fun onCreate(): Boolean = true
 
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
-        if (method != METHOD_ACQUIRE_SYSTEM_BRIDGE) {
-            return null
-        }
-        if (!isAuthorizedSystemUid(Binder.getCallingUid())) {
+        if (!allowsBridge(method, Binder.getCallingUid())) {
             return null
         }
         return Bundle().apply {
@@ -95,7 +92,11 @@ class EchoBridgeProvider : ContentProvider() {
         private const val METHOD_ACQUIRE_SYSTEM_BRIDGE = "acquire_system_bridge"
         private const val EXTRA_BINDER = "binder"
 
-        fun isAuthorizedSystemUid(callingUid: Int): Boolean = callingUid % PER_USER_RANGE == Process.SYSTEM_UID
+        fun allowsBridge(method: String, uid: Int) =
+            method == METHOD_ACQUIRE_SYSTEM_BRIDGE && isAuthorizedSystemUid(uid)
+
+        fun isAuthorizedSystemUid(callingUid: Int): Boolean =
+            callingUid >= 0 && callingUid % PER_USER_RANGE == Process.SYSTEM_UID
 
         @Volatile
         var guardianActiveFlag: Boolean = false
