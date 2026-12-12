@@ -75,6 +75,8 @@ internal class StorageTierManager(
         check(isUserUnlockedProvider()) { "Credential-encrypted storage requires user unlock" }
     }
 
+    fun stagingRoot(): File = deStagingDir
+
     fun ceModelsDir(): File = File(ceFilesRoot(), "ce_files/models")
 
     fun ceAudioRoot(): File = File(ceFilesRoot(), "ce_files/vault/audio")

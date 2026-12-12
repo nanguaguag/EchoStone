@@ -54,6 +54,10 @@ public:
             static_cast<opus_int32>(out_packet.size()));
     }
 
+    void reset_history() noexcept override {
+        if (encoder_) opus_encoder_ctl(encoder_, OPUS_RESET_STATE);
+    }
+
     bool set_bitrate(int bitrate_bps) noexcept override {
         if (encoder_ == nullptr) {
             return false;

@@ -22,6 +22,7 @@ public:
     virtual int encode_frame(std::span<const int16_t> pcm_frame,
                              std::span<uint8_t> out_packet) noexcept = 0;
 
+    virtual void reset_history() noexcept {}
     virtual bool set_bitrate(int bitrate_bps) noexcept = 0;
     [[nodiscard]] virtual int lookahead_samples() const noexcept = 0;
     [[nodiscard]] virtual bool is_stub() const noexcept = 0;

@@ -32,6 +32,17 @@ bool SegmentFile::write(std::span<const uint8_t> bytes) noexcept {
     return true;
 }
 
+bool SegmentFile::overwrite() noexcept {
+    const auto size = ::lseek(fd_, 0, SEEK_END);
+    if (size < 0 || ::lseek(fd_, 0, SEEK_SET) < 0) return false;
+    constexpr uint8_t zeros[4096]{};
+    for (off_t pos = 0; pos < size; pos += sizeof(zeros)) {
+        const auto count = static_cast<std::size_t>(size - pos);
+        if (!write({zeros, count < sizeof(zeros) ? count : sizeof(zeros)})) return false;
+    }
+    return ::fsync(fd_) == 0;
+}
+
 bool SegmentFile::close() noexcept {
     if (!is_open()) {
         return true;

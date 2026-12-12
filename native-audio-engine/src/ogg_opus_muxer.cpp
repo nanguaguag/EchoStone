@@ -218,6 +218,17 @@ bool OggOpusMuxer::flush_current_page(bool is_bos, bool is_eos) noexcept {
     return true;
 }
 
+bool OggOpusMuxer::abort_and_wipe() noexcept {
+    for (auto* buffer : {&payload_buffer_, &page_buffer_}) {
+        buffer->resize(buffer->capacity());
+        for (volatile auto& value : *buffer) value = 0;
+        buffer->clear();
+    }
+    packets_in_page_ = 0;
+    const bool wiped = !file_.is_open() || file_.overwrite();
+    return file_.close() && wiped;
+}
+
 bool OggOpusMuxer::close() noexcept {
     if (!file_.is_open()) {
         return true;

@@ -16,6 +16,7 @@ public:
 
     bool open(const char* path) noexcept;
     bool write(std::span<const uint8_t> bytes) noexcept;
+    bool overwrite() noexcept;
     bool close() noexcept;
 
     [[nodiscard]] bool is_open() const noexcept { return fd_ >= 0; }

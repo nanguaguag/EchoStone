@@ -5,7 +5,7 @@
 ## Current Status
 
 * V2 branch from main a5c49bf. Ordinary EchoDebug installs only. V1 soak remains independent on main.
-* Next focus is V2-04. Privileged V2 checks are PENDING_PRIV_DEVICE.
+* Next focus is V2-05. Privileged V2 checks are PENDING_PRIV_DEVICE.
 
 ### V2 verification command
 
@@ -194,3 +194,14 @@ JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10 ./gradlew :xposed-module:compi
   lint 0 errors / 18 warnings, R8 metadata warnings, verified callback and bridge.
   APK 18953392 bytes, all 8 ELF aligned 0x4000, Xposed classpath unchanged.
   Speech quality, power and model-enabled capture remain PENDING_DEVICE.
+
+### V2-04 (2026-12-12)
+
+* Owner-driven native wipe, rolling deletion and opt-in RAM mode with UI and volume shortcut.
+  Same Host command as V2-03 passed 1/1 in 1.00s with static Opus. V2 Gradle command
+  BUILD SUCCESSFUL in 53s. App 34/34, Xposed 3/3, lint 0 errors / 19 warnings.
+  R8 Kotlin metadata warning persists. dexdump retained beforeHookedMethod, afterHookedMethod
+  and IpcBridgeClient. Xposed runtime unchanged. APK 18996848 bytes, 8 ELF aligned 0x4000.
+* Tested boundary timestamps, held-descriptor zeroes after unlink and double-tap timing.
+  No device deletion or recording. Privileged shortcut and VOICE_CALL PENDING_PRIV_DEVICE.
+  Flash wear leveling and crash consistency limitations are recorded in ARCHITECTURE.

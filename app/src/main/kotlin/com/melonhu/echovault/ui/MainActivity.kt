@@ -53,6 +53,9 @@ open class MainActivity : ComponentActivity() {
                     onRunRamFreeze = viewModel::runRamFreezeCheck,
                     onRequestPermissions = ::requestRequiredPermissions,
                     onOpenUsageAccess = { startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) },
+                    onDashcam = viewModel::setDashcam,
+                    onFreeze = viewModel::freeze,
+                    onShred = viewModel::shred,
                     onRefresh = viewModel::refreshDiagnostics
                 )
             }

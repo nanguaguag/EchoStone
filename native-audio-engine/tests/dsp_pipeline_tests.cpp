@@ -396,6 +396,17 @@ void test_segment_rotation_and_flashback() {
 
     echovault::PipelineConfig config;
     config.output_dir = dir.string();
+    {
+        echovault::AudioPipeline discard;
+        EV_CHECK(discard.init(config), "Shred pipeline initializes");
+        const auto tone = generate_sine(800, 16000, 800, 9000);
+        EV_CHECK(discard.process_pcm(tone, 5000) == 0 && discard.stats().recording_active, "Open pending audio");
+        EV_CHECK(discard.shred_recent_and_reset() == 0 && !discard.peek_completed_segment() &&
+                 std::filesystem::is_empty(dir), "No completion or file after shredding");
+        EV_CHECK(discard.set_ram_flashback_mode(true, 65536) == 0, "RAM shred mode");
+        EV_CHECK(discard.process_pcm(tone, 6000) == 0 && discard.shred_recent_and_reset() == 0 &&
+                 !discard.freeze_flashback((dir / "empty.opus").string()), "RAM packets wiped");
+    }
     config.max_segment_seconds = 1;
     const auto speech = generate_sine(800.0, 16000, 2340, 10000.0);
     echovault::AudioPipeline pipeline;

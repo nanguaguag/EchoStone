@@ -87,3 +87,10 @@ The generic ONNX Runtime Android 1.32.0 AAR exceeds the APK budget even compress
 V2-03 specializes the official Silero 16 kHz branch in portable C++20. Only the exact
 serialized model in INTERFACES is supported. Changes require re-extracting tensor offsets,
 checking the graph and validating probabilities against ONNX Runtime before changing the digest.
+
+## ADR-014 — Capture owner controls
+
+Export and wipe requests are consumed on the existing native handle owner. Requesters
+do not call JNI across threads. Explicit recent deletion takes precedence over retention
+pins and drops the whole RAM session history. The system shortcut is opt-in through
+the RAM-only setting and does not start recording.

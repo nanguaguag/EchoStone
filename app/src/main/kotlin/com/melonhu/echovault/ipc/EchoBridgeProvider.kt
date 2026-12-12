@@ -10,6 +10,7 @@ import android.os.Process
 import android.util.Log
 import com.echovault.ipc.ISystemBridge
 import com.melonhu.echovault.audio.EchoRuntimeCoordinator
+import com.melonhu.echovault.audio.CaptureControls
 
 /**
  * Direct-Boot-aware IPC broker exposing ISystemBridge exclusively to kernel-verified system_server (UID 1000).
@@ -27,6 +28,10 @@ class EchoBridgeProvider : ContentProvider() {
             if (!isAuthorizedSystemUid(Binder.getCallingUid())) return
             // V2 will dispatch to SOS subsystem; V1 keeps stub non-blocking.
             Log.i(TAG, "Silent SOS stub event received: count=$pressCount")
+        }
+
+        override fun onRamFlashbackTriggered(triggerEpochMs: Long) {
+            if (isAuthorizedSystemUid(Binder.getCallingUid()) && guardianActiveFlag) CaptureControls.requestFreeze()
         }
 
         override fun isGuardianActive(): Boolean = isAuthorizedSystemUid(Binder.getCallingUid()) && guardianActiveFlag

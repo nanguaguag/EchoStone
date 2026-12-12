@@ -9,6 +9,8 @@ import com.echovault.ipc.ISystemBridge
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.locks.LockSupport
 
 /** Acquires the kernel-UID-verified Binder on a dedicated process-local worker. */
 internal object IpcBridgeClient {
@@ -20,13 +22,36 @@ internal object IpcBridgeClient {
         Thread(task, "EchoVault-Xposed-Bridge").apply { isDaemon = true }
     }
 
+    private val pendingFreeze = AtomicBoolean()
+    @Volatile private var systemContext: Context? = null
+    private val dispatcher = Thread({
+        while (true) {
+            LockSupport.park()
+            if (!pendingFreeze.getAndSet(false)) continue
+            try {
+                val bridge = systemContext?.let(::acquireBridge) ?: continue
+                if (bridge.isGuardianActive) bridge.onRamFlashbackTriggered(System.currentTimeMillis())
+            } catch (_: Exception) {
+                // Optional shortcut. The user can still export from the foreground UI.
+            }
+        }
+    }, "EchoDebug-Shortcut").apply { isDaemon = true }
+
+    fun startShortcuts() = dispatcher.start()
+
+    fun requestFreeze() {
+        pendingFreeze.set(true)
+        LockSupport.unpark(dispatcher)
+    }
+
     fun sendHeartbeatAsync(apiVersion: Int, context: () -> Context?) {
         sendHeartbeatAsync(worker) { sendHeartbeat(apiVersion, context, attempt = 0) }
     }
 
     private fun sendHeartbeat(apiVersion: Int, context: () -> Context?, attempt: Int) {
         try {
-            val bridge = context()?.let(::acquireBridge)
+            systemContext = context()
+            val bridge = systemContext?.let(::acquireBridge)
             if (bridge != null) {
                 val bootEpoch = System.currentTimeMillis() - SystemClock.elapsedRealtime()
                 bridge.onHookHeartbeat(apiVersion, bootEpoch)

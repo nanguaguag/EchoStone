@@ -239,6 +239,21 @@ bool AudioPipeline::close_active_segment() noexcept {
     return true;
 }
 
+int AudioPipeline::shred_recent_and_reset() noexcept {
+    if (!initialized_) return -1;
+    const bool open = muxer_.is_open();
+    const bool wiped = muxer_.abort_and_wipe();
+    const bool removed = !open || std::remove(last_segment_path_.c_str()) == 0;
+    ring_buffer_.shred();
+    flashback_ring_.shred();
+    encoder_->reset_history();
+    for (volatile auto& value : frame_scratch_) value = 0;
+    for (volatile auto& value : pre_roll_scratch_) value = 0;
+    for (volatile auto& value : opus_packet_scratch_) value = 0;
+    const bool reset = flush_segment() == 0;
+    return wiped && removed && reset ? 0 : -2;
+}
+
 int AudioPipeline::flush_segment() noexcept {
     if (!initialized_) {
         return -1;

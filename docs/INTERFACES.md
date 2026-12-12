@@ -278,3 +278,17 @@ the same bytes sent to JNI. C++ copies the 16 kHz tensors at installation. No re
 references. L2 candidates accumulate into 512-sample windows with 64 samples of context.
 Start at probability >= 0.50, sustain at >= 0.35. Reset hidden state, cell and context on
 segment close or flush. Locked, absent, different or invalid weights leave the RMS/ZCR gate active.
+
+### V2-04 privacy controls
+
+* `nativeShredRecent(handle: Long): Int` returns 0 on successful reset. The capture owner
+  discards its current burst, resets Opus history, wipes rings and scratch, aborts and
+  removes open audio without emitting an event. The I/O worker waits for acknowledgments
+  before taking the publication lock. A timeout is reported as incomplete deletion.
+* The interval [now − 900000, now] includes both endpoints and deletes entire intersecting
+  segments, including pinned and RAM exports. The entire active RAM history is discarded.
+  Staging without metadata falls back to modification time. DB and FTS changes are transactional.
+* AIDL appends `oneway void onRamFlashbackTriggered(long triggerEpochMs)`. Only the system
+  UID can request export. Double volume-down uses event time within 400 ms without repeats.
+  The hook never consumes the key. IPC runs on a separate thread. Only an active opt-in
+  RAM session accepts export. The owner uses its local clock on the next PCM burst.

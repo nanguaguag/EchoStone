@@ -17,6 +17,10 @@ public:
 
     void reserve(std::size_t max_bytes, std::size_t max_packets, uint32_t max_duration_ms);
     void clear() noexcept;
+    void shred() noexcept {
+        for (volatile auto& value : bytes_) value = 0;
+        clear();
+    }
     bool push(std::span<const uint8_t> packet, uint32_t duration_ms) noexcept;
 
     bool freeze_to_ogg_opus(const std::string& output_path, int sample_rate_hz, int channels,

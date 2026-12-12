@@ -31,6 +31,7 @@ public:
     bool write_audio_packet(std::span<const uint8_t> opus_packet,
                             uint32_t granule_increment_48k) noexcept;
 
+    bool abort_and_wipe() noexcept;
     bool close() noexcept;
 
     [[nodiscard]] bool is_open() const noexcept { return file_.is_open(); }

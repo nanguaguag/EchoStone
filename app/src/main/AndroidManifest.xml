@@ -49,6 +49,8 @@
             android:name=".ui.GuardianArmActivity"
             android:exported="false" />
 
+        <receiver android:name=".storage.ShredReceiver" android:exported="false" android:directBootAware="true" />
+
         <receiver
             android:name=".boot.DirectBootReceiver"
             android:directBootAware="true"

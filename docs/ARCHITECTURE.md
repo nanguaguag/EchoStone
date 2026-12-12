@@ -208,3 +208,12 @@ Model workers must use app-owned IPC for database access.
 The optional ambient IVadDetector evaluates the pinned Silero graph on L2 candidate
 frames. It gates segment start. Existing energy hangover and rotation still control
 recording continuity. No weights, JNI headers or inference runtime are linked into DSP.
+
+### V2-04 deletion and RAM mode
+
+The DE preference selects RAM mode at ambient session start. RAM history lasts only
+for the lifetime of the capture owner. Interruption or tier change ends this history.
+The ordinary app UI can request an encrypted export. The optional shortcut requires
+a privileged test device. User-requested deletion from the notification uses an internal
+receiver. File overwrite, sync and unlink cannot guarantee flash-layer erasure or roll
+back together with database changes after a crash. A locked request only touches DE.

@@ -1,6 +1,7 @@
 package com.echovault.xposed
 
 import android.content.Context
+import android.view.KeyEvent
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
 import de.robv.android.xposed.XposedHelpers
@@ -29,6 +30,19 @@ internal object SystemServerHook {
                     IpcBridgeClient.sendHeartbeatAsync(XposedBridge.getXposedVersion()) {
                         XposedHelpers.findFieldIfExists(server.javaClass, "mSystemContext")?.get(server) as? Context
                     }
+                }
+            })
+            val policy = XposedHelpers.findClassIfExists(
+                "com.android.server.policy.PhoneWindowManager", lpparam.classLoader
+            ) ?: return
+            val detector = DoubleTapKeyDetector()
+            IpcBridgeClient.startShortcuts()
+            XposedBridge.hookAllMethods(policy, "interceptKeyBeforeQueueing", object : XC_MethodHook() {
+                override fun beforeHookedMethod(param: MethodHookParam) {
+                    val key = param.args.firstOrNull() as? KeyEvent ?: return
+                    if (key.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN && key.action == KeyEvent.ACTION_DOWN &&
+                        detector.down(key.eventTime, key.repeatCount)
+                    ) IpcBridgeClient.requestFreeze()
                 }
             })
         } catch (_: LinkageError) {

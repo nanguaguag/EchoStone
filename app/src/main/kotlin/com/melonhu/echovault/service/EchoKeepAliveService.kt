@@ -17,6 +17,8 @@ import com.melonhu.echovault.EchoVaultApp
 import com.melonhu.echovault.R
 import com.melonhu.echovault.audio.AndroidMicCaptureSource
 import com.melonhu.echovault.audio.CaptureResult
+import com.melonhu.echovault.audio.CaptureControls
+import com.melonhu.echovault.storage.ShredReceiver
 import com.melonhu.echovault.audio.CaptureSourceMode
 import com.melonhu.echovault.audio.ContextAnchorProvider
 import com.melonhu.echovault.audio.EchoRuntimeCoordinator
@@ -163,7 +165,10 @@ class EchoKeepAliveService : Service() {
                     SegmentIndex.open(this, storage).use { index ->
                         val paths = storage.ensureActiveTierDirectories()
                         val publisher = SegmentPublisher(storage, paths, index, SOURCE_TAG)
-                        val sink = NativeCaptureSink.open(SAMPLE_RATE_HZ, CHANNELS, SOURCE_TAG, publisher, contextAnchors)
+                        val sink = NativeCaptureSink.open(
+                            SAMPLE_RATE_HZ, CHANNELS, SOURCE_TAG, publisher, contextAnchors,
+                            ramOnly = CaptureControls.preferences(this).getBoolean("enabled", false)
+                        )
                         sink?.use {
                             loop.capture(
                                 microphone, it,
@@ -206,6 +211,10 @@ class EchoKeepAliveService : Service() {
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentTitle(getString(R.string.guardian_notification_title))
             .setContentText(getString(R.string.guardian_notification_text))
+            .addAction(0, "Delete last 15 min", PendingIntent.getBroadcast(
+                this, 1, Intent(this, ShredReceiver::class.java),
+                PendingIntent.FLAG_IMMUTABLE
+            ))
             .setOngoing(true)
             .setContentIntent(pending)
             .build()

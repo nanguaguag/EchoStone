@@ -109,6 +109,13 @@ Java_com_melonhu_echovault_audio_nativeengine_NativeAudioEngine_nativeProcessPcm
 }
 
 JNIEXPORT jint JNICALL
+Java_com_melonhu_echovault_audio_nativeengine_NativeAudioEngine_nativeShredRecent(
+    JNIEnv*, jobject, jlong handle) {
+    auto* pipeline = from_handle(handle);
+    return pipeline ? pipeline->shred_recent_and_reset() : -1;
+}
+
+JNIEXPORT jint JNICALL
 Java_com_melonhu_echovault_audio_nativeengine_NativeAudioEngine_nativeFlushSegment(
     JNIEnv*, jobject, jlong handle) {
     auto* pipeline = from_handle(handle);

@@ -17,6 +17,10 @@ public:
 
     void reserve(std::size_t capacity_samples);
     void clear() noexcept;
+    void shred() noexcept {
+        for (volatile auto& value : storage_) value = 0;
+        clear();
+    }
 
     void push(std::span<const int16_t> samples) noexcept;
 

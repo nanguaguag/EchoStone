@@ -51,12 +51,15 @@ internal fun DebugConsoleScreen(
     onRunRamFreeze: () -> Unit,
     onRequestPermissions: () -> Unit,
     onOpenUsageAccess: () -> Unit,
+    onDashcam: (Boolean) -> Unit,
+    onFreeze: () -> Unit,
+    onShred: () -> Unit,
     onRefresh: () -> Unit
 ) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("EchoVault") },
+                title = { Text("EchoDebug") },
                 actions = {
                     IconButton(onClick = onRefresh) {
                         Icon(Icons.Outlined.Refresh, contentDescription = "Refresh diagnostics")
@@ -71,6 +74,24 @@ internal fun DebugConsoleScreen(
             contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 8.dp, bottom = 24.dp)
         ) {
             item { CaptureControls(state, onToggleGuardian, onToggleSpeakerAntiPollution) }
+            item {
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("RAM only · up to 30 min", Modifier.weight(1f))
+                            Switch(state.dashcam, onDashcam, enabled = !state.serviceRunning)
+                        }
+                        Text("Stop Guardian to change mode. Saving exports the current RAM buffer.",
+                            style = MaterialTheme.typography.bodySmall)
+                        TextButton(onClick = onFreeze, enabled = state.dashcam && state.serviceRunning) {
+                            Text("Save RAM audio")
+                        }
+                        TextButton(onClick = onShred) {
+                            Text("Permanently delete last 15 min")
+                        }
+                    }
+                }
+            }
             item { NativeStats(state, onRunNativeSmoke, onRunRamFreeze) }
             item { StorageSummary(state) }
             items(state.vault.recentSegments, key = { it.segmentUuid }) { SegmentCard(it) }

@@ -7,6 +7,8 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.database.sqlite.SQLiteException
+import com.melonhu.echovault.audio.CaptureControls
+import com.melonhu.echovault.storage.RecentAudioShredder
 import android.os.Build
 import android.os.Process
 import android.util.Log
@@ -61,6 +63,7 @@ internal data class VaultSummary(
 )
 
 internal data class DiagnosticsUiState(
+    val dashcam: Boolean = false,
     val guardianArmed: Boolean = false,
     val serviceRunning: Boolean = false,
     val activeMode: CaptureSourceMode = CaptureSourceMode.IDLE,
@@ -77,6 +80,7 @@ internal data class DiagnosticsUiState(
 )
 
 class DiagnosticsViewModel(application: Application) : AndroidViewModel(application) {
+    private val dashcam = MutableStateFlow(false)
     private val privilegeFlow = MutableStateFlow(PrivilegeSnapshot())
     private val vaultFlow = MutableStateFlow(VaultSummary())
     private val checkRunning = MutableStateFlow(false)
@@ -110,7 +114,7 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
         runtime, privilegeFlow, vaultFlow, checkRunning, checkResult
     ) { state, privileges, vault, checking, result ->
         state.copy(privileges = privileges, vault = vault, nativeCheckRunning = checking, nativeCheckResult = result)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DiagnosticsUiState())
+    }.combine(dashcam) { state, ram -> state.copy(dashcam = ram) }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DiagnosticsUiState())
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
@@ -120,10 +124,27 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
+    fun setDashcam(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val prefs = CaptureControls.preferences(getApplication())
+            if (prefs.edit().putBoolean("enabled", enabled).commit()) dashcam.value = enabled
+        }
+    }
+
+    fun freeze() = CaptureControls.requestFreeze()
+
+    fun shred() {
+        viewModelScope.launch(Dispatchers.IO) {
+            RecentAudioShredder.run(getApplication())
+            refreshVault()
+        }
+    }
+
     fun refreshDiagnostics() {
         viewModelScope.launch(Dispatchers.IO) {
             val context = getApplication<Application>()
             RecordingStartPolicy.isGuardianArmedInDePrefs(context)
+            dashcam.value = CaptureControls.preferences(context).getBoolean("enabled", false)
             val appFlags = context.applicationInfo.flags
             privilegeFlow.value = PrivilegeSnapshot(
                 recordAudioGranted = hasPermission(Manifest.permission.RECORD_AUDIO),

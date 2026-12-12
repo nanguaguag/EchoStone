@@ -63,6 +63,8 @@ internal object NativeAudioEngine {
         timestampMs: Long
     ): Int
 
+    external fun nativeShredRecent(handle: Long): Int
+
     external fun nativeFlushSegment(handle: Long): Int
 
     external fun nativeSetMode(handle: Long, sourceTag: String, bitrateBps: Int): Int
