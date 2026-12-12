@@ -264,7 +264,7 @@ the actual database migration, timeline search and vault purge methods. The acti
 calls the global shred entry point or requests audio. The device script only reads state.
 See [device evidence and limits](V2_DEVICE_VERIFICATION.md).
 
-### V2-11 visible Guardian process
+### V2-11 Guardian process boundary
 
 The main process owns Compose, playback, the tile and WorkManager. The app-private
 `:guardian` process owns both microphone services, Direct Boot migration, the bridge,
@@ -272,11 +272,10 @@ the notification deletion receiver and the bound control service. Each process h
 separate heap under the same app UID. Only main schedules nightly and retention work.
 The `:ai` service retains its existing startup and power gates.
 
-A foreground service continues to show its notification and the OS microphone indicator.
-Task removal, force stop, memory pressure and freeze decisions remain under OS control.
-On API 34–36 the existing boot prompt still requires visible user action. The module
-helper remains opt-in. The production-ID packaging task selects a standalone ABI APK
-for local verification only. No deployment or survival guarantee follows from packaging.
+`EchoVault` is packaged as a `/system/priv-app` module under `com.melonhu.echovault`
+with `START_FOREGROUND_SERVICES_FROM_BACKGROUND` and `ADR-019` process-isolation
+boundaries. OEM anti-kill hooks (`OomAdjuster`, `ProcessManager` `SwipeUpClean` /
+`LockScreenClean` protection for `:guardian`) remain queued in `V2-11` (`PARTIAL`).
 
 The UI observes the private control Binder while subscribed. No UI singleton owns the
 microphone. The manifest receiver migrates on boot, the guardian runtime receiver handles

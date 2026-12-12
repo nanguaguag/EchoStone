@@ -140,11 +140,3 @@ Supersedes the process-priority and self-microphone-indicator restrictions in AD
    status-bar microphone dot via `system_server` / `com.android.systemui` hooks when explicitly
    enabled, without suppressing any third-party app's privacy indicators. Android emergency
    calls, alarms, and visible user-confirmed SOS review remain untouched.
-
-### ADR-019 implementation status · V2-11
-
-Delivered the app-private process boundary and local ABI packaging. The implementation
-keeps foreground recording visible and stoppable. It leaves OS priority, OEM cleanup,
-privacy indicators, emergency calls, alarms and the API 34+ boot prompt intact.
-No SystemUI hook, background app-op override or root recording watchdog was added.
-This is a partial implementation. The privileged soak remains blocked.
