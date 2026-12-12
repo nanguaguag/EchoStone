@@ -78,6 +78,7 @@ internal fun MemoryScreen(
 
 @Composable
 private fun Timeline(state: TimelineState, vm: TimelineViewModel, review: () -> Unit) {
+    val gate = (androidx.activity.compose.LocalActivity.current as? MainActivity)?.gate
     val f = state.filters
     LaunchedEffect(Unit) { vm.refresh() }
     Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
@@ -86,9 +87,16 @@ private fun Timeline(state: TimelineState, vm: TimelineViewModel, review: () -> 
                 Text(stringResource(R.string.app_name), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
                 Text("回响时间线", style = MaterialTheme.typography.headlineMedium)
             }
+            if (gate != null) {
+                IconButton({ gate.authenticate(true) }) {
+                    Icon(if (gate.enabled) Icons.Outlined.Lock else Icons.Outlined.LockOpen,
+                        if (gate.enabled) "关闭应用锁" else "开启应用锁")
+                }
+            }
             IconButton({ vm.refresh() }) { Icon(Icons.Outlined.Refresh, "刷新") }
             FilledTonalButton(review) { Text("SOS") }
         }
+        if (gate != null && gate.message.isNotEmpty()) Text(gate.message)
         OutlinedTextField(f.term, { vm.filters(f.copy(term = it)) }, Modifier.fillMaxWidth(),
             singleLine = true, placeholder = { Text("搜字听音") },
             leadingIcon = { Icon(Icons.Outlined.Search, null) }, shape = MaterialTheme.shapes.large,

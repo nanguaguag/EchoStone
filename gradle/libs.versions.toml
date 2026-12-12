@@ -1,4 +1,10 @@
 [versions]
+fragment = "1.7.1"
+fragmentDigest = "7ddebe9d830a04963733dcb340cab4bac1e69dfca797a6d59aa7bc56282150af"
+biometric = "1.1.0"
+biometricDigest = "270c7b7d99942d5ec1dd88594e4648feb33d8e31d8c3c2ab2321d49d9abdfc1f"
+pkixDigest = "a44be2660d72ed88673372b8cc2d53a25a5aaf27122fb803ed93f07147536aa1"
+bcutilDigest = "af46dd381553fdc466cd0c18f8bf2144c7dbcb7337eee3e16cab15e96613ddf0"
 bc = "1.87"
 bcDigest = "12d2d3dd82a9ec15e92ec7c7943ee64f6097c6dc12c07e984f1693b77565b9aa"
 sherpa = "2.0.4"
@@ -17,6 +23,10 @@ sqlcipher = "4.21.0"
 junit = "4.13.2"
 
 [libraries]
+fragment = { module = "androidx.fragment:fragment", version.ref = "fragment" }
+biometric = { module = "androidx.biometric:biometric", version.ref = "biometric" }
+pkix = { module = "org.bouncycastle:bcpkix-jdk18on", version.ref = "bc" }
+bcutil = { module = "org.bouncycastle:bcutil-jdk18on", version.ref = "bc" }
 bc = { module = "org.bouncycastle:bcprov-jdk18on", version.ref = "bc" }
 androidx-sqlite = { module = "androidx.sqlite:sqlite", version.ref = "sqlite" }
 sqlcipher = { module = "net.zetetic:sqlcipher-android", version.ref = "sqlcipher" }

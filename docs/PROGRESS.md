@@ -4,6 +4,33 @@
 
 ## Current Status
 
+### V3-03 · 2026-12-12 · PARTIAL
+
+Foreground biometric lock and explicit timestamp preparation, acceptance and export API.
+OpenSSL ephemeral TSA fixture verified including nonce, imprint and signature failures.
+Launcher disguise and covert destructive PIN omitted per agreed partial scope. TSA transport,
+certificate selection and export UI outstanding. PENDING_DEVICE biometric lifecycle and
+SQLCipher v5 migration. No external TSA or device. Next V3-04 limited to safe boundaries.
+
+Verified official AAR/JAR SHA-256, fixed license collision and Fragment lint issue.
+Removed unused Compose tooling debug dependency. Initial x86_64 size 20405445 exceeded
+budget. Recompress only oversized EchoDebug APKs with DEFLATE 9 using the same debug
+identity, check identical payload hashes and certificate, realign and verify. The first
+attempt detected added v1 signing files and correctly failed. Matched AGP signing format.
+Host and sh exit 0 (0.340 s), CTest 1/1 0.09 s. Gradle BUILD SUCCESSFUL in 48s,
+app 57/57, Xposed 6/6, lint 0 errors / 31 warnings. Xposed stdlib and annotations only.
+Audit PASS 1.350 s, EchoDebug arm64 18592787 and x86_64 18498629 bytes, all twelve ELF
+LOAD 0x4000, identity, certificate, ZIP and dexdump passed.
+
+Verification commands
+
+```bash
+cmake -S native-audio-engine -B build-host -G Ninja && cmake --build build-host && ctest --test-dir build-host --output-on-failure --verbose
+sh -n magisk-module/customize.sh && sh -n magisk-module/service.sh && sh -n magisk-module/uninstall.sh
+export JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10; export PATH="$JAVA_HOME/bin:$PATH"; ./gradlew :xposed-module:compileDebugKotlin :xposed-module:testDebugUnitTest --rerun :app:testDebugUnitTest --rerun :app:lintDebug :app:assembleDebug :xposed-module:dependencies --configuration debugRuntimeClasspath --no-daemon
+python3 scripts/verify_v2_apks.py
+```
+
 ### V3-02 · 2026-12-12 · DONE
 
 Platform HTTPS, S3 SigV4, DAV, child-process upload, SQLCipher v4 and Range playback.

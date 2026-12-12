@@ -428,3 +428,17 @@ HTTP 206, exact Content-Range and Content-Length are mandatory. Fetch the record
 once and authenticate each requested block before decoding. Time seek still scans Ogg
 pages within that one segment. Timeline recovery and escrow methods accept one playback
 authorization and clear the temporary key on completion. Settings and prompts belong to V3-10.
+
+### V3-03 timestamp API
+
+SQLCipher v5 adds evidence_proofs with UUID cascade. sha256_hex stores SHA-256 of the
+sealed CE bytes. The RFC 3161 imprint is SHA-256 of the concatenated binary SHA-256
+digests of ciphertext and authenticated Ogg, in that order. prepare returns a DER
+TimeStampReq with random 160-bit nonce. accept requires the original request, response
+and pinned TSA leaf. Check granted status, nonce, algorithm, imprint, certificate
+validity at generation time, timestamping EKU and CMS signature. The caller is
+responsible for trusted certificate distribution and revocation policy.
+
+Explicit export writes a ZIP containing record.opus.enc, record.tsq, record.tsr and
+audio.sha256 (hex) to the selected stream. It includes no audio keys. The API does not
+issue a timestamp or export automatically. A proof requires an external TSA response.

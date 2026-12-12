@@ -66,6 +66,41 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
         buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) }
     }
 
+    data class Evidence(val audio: ByteArray, val imprint: ByteArray, val request: ByteArray?, val response: ByteArray?)
+
+    fun evidence(uuid: String): Evidence = readable().rawQuery(
+        "SELECT audio_digest,imprint,request,response FROM evidence_proofs WHERE segment_uuid=?", arrayOf(uuid)
+    ).use {
+        check(it.moveToFirst())
+        Evidence(it.getBlob(0), it.getBlob(1), if (it.isNull(2)) null else it.getBlob(2),
+            if (it.isNull(3)) null else it.getBlob(3))
+    }
+
+    fun saveEvidence(uuid: String, sealed: String, audio: ByteArray) {
+        val db = writable()
+        db.beginTransaction()
+        try {
+            val raw = sealed.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+            val imprint = com.melonhu.echovault.core.sync.sha256(raw + audio)
+            check(db.update(TABLE, ContentValues().apply { put("sha256_hex", sealed) },
+                "segment_uuid=? AND (sha256_hex IS NULL OR sha256_hex=?)", arrayOf(uuid, sealed)) == 1)
+            db.execSQL("INSERT OR IGNORE INTO evidence_proofs(segment_uuid,audio_digest,imprint) VALUES(?,?,?)",
+                arrayOf(uuid, audio, imprint))
+            check(evidence(uuid).imprint.contentEquals(imprint))
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun saveToken(uuid: String, imprint: ByteArray, request: ByteArray, response: ByteArray) {
+        check(evidence(uuid).imprint.contentEquals(imprint))
+        check(writable().update("evidence_proofs", ContentValues().apply {
+            put("request", request)
+            put("response", response)
+        }, "segment_uuid=?", arrayOf(uuid)) == 1)
+    }
+
     data class ColdObject(val key: String, val size: Long, val digest: ByteArray, val header: ByteArray)
 
     fun coldObject(key: String, verified: Boolean): ColdObject? = readable().rawQuery(
@@ -288,7 +323,7 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
                         val schema = context.assets.open("segment_schema.sql").bufferedReader().use { it.readText() }
                         schemaStatements(schema).forEach { db.execSQL(it) }
                         if (legacy.exists()) importRows(legacy, db)
-                        db.version = 4
+                        db.version = 5
                         db.setTransactionSuccessful()
                     } finally {
                         db.endTransaction()
@@ -299,18 +334,18 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
             }
             val db = connect(target, key)
             try {
-                if (db.version in 2..3) {
+                if (db.version in 2..4) {
                     db.beginTransaction()
                     try {
                         val schema = context.assets.open("segment_schema.sql").bufferedReader().use { it.readText() }
                         schemaStatements(schema).forEach { db.execSQL(it) }
-                        db.version = 4
+                        db.version = 5
                         db.setTransactionSuccessful()
                     } finally {
                         db.endTransaction()
                     }
                 }
-                if (db.version != 4) throw IOException("Unsupported encrypted schema")
+                if (db.version != 5) throw IOException("Unsupported encrypted schema")
                 if (legacy.exists() && !LegacyDatabase.deleteDatabase(legacy)) {
                     throw IOException("Legacy database cleanup failed")
                 }

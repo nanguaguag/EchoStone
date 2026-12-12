@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -26,6 +27,7 @@ open class MainActivity : ComponentActivity() {
     private var handledAutoPermissionPrompt = false
     private var awaitingArmPermission = false
 
+    internal val gate = AppLockGate(this, ::onUnlocked)
     private val timeline: TimelineViewModel by viewModels()
     private val viewModel: DiagnosticsViewModel by viewModels()
 
@@ -49,6 +51,16 @@ open class MainActivity : ComponentActivity() {
 
         setContent {
             EchoVaultTheme {
+                if (!gate.open) {
+                    androidx.compose.foundation.layout.Box(
+                        androidx.compose.ui.Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center
+                    ) {
+                        androidx.compose.material3.Button({ gate.resume() }) {
+                            androidx.compose.material3.Text(gate.message.ifEmpty { "解锁回响库" })
+                        }
+                    }
+                    return@EchoVaultTheme
+                }
                 val state by viewModel.uiState.collectAsStateWithLifecycle()
                 val review = state.sosReviewPending
                 LaunchedEffect(review) {
@@ -78,6 +90,11 @@ open class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        gate.resume()
+    }
+
+    private fun onUnlocked() {
+        armAfterUnlock()
         viewModel.refreshDiagnostics()
         if (!armOnLaunch && !awaitingArmPermission) {
             viewModel.reconcileArmedGuardianOnForeground(
@@ -92,12 +109,12 @@ open class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        gate.pause()
         timeline.pause()
         super.onPause()
     }
 
-    override fun onPostResume() {
-        super.onPostResume()
+    private fun armAfterUnlock() {
         if (!armOnLaunch || handledArmRequest) return
         handledArmRequest = true
         if (hasMicrophonePermission()) {

@@ -61,3 +61,11 @@ CREATE TABLE IF NOT EXISTS cold_offsets (
     byte_offset INTEGER NOT NULL CHECK(byte_offset>=72),
     byte_length INTEGER NOT NULL CHECK(byte_length>24)
 );
+
+CREATE TABLE IF NOT EXISTS evidence_proofs (
+    segment_uuid TEXT PRIMARY KEY NOT NULL REFERENCES audio_segments(segment_uuid) ON DELETE CASCADE,
+    audio_digest BLOB NOT NULL CHECK(length(audio_digest)=32),
+    imprint BLOB NOT NULL CHECK(length(imprint)=32),
+    request BLOB,
+    response BLOB
+);

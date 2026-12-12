@@ -315,3 +315,15 @@ check synchronously on a Binder worker. Only a successful response permits publi
 Both processes apply AiBatchPolicy. Main monitors every 250 ms and the child checks
 between chunks. Screen-on and power disconnect reuse batch abort. User-selected playback
 reads on the existing I/O dispatcher. No background capture service is started.
+
+### V3-03 foreground access and pinned evidence
+
+The main UI defers its content and foreground reconciliation until the CE preference
+is read and any required system biometric prompt succeeds. With locking enabled, pause
+invalidates outstanding authentication and removes vault content. FLAG_SECURE remains
+set. The lock is a foreground UI boundary. It does not revoke background worker keys or
+replace the separate SOS review. The visible launcher identity remains unchanged.
+
+Only a caller-initiated request for a locally available pinned segment can create an
+evidence record. The I/O caller supplies a TSA certificate from an independent trusted
+source and transports the request. No automatic network submission or destructive PIN.
