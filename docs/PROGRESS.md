@@ -4,8 +4,8 @@
 
 ## Current Status
 
-* V2 branch from main a5c49bf. Ordinary EchoDebug installs only. V1 soak remains independent on main.
-* Next focus is V2-11 visible Guardian IPC acceptance on a separate test device. Soak remains blocked.
+* Merged `feat/v2-memory-and-sos` (`V2-00`–`V2-11` partial + V2 audit bugfixes + `V3-01`–`V3-10` workorders) into `main` per owner instruction; switched target device to privileged `com.melonhu.echovault` (`:guardian` process isolation active, visible FGS notification/mic dot & OS task-kill rules intact).
+* Next focus is verifying privileged `com.melonhu.echovault` post-reboot Direct Boot, `:guardian` IPC, V1->V2 DB migration, and live V2 KPIs on device.
 
 ### V2 verification command
 
@@ -248,6 +248,18 @@ JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10 ./gradlew :xposed-module:compi
 * V2 Gradle command BUILD SUCCESSFUL in 68s. App 44/44, Xposed 5/5, lint 0 errors / 23 warnings.
   R8 metadata warnings persist. APK bytes arm64 17930232, x86_64 19742890. Both passed zipalign,
   0x4000 ELF and dexdump hook/client checks. Xposed runtime stdlib and annotations only.
+
+### V2-10 Audit Bugfixes & V3 Work Order Planning (2026-12-12)
+
+* Independent review of `V2-01`–`V2-10` verified the architecture and fixed 3 issues:
+  1. `SegmentStore.markTierMigrated` / `SqlcipherSegmentStore.markTierMigrated` / `SegmentIndex.migrateStaging` now update `size_bytes` to the CE `EVC/01` length on DE→CE migration so `NightlyAiBatchWorker` does not misclassify migrated segments as corrupt (`file.length() != row.sizeBytes`), with regression coverage in `HotVaultCryptoTest.retryMigrationMatchesExistingCeFileAndUpdatesSizeBytes`.
+  2. `StorageTierManager.migrateEncrypted` now loops `right.read` across chunk boundaries and compares only the valid `0 until n` slice without API-33-only `Arrays.equals` overloads.
+  3. `MemoryScreen` playback `Slider` clamps `durationMs.coerceAtLeast(1L)` to prevent zero-width range issues, adds unique keys to `LazyColumn` `state.hits`, and zeroes nested `Scaffold`/`TopAppBar` insets in `DebugConsoleScreen`.
+* Split Phase 3 (`V3-01`–`V3-10`) into atomic Codex work orders in [workorders/README.md](../workorders/README.md) and updated [ROADMAP.md](ROADMAP.md).
+* Post-final-edit verification:
+  * `cmake -S native-audio-engine -B build-host -G Ninja && cmake --build build-host && ctest --test-dir build-host --output-on-failure --verbose` → `1/1` passed (`ECHOVAULT_HAS_OPUS=1`, 0.08s).
+  * `JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10 ./gradlew :xposed-module:compileDebugKotlin :xposed-module:testDebugUnitTest --rerun :app:testDebugUnitTest --rerun :app:lintDebug :app:assembleDebug :xposed-module:dependencies --configuration debugRuntimeClasspath --no-daemon` → `BUILD SUCCESSFUL` (app `45/45`, xposed `5/5`, lint `0` errors / `28` warnings, `:xposed-module` runtime classpath `kotlin-stdlib` + `annotations` only).
+  * `python3 scripts/verify_v2_apks.py` → `PASS` on `arm64-v8a` (17,940,884 bytes) and `x86_64` (19,753,538 bytes), all 6 `.so` per ABI `PT_LOAD 0x4000`, signature/identity/ZIP/Xposed verified.
 
 ### V2-10 (2026-12-12)
 

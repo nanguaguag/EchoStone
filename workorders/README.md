@@ -48,6 +48,25 @@ Before touching any file, read in order:
 8. [V2-08](V2-08_sos_orchestrator_streaming_and_sms_fallback.md) — `:app` Silent SOS Orchestrator (Pre-2m + Streaming 3m, Fake Shutdown & SMS Fallback)
 9. [V2-09](V2-09_material3_timeline_search_and_encrypted_playback_ui.md) — Material 3 Timeline, "搜字听音" Search & Encrypted Audio Playback UI
 10. [V2-10](V2-10_v2_benchmarks_16kb_security_and_device_harness.md) — V2 Benchmarks, 16KB/Security Audit & On-Device Verification Harness
+11. [V2-11](V2-11_guardian_process_isolation_anti_kill_and_stealth.md) — **P0** `:guardian` Process Isolation, Domestic ROM Anti-Kill & Invisible Keep-Alive *(Blocker before restarting 7-day soak)*
+
+### Phase 3: V3 — Full AI Pipeline, VoIP/BT Capture & Zero-Knowledge Cold Vault (`V3-01` – `V3-10`) — `QUEUED`
+
+> **V3 Execution Prerequisites**:
+> * Complete `V2-11` (`:guardian` anti-kill + stealth), verify `V2-10` live cases, and deploy `com.melonhu.echovault` Magisk build before merging or deploying V3 to the daily driver.
+> * Every new native dependency (`sqlite-vec`, `llama.cpp`/`MNN-LLM`, crypto native libs) MUST pass `llvm-readelf -lW` `0x4000` (16KB page alignment) on both `arm64-v8a` & `x86_64` and keep per-ABI APKs `< 20 MB` (all AI weights strictly in `ce_files/models/`).
+> * Strictly uphold `AGENTS.md` Red Line 3: never schedule or auto-run `CAM++`, `CED`, `bge-small-zh`, `3B LLM`, or cold backup sync on battery (`Charging + Screen Off / Idle + Unmetered Wi-Fi + Unlocked` required; only foreground Classroom Live Captions is explicitly user-triggered).
+
+1. [V3-01](V3-01_age_seekable_cold_archive_and_bip39.md) — `age` (X25519 + XChaCha20-Poly1305) Seekable Cold Archive, BIP-39 Recovery & Permanent Offset Index
+2. [V3-02](V3-02_s3_webdav_cold_backup_and_http_range_playback.md) — S3 & WebDAV Cold Backup Sync (`ColdBackupPort`) & `HTTP Range` Streaming Playback
+3. [V3-03](V3-03_tsa_evidence_applock_disguise_and_duress_wipe.md) — RFC 3161 TSA Evidence Anchoring, App Lock, Launcher Disguise & Duress Wipe
+4. [V3-04](V3-04_xposed_voip_audio_hook_and_stream_sink.md) — LSPosed `VoipAudioHook` (WeChat / QQ / Telegram Bypass) & `IVoipStreamSink` IPC
+5. [V3-05](V3-05_bluetooth_mic_routing_and_scene_automation.md) — Bluetooth SCO / BLE Mic Routing & Context-Aware Scene Automation
+6. [V3-06](V3-06_campp_speaker_diarization_and_voiceprints.md) — `CAM++` Speaker Diarization & Known Voiceprint Enrollment (`:ai` Process)
+7. [V3-07](V3-07_ced_health_radar_and_offline_kws.md) — `CED / Zipformer` 527-Class Acoustic Health Radar & Offline `KWS` Inspiration Capsule
+8. [V3-08](V3-08_sqlite_vec_hybrid_semantic_search.md) — `sqlite-vec` Hybrid Semantic Search & Sound Map Spatial Index
+9. [V3-09](V3-09_isolated_local_llm_digest_and_classroom.md) — Isolated `:ai` 3B Local LLM (`llama.cpp` / `MNN-LLM`) Daily Digest, Action Items & Classroom Notes
+10. [V3-10](V3-10_material3_ui_overhaul_and_v3_verification.md) — Full Material 3 UI Overhaul & V3 End-to-End Verification Harness
 
 ---
 

@@ -50,7 +50,17 @@
 | **`V2-10`** | V2 benchmarks, 16KB/security audit & on-device verification harness (`HOST_READY`, synthetic device checks passed, live KPIs `PENDING_DEVICE`) | `V2-03`, `V2-04`, `V2-06`, `V2-08`, `V2-09` | `scripts/verify_v2_device.sh`, `docs/V2_DEVICE_VERIFICATION.md` | Host CTest, JVM tests, `lintDebug`, `dexdump`, all-`.so` `llvm-readelf` `0x4000`, APK `< 20 MB`, and [device evidence](V2_DEVICE_VERIFICATION.md). |
 | **`V2-11`** | **P0** Guardian isolation and verification (`PARTIAL — SOAK BLOCKED`) | `V2-10` | Private AIDL, six guardian components, publication locks, ABI ZIP | Host checks passed. Binder lifecycle and device contention pending. No OEM bypass, stealth or forced boot recording. |
 
-## Phase 3: V3 — Full AI Pipeline & Zero-Knowledge Cold Vault *(Deferred)*
-* Implement `age` (X25519 + XChaCha20-Poly1305) daily cold archive + BIP-39 recovery + S3/WebDAV sync.
-* Implement `VoipAudioHook` (WeChat/QQ/TG capture) + `BluetoothSco`/BLE mic routing.
-* Implement `CAM++` speaker diarization, `CED/Zipformer` 527-class sleep/health radar, offline KWS, `sqlite-vec` semantic search, and isolated `:ai` `llama.cpp`/`MNN` 3B LLM daily digest.
+## Phase 3: V3 — Full AI Pipeline & Zero-Knowledge Cold Vault *(Queued — Work Orders Ready)*
+
+| ID | Task | Dependencies | Deliverables | Verification Criteria |
+| :--- | :--- | :--- | :--- | :--- |
+| **`V3-01`** | `age` (X25519) seekable cold archive, BIP-39 recovery & permanent offset index | `V2-11` | `ColdArchiveFormat.kt`, `ColdKeyCustody.kt`, SQLCipher v3 offset fields | BIP-39 derivation, byte-range single-segment decrypt, tamper rejection, Tier-1 zero private key persistence pass unit tests. |
+| **`V3-02`** | S3 & WebDAV cold backup sync (`ColdBackupPort`) & `HTTP Range` playback | `V3-01` | `ColdArchiveWorker.kt`, S3 SigV4/WebDAV clients, `EncryptedOpusPlayer` Range | MockWebServer SigV4/WebDAV upload + `HEAD` verify + failed upload retention + Range chunk playback tests pass; APK `< 20 MB`. |
+| **`V3-03`** | RFC 3161 TSA evidence anchoring, App Lock, disguise & duress wipe | `V3-01` | `EvidenceAnchorManager.kt`, `AppLockGate.kt`, `DuressWipeManager.kt` | DER `TimeStampReq` encoding/verify, biometric lock gate, decoy PIN full CE key/DB teardown tests pass. |
+| **`V3-04`** | LSPosed `VoipAudioHook` (WeChat/QQ/TG) & `IVoipStreamSink` IPC | `V2-11` | `IVoipStreamSink.aidl`, `VoipAudioHook.kt`, `EchoBridgeProvider`, `AudioArbitrator` | `VOIP_BYPASS` priority arbitration + UID package whitelist tests pass; `:xposed-module` classpath clean; `dexdump` retains hooks. |
+| **`V3-05`** | Bluetooth SCO/BLE mic routing & context-aware scene automation | `V2-11` | `BluetoothMicRouter.kt`, `SceneAutomationEngine.kt` | BT connect/detach `amb <-> bt` fallback & scene bitrate/sleep/privacy-mute policy unit tests pass. |
+| **`V3-06`** | `CAM++` speaker diarization & voiceprint enrollment (`:ai`) | `V2-11` | `SpeakerProfileStore.kt`, `ModelManager` `CAM++` pin, `:ai` embedding extractor | SQLCipher v2→v3 migration, cosine voiceprint matching, cluster mapping unit tests pass; weights external in `ce_files/models/`. |
+| **`V3-07`** | `CED / Zipformer` 527-class health radar & offline `KWS` inspiration capsule | `V3-05`, `V3-06` | `AudioHealthTagger.kt`, `HealthTelemetryStore.kt`, `KwsTriggerDetector.kt` | AudioSet snore/cough/apnea/dB aggregation & `KWS` `FLAG_INSPIRATION` + shred reset tests pass under charging/idle gates. |
+| **`V3-08`** | `sqlite-vec` hybrid semantic search & sound map spatial index | `V3-06` | `VectorSearchStore.kt`, `TextEmbeddingEngine.kt`, `HybridSearchEngine.kt` | `llvm-readelf -lW` `0x4000` on `sqlite-vec`; RRF `FTS5` + vector ranking & cascade shred tests pass (`< 150ms`). |
+| **`V3-09`** | Isolated `:ai` 3B local LLM (`llama.cpp`/`MNN-LLM`) digest, todos & classroom | `V3-08` | `LocalLlmEngine.kt`, `DailyDigestWorker.kt`, `DigestStore.kt`, Classroom mode | `llvm-readelf -lW` `0x4000`; `>= 8 GB` RAM + charging/idle gate tests; daily digest/todo & classroom outline parser tests pass. |
+| **`V3-10`** | Full Material 3 product UI overhaul & V3 end-to-end verification harness | `V3-01`..`V3-09` | M3 UI overhaul (`ui/`), `scripts/verify_v3_device.sh`, `docs/V3_DEVICE_VERIFICATION.md` | Unified M3 UI + real speaker bubbles + health/digest views; CTest, JVM, lint, all-`.so` `0x4000`, APK `< 20 MB` & device harness pass. |

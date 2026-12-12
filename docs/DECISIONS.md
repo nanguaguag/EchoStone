@@ -127,6 +127,20 @@ soak. Keep synthetic results separate from live measurements. A process snapshot
 establish power compliance over time. The host and device reports retain unobserved cases
 as pending. Only the debug variant exposes the probe, guarded by android.permission.DUMP.
 
+## ADR-019 — P0 `:guardian` process isolation, domestic ROM anti-kill, and self-only stealth (owner confirmed 2026-12-12)
+
+Supersedes the process-priority and self-microphone-indicator restrictions in ADR-017:
+1. Background capture, Telecom `InCallService`, Direct Boot, and `EchoBridgeProvider` run in
+   an isolated `:guardian` process while the UI remains a disposable manager in the main process,
+   communicating via `IGuardianControl` AIDL.
+2. Domestic ROM anti-kill (`OomAdjuster`, `ProcessManager` `SwipeUpClean`/`LockScreenClean`,
+   `Greeze`/`SmartPower`/`Millet`/`Hans`, and privileged `START_FOREGROUND_SERVICES_FROM_BACKGROUND`
+   boot recovery) is P0 mandatory for production `com.melonhu.echovault` builds.
+3. Self-only stealth mode may suppress EchoVault's own ongoing guardian notification and
+   status-bar microphone dot via `system_server` / `com.android.systemui` hooks when explicitly
+   enabled, without suppressing any third-party app's privacy indicators. Android emergency
+   calls, alarms, and visible user-confirmed SOS review remain untouched.
+
 ### ADR-019 implementation status · V2-11
 
 Delivered the app-private process boundary and local ABI packaging. The implementation
