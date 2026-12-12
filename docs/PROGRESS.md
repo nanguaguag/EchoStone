@@ -12,6 +12,15 @@
 
 ## Completed Milestones
 
+### `V1-12` Audit & Bugfix Pass (`2026-12-12`)
+
+* Preserved `com.echovault.xposed.**` in `xposed-module/consumer-rules.pro` (verified via `dexdump` that `SystemServerHook$init$1.afterHookedMethod` and `IpcBridgeClient` survive Debug R8 shrinking) and expanded `IpcBridgeClient` cold-boot retry backoff (`1, 2, 4, 8, 15, 30` s).
+* Fixed Ambient Guardian persistence/resume across app restarts and foreground launches (`RecordingStartPolicy.decideForegroundGuardianAction`, `DiagnosticsViewModel.reconcileArmedGuardianOnForeground`, `MainActivity` permission-gated toggle and resume, `EchoKeepAliveService` boot-prompt fallback and `ambientCaptureMutex` serialization, and `DiagnosticEvent` monotonic IDs).
+* Fixed `ForegroundPackageTracker` intra-app activity pause clearing and wired fresh context-anchor lookups on segment completion; clamped pre-roll `start_epoch_ms >= 0` in `audio_pipeline.cpp`; allowed `PRIVILEGED` `updated-system-app` path matching in `magisk-module/service.sh`.
+* `cmake -S native-audio-engine -B build-host -G Ninja && cmake --build build-host && ctest --test-dir build-host --output-on-failure --verbose` → `1/1` passed (`ECHOVAULT_HAS_OPUS=1`).
+* `JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10 ./gradlew :app:compileDebugKotlin :xposed-module:compileDebugKotlin :app:testDebugUnitTest --rerun :xposed-module:testDebugUnitTest --rerun :app:assembleDebug :app:lintDebug :app:packageMagiskModule :xposed-module:dependencies --configuration debugRuntimeClasspath --no-daemon` → `BUILD SUCCESSFUL`, app JVM tests `27/27`, xposed JVM tests `2/2`, lint `0` errors / `18` warnings, Magisk ZIP `4.2 MB`, `llvm-readelf -lW` `0x4000` on both ABIs.
+* `sh -n magisk-module/customize.sh && sh -n magisk-module/service.sh && sh -n magisk-module/uninstall.sh && bash -n scripts/verify_v1_device.sh` → exit `0`.
+
 ### `V1-12` (`2026-12-12`)
 
 * Finalized the Material 3 console with live DSP counters, indexed audio totals, recent masked metadata, the permission audit and deterministic native write/freeze checks. Added the device verifier and verification report.

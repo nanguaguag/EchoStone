@@ -19,6 +19,12 @@ internal enum class BootStartAction {
     PROMPT
 }
 
+internal enum class ForegroundGuardianAction {
+    NONE,
+    RESUME_SERVICE,
+    REQUEST_MIC_PERMISSION
+}
+
 internal object RecordingStartPolicy {
     private const val DE_PREFS_NAME = "echovault_de_boot_prefs"
     private const val KEY_GUARDIAN_ARMED = "guardian_armed"
@@ -28,8 +34,10 @@ internal object RecordingStartPolicy {
         context.createDeviceProtectedStorageContext()
             .getSharedPreferences(DE_PREFS_NAME, Context.MODE_PRIVATE)
             .getBoolean(KEY_GUARDIAN_ARMED, false)
+            .also(EchoRuntimeCoordinator::setGuardianArmed)
 
     fun setGuardianArmedInDePrefs(context: Context, armed: Boolean) {
+        EchoRuntimeCoordinator.setGuardianArmed(armed)
         context.createDeviceProtectedStorageContext()
             .getSharedPreferences(DE_PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
@@ -43,6 +51,16 @@ internal object RecordingStartPolicy {
             sdkInt >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> BootStartAction.PROMPT
             else -> BootStartAction.START
         }
+
+    fun decideForegroundGuardianAction(
+        guardianArmed: Boolean,
+        serviceRunning: Boolean,
+        hasMicPermission: Boolean
+    ): ForegroundGuardianAction = when {
+        !guardianArmed || serviceRunning -> ForegroundGuardianAction.NONE
+        hasMicPermission -> ForegroundGuardianAction.RESUME_SERVICE
+        else -> ForegroundGuardianAction.REQUEST_MIC_PERMISSION
+    }
 
     fun tryStartGuardianAfterBoot(context: Context): Boolean {
         val action = decideBootStartAction(
@@ -83,7 +101,7 @@ internal object RecordingStartPolicy {
     fun armingPendingIntent(context: Context): PendingIntent =
         PendingIntent.getActivity(context, 0, armingIntent(context), PendingIntent.FLAG_IMMUTABLE)
 
-    private fun postBootArmingPrompt(context: Context) {
+    fun postBootArmingPrompt(context: Context) {
         EchoVaultApp.ensureNotificationChannels(context)
         val notification = NotificationCompat.Builder(context, EchoVaultApp.CHANNEL_BOOT_PROMPT)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)

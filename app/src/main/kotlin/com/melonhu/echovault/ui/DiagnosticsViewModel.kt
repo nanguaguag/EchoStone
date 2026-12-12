@@ -18,6 +18,7 @@ import com.melonhu.echovault.audio.DiagnosticEvent
 import com.melonhu.echovault.audio.EchoRuntimeCoordinator
 import com.melonhu.echovault.audio.NativeCaptureMetrics
 import com.melonhu.echovault.audio.nativeengine.NativeAudioEngine
+import com.melonhu.echovault.boot.ForegroundGuardianAction
 import com.melonhu.echovault.boot.RecordingStartPolicy
 import com.melonhu.echovault.service.EchoKeepAliveService
 import com.melonhu.echovault.storage.SegmentRecord
@@ -33,6 +34,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -59,6 +61,7 @@ internal data class VaultSummary(
 )
 
 internal data class DiagnosticsUiState(
+    val guardianArmed: Boolean = false,
     val serviceRunning: Boolean = false,
     val activeMode: CaptureSourceMode = CaptureSourceMode.IDLE,
     val speakerAntiPollutionEnabled: Boolean = true,
@@ -97,9 +100,10 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
 
     private val runtime = combine(
         capture, EchoRuntimeCoordinator.captureMetrics,
-        EchoRuntimeCoordinator.bridgeApiVersion, EchoRuntimeCoordinator.events
-    ) { state, stats, bridge, events ->
-        state.copy(nativeMetrics = stats, bridgeApiVersion = bridge, events = events)
+        EchoRuntimeCoordinator.bridgeApiVersion, EchoRuntimeCoordinator.events,
+        EchoRuntimeCoordinator.guardianArmed
+    ) { state, stats, bridge, events, armed ->
+        state.copy(guardianArmed = armed, nativeMetrics = stats, bridgeApiVersion = bridge, events = events)
     }
 
     internal val uiState: StateFlow<DiagnosticsUiState> = combine(
@@ -110,6 +114,7 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
+            RecordingStartPolicy.isGuardianArmedInDePrefs(getApplication())
             EchoRuntimeCoordinator.events.map { events -> events.firstOrNull { it.source == "Storage" } }
                 .distinctUntilChanged().collect { refreshVault() }
         }
@@ -118,6 +123,7 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
     fun refreshDiagnostics() {
         viewModelScope.launch(Dispatchers.IO) {
             val context = getApplication<Application>()
+            RecordingStartPolicy.isGuardianArmedInDePrefs(context)
             val appFlags = context.applicationInfo.flags
             privilegeFlow.value = PrivilegeSnapshot(
                 recordAudioGranted = hasPermission(Manifest.permission.RECORD_AUDIO),
@@ -152,6 +158,37 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
             VaultSummary()
         } catch (_: IOException) {
             VaultSummary()
+        }
+    }
+
+    fun reconcileArmedGuardianOnForeground(
+        hasMicPermission: Boolean,
+        allowPermissionPrompt: Boolean,
+        onRequestMicPermission: () -> Unit
+    ) {
+        val ctx = getApplication<Application>()
+        viewModelScope.launch(Dispatchers.IO) {
+            val armed = RecordingStartPolicy.isGuardianArmedInDePrefs(ctx)
+            when (
+                RecordingStartPolicy.decideForegroundGuardianAction(
+                    guardianArmed = armed,
+                    serviceRunning = EchoRuntimeCoordinator.serviceRunning.value,
+                    hasMicPermission = hasMicPermission
+                )
+            ) {
+                ForegroundGuardianAction.RESUME_SERVICE -> {
+                    val started = RecordingStartPolicy.startGuardian(ctx)
+                    EchoRuntimeCoordinator.recordEvent(
+                        "UI", if (started) "Resumed armed Guardian" else "Guardian resume unavailable"
+                    )
+                }
+                ForegroundGuardianAction.REQUEST_MIC_PERMISSION -> {
+                    if (allowPermissionPrompt) {
+                        withContext(Dispatchers.Main) { onRequestMicPermission() }
+                    }
+                }
+                ForegroundGuardianAction.NONE -> Unit
+            }
         }
     }
 

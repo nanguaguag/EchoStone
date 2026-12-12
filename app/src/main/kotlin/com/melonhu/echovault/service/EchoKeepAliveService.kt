@@ -19,6 +19,7 @@ import com.melonhu.echovault.audio.CaptureResult
 import com.melonhu.echovault.audio.CaptureSourceMode
 import com.melonhu.echovault.audio.ContextAnchorProvider
 import com.melonhu.echovault.audio.EchoRuntimeCoordinator
+import com.melonhu.echovault.audio.ForegroundPackageTracker
 import com.melonhu.echovault.audio.MediaPollutionMonitor
 import com.melonhu.echovault.audio.MicConcurrencyMonitor
 import com.melonhu.echovault.audio.NativeCaptureSink
@@ -42,6 +43,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import java.util.concurrent.Executors
@@ -56,16 +58,21 @@ class EchoKeepAliveService : Service() {
     private var policyJob: Job? = null
     private var captureJob: Job? = null
     private var source: PcmCaptureSource? = null
+    private lateinit var foregroundTracker: ForegroundPackageTracker
 
     override fun onCreate() {
         super.onCreate()
         EchoVaultApp.ensureNotificationChannels(this)
         if (!RecordingStartPolicy.tryStartForeground(::promoteToForeground)) {
             EchoRuntimeCoordinator.recordEvent("Service", "Microphone foreground service unavailable")
+            if (RecordingStartPolicy.isGuardianArmedInDePrefs(this)) {
+                RecordingStartPolicy.postBootArmingPrompt(this)
+            }
             stopSelf()
             return
         }
 
+        foregroundTracker = ForegroundPackageTracker(this)
         val activeMode = EchoRuntimeCoordinator.arbitrator.activeMode
         val microphone = AndroidMicCaptureSource.ambient(this)
         source = microphone
@@ -121,7 +128,7 @@ class EchoKeepAliveService : Service() {
         try {
             coroutineScope {
                 launch { MicConcurrencyMonitor(audio, handler, arbitrator).monitor() }
-                launch { MediaPollutionMonitor(this@EchoKeepAliveService, audio, handler, arbitrator).monitor() }
+                launch { MediaPollutionMonitor(this@EchoKeepAliveService, audio, handler, arbitrator, foregroundTracker).monitor() }
             }
         } catch (_: SecurityException) {
             EchoRuntimeCoordinator.recordEvent("Policy", "Audio policy monitoring unavailable")
@@ -131,51 +138,54 @@ class EchoKeepAliveService : Service() {
         Unit
     }
 
-    private suspend fun captureAmbient(microphone: PcmCaptureSource) {
-        val storage = StorageTierManager.create(this)
-        val contextAnchors = ContextAnchorProvider(this) { EchoRuntimeCoordinator.foregroundPackage.value }
-        val loop = PcmCaptureLoop(SAMPLE_RATE_HZ, CHANNELS)
-        val ambientMode = CaptureSourceMode.AMBIENT_GUARDIAN
-        val activeMode = EchoRuntimeCoordinator.arbitrator.activeMode
-        val coroutine = currentCoroutineContext()
-        val loaded = NativeAudioEngine.ensureLoaded()
-        val pinned = loaded && NativeAudioEngine.nativePinToLittleCores()
-        EchoRuntimeCoordinator.setNativeStatus(loaded, pinned)
-        if (!loaded) {
-            EchoRuntimeCoordinator.recordEvent("Native", "Audio engine unavailable")
-            return
-        }
-        var retryMs = 1000L
-        while (coroutine.isActive) {
-            activeMode.first { it == ambientMode }
-            val result = try {
-                SegmentIndex.open(this, storage).use { index ->
-                    val paths = storage.ensureActiveTierDirectories()
-                    val publisher = SegmentPublisher(storage, paths, index, SOURCE_TAG)
-                    val sink = NativeCaptureSink.open(SAMPLE_RATE_HZ, CHANNELS, SOURCE_TAG, publisher, contextAnchors)
-                    sink?.use {
-                        loop.capture(
-                            microphone, it,
-                            shouldCapture = {
-                                coroutine.isActive && activeMode.value == ambientMode &&
-                                    storage.currentTier() == paths.tier
-                            },
-                            onMicrophoneOpen = EchoRuntimeCoordinator::setAmbientMicOpen
-                        )
-                    } ?: CaptureResult.PROCESS_FAILED
+    private suspend fun captureAmbient(microphone: PcmCaptureSource) =
+        EchoRuntimeCoordinator.ambientCaptureMutex.withLock {
+            val storage = StorageTierManager.create(this)
+            val contextAnchors = ContextAnchorProvider(this) {
+                foregroundTracker.current().also(EchoRuntimeCoordinator::setForegroundPackage)
+            }
+            val loop = PcmCaptureLoop(SAMPLE_RATE_HZ, CHANNELS)
+            val ambientMode = CaptureSourceMode.AMBIENT_GUARDIAN
+            val activeMode = EchoRuntimeCoordinator.arbitrator.activeMode
+            val coroutine = currentCoroutineContext()
+            val loaded = NativeAudioEngine.ensureLoaded()
+            val pinned = loaded && NativeAudioEngine.nativePinToLittleCores()
+            EchoRuntimeCoordinator.setNativeStatus(loaded, pinned)
+            if (!loaded) {
+                EchoRuntimeCoordinator.recordEvent("Native", "Audio engine unavailable")
+                return@withLock
+            }
+            var retryMs = 1000L
+            while (coroutine.isActive) {
+                activeMode.first { it == ambientMode }
+                val result = try {
+                    SegmentIndex.open(this, storage).use { index ->
+                        val paths = storage.ensureActiveTierDirectories()
+                        val publisher = SegmentPublisher(storage, paths, index, SOURCE_TAG)
+                        val sink = NativeCaptureSink.open(SAMPLE_RATE_HZ, CHANNELS, SOURCE_TAG, publisher, contextAnchors)
+                        sink?.use {
+                            loop.capture(
+                                microphone, it,
+                                shouldCapture = {
+                                    coroutine.isActive && activeMode.value == ambientMode &&
+                                        storage.currentTier() == paths.tier
+                                },
+                                onMicrophoneOpen = EchoRuntimeCoordinator::setAmbientMicOpen
+                            )
+                        } ?: CaptureResult.PROCESS_FAILED
+                    }
+                } catch (_: IOException) {
+                    CaptureResult.PROCESS_FAILED
                 }
-            } catch (_: IOException) {
-                CaptureResult.PROCESS_FAILED
-            }
-            if (result == CaptureResult.YIELDED) {
-                retryMs = 1000L
-            } else {
-                EchoRuntimeCoordinator.recordEvent("Capture", "Ambient capture retry (${result.name})")
-                withTimeoutOrNull(retryMs) { activeMode.first { it != ambientMode } }
-                retryMs = (retryMs * 2).coerceAtMost(30000L)
+                if (result == CaptureResult.YIELDED) {
+                    retryMs = 1000L
+                } else {
+                    EchoRuntimeCoordinator.recordEvent("Capture", "Ambient capture retry (${result.name})")
+                    withTimeoutOrNull(retryMs) { activeMode.first { it != ambientMode } }
+                    retryMs = (retryMs * 2).coerceAtMost(30000L)
+                }
             }
         }
-    }
 
     private fun promoteToForeground() {
         val notification = buildForegroundNotification()

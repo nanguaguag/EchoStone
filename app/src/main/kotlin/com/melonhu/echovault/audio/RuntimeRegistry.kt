@@ -4,14 +4,17 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.concurrent.atomic.AtomicLong
 
 data class DiagnosticEvent(
     val timestampText: String,
     val source: String,
-    val message: String
+    val message: String,
+    val id: Long = 0L
 )
 
 internal data class NativeCaptureMetrics(
@@ -39,8 +42,13 @@ internal object EchoRuntimeCoordinator {
     private const val MAX_EVENTS = 50
     private val timeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss")
         .withZone(ZoneId.systemDefault())
+    private val nextEventId = AtomicLong(1L)
 
     val arbitrator = AudioArbitrator()
+    val ambientCaptureMutex = Mutex()
+
+    private val _guardianArmed = MutableStateFlow(false)
+    val guardianArmed: StateFlow<Boolean> = _guardianArmed.asStateFlow()
 
     private val _serviceRunning = MutableStateFlow(false)
     val serviceRunning: StateFlow<Boolean> = _serviceRunning.asStateFlow()
@@ -67,6 +75,10 @@ internal object EchoRuntimeCoordinator {
 
     private val _events = MutableStateFlow<List<DiagnosticEvent>>(emptyList())
     val events: StateFlow<List<DiagnosticEvent>> = _events.asStateFlow()
+
+    fun setGuardianArmed(armed: Boolean) {
+        _guardianArmed.value = armed
+    }
 
     fun setServiceRunning(running: Boolean) {
         _serviceRunning.value = running
@@ -102,7 +114,7 @@ internal object EchoRuntimeCoordinator {
 
     fun recordEvent(source: String, message: String) {
         val nowText = timeFormatter.format(Instant.now())
-        val entry = DiagnosticEvent(nowText, source, message)
+        val entry = DiagnosticEvent(nowText, source, message, id = nextEventId.getAndIncrement())
         _events.update { current -> (listOf(entry) + current).take(MAX_EVENTS) }
     }
 }

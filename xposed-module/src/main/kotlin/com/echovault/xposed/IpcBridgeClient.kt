@@ -13,13 +13,13 @@ internal object IpcBridgeClient {
     private const val AUTHORITY = "com.melonhu.echovault.bridge"
     private const val METHOD_ACQUIRE_SYSTEM_BRIDGE = "acquire_system_bridge"
     private const val EXTRA_BINDER = "binder"
-    private const val MAX_ATTEMPTS = 3
+    private val retryDelaysSeconds = longArrayOf(1L, 2L, 4L, 8L, 15L, 30L)
     private val worker = Executors.newSingleThreadScheduledExecutor { task ->
         Thread(task, "EchoVault-Xposed-Bridge").apply { isDaemon = true }
     }
 
     fun sendHeartbeatAsync(apiVersion: Int, context: () -> Context?) {
-        sendHeartbeatAsync(worker) { sendHeartbeat(apiVersion, context, attempt = 1) }
+        sendHeartbeatAsync(worker) { sendHeartbeat(apiVersion, context, attempt = 0) }
     }
 
     private fun sendHeartbeat(apiVersion: Int, context: () -> Context?, attempt: Int) {
@@ -33,9 +33,8 @@ internal object IpcBridgeClient {
         } catch (_: Exception) {
             // The provider can be unavailable while Android is still starting services.
         }
-        if (attempt < MAX_ATTEMPTS) {
-            worker.schedule({ sendHeartbeat(apiVersion, context, attempt + 1) }, 1, TimeUnit.SECONDS)
-        }
+        val delaySeconds = nextRetryDelaySeconds(attempt, retryDelaysSeconds) ?: return
+        worker.schedule({ sendHeartbeat(apiVersion, context, attempt + 1) }, delaySeconds, TimeUnit.SECONDS)
     }
 
     private fun acquireBridge(context: Context): ISystemBridge? {
@@ -44,6 +43,9 @@ internal object IpcBridgeClient {
         return ISystemBridge.Stub.asInterface(reply?.getBinder(EXTRA_BINDER))
     }
 }
+
+internal fun nextRetryDelaySeconds(attempt: Int, schedule: LongArray): Long? =
+    schedule.getOrNull(attempt)
 
 internal fun sendHeartbeatAsync(executor: Executor, send: () -> Unit) {
     executor.execute(send)

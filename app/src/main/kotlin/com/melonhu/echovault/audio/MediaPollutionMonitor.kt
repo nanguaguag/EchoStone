@@ -8,6 +8,7 @@ import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.AudioPlaybackConfiguration
+import android.os.Build
 import android.os.Handler
 import android.os.Process
 import com.melonhu.echovault.storage.StorageTier
@@ -21,9 +22,9 @@ internal class MediaPollutionMonitor(
     context: Context,
     private val audio: AudioManager,
     private val handler: Handler,
-    private val arbitrator: AudioArbitrator
+    private val arbitrator: AudioArbitrator,
+    private val foreground: ForegroundPackageTracker = ForegroundPackageTracker(context)
 ) {
-    private val foreground = ForegroundPackageTracker(context)
 
     suspend fun monitor() {
         val changed = Channel<Unit>(Channel.CONFLATED)
@@ -71,9 +72,8 @@ internal class MediaPollutionMonitor(
         AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
         AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
         AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
-        AudioDeviceInfo.TYPE_BLE_HEADSET,
         AudioDeviceInfo.TYPE_USB_HEADSET -> true
-        else -> false
+        else -> Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && type == AudioDeviceInfo.TYPE_BLE_HEADSET
     }
 
     companion object {
@@ -89,21 +89,42 @@ private val meetingPackages = setOf(
 internal fun shouldSuppressForSpeakerMedia(musicActive: Boolean, hasHeadsetOutput: Boolean, foregroundPkg: String?) =
     musicActive && !hasHeadsetOutput && foregroundPkg !in meetingPackages
 
+internal data class ForegroundActivityState(
+    val packageName: String? = null,
+    val className: String? = null
+)
+
+internal fun reduceForegroundActivity(
+    state: ForegroundActivityState,
+    eventType: Int,
+    packageName: String?,
+    className: String?
+): ForegroundActivityState = when (eventType) {
+    UsageEvents.Event.ACTIVITY_RESUMED -> ForegroundActivityState(packageName, className)
+    UsageEvents.Event.ACTIVITY_PAUSED -> {
+        val matchesCurrent = packageName == state.packageName &&
+            (state.className == null || className == null || className == state.className)
+        if (matchesCurrent) ForegroundActivityState() else state
+    }
+    else -> state
+}
+
 /** Usage access is optional. Unknown foreground apps follow the conservative speaker policy. */
-private class ForegroundPackageTracker(context: Context) {
+internal class ForegroundPackageTracker(context: Context) {
     private val storage = StorageTierManager.create(context)
     private val usage = context.getSystemService(UsageStatsManager::class.java)
     private val appOps = context.getSystemService(AppOpsManager::class.java)
     private val appPackage = context.packageName
     private var lastQueryMs = 0L
-    private var foreground: String? = null
+    private var state = ForegroundActivityState()
 
+    @Synchronized
     fun current(): String? {
         if (storage.currentTier() != StorageTier.CE_HOT_VAULT ||
             appOps?.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), appPackage) !=
             AppOpsManager.MODE_ALLOWED
         ) {
-            foreground = null
+            state = ForegroundActivityState()
             lastQueryMs = 0L
             return null
         }
@@ -114,13 +135,10 @@ private class ForegroundPackageTracker(context: Context) {
             val events = usage?.queryEvents(from, now) ?: return null
             val event = UsageEvents.Event()
             while (events.getNextEvent(event)) {
-                if (event.eventType == UsageEvents.Event.ACTIVITY_RESUMED) foreground = event.packageName
-                if (event.eventType == UsageEvents.Event.ACTIVITY_PAUSED && event.packageName == foreground) {
-                    foreground = null
-                }
+                state = reduceForegroundActivity(state, event.eventType, event.packageName, event.className)
             }
             lastQueryMs = now
-            foreground
+            state.packageName
         } catch (_: SecurityException) {
             null
         }

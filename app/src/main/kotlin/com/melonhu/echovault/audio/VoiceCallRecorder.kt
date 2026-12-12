@@ -102,7 +102,8 @@ internal class VoiceCallRecorder(private val context: Context) {
     private suspend fun record(target: CallCaptureTarget) {
         val job = currentCoroutineContext()
         val storage = StorageTierManager.create(context)
-        val anchors = ContextAnchorProvider(context) { EchoRuntimeCoordinator.foregroundPackage.value }
+        val foregroundTracker = ForegroundPackageTracker(context)
+        val anchors = ContextAnchorProvider(context) { foregroundTracker.current() }
         val active = { job.isActive && targets.value === target }
         if (!NativeAudioEngine.ensureLoaded()) {
             EchoRuntimeCoordinator.recordEvent("InCall", "Audio engine unavailable")

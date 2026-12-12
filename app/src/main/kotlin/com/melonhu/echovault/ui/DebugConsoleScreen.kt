@@ -77,7 +77,7 @@ internal fun DebugConsoleScreen(
             item { PrivilegeAudit(state, onRequestPermissions, onOpenUsageAccess) }
             if (state.events.isNotEmpty()) {
                 item { Text("Runtime events", style = MaterialTheme.typography.titleMedium) }
-                items(state.events) { event ->
+                items(state.events, key = { it.id }) { event ->
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                         shape = MaterialTheme.shapes.small,
@@ -116,10 +116,10 @@ private fun CaptureControls(
             ) {
                 Column(Modifier.weight(1f)) {
                     Text("Ambient Guardian", style = MaterialTheme.typography.titleMedium)
-                    Text(modeLabel(state.activeMode), style = MaterialTheme.typography.headlineSmall)
+                    Text(guardianStatusLabel(state), style = MaterialTheme.typography.headlineSmall)
                 }
                 Switch(
-                    checked = state.serviceRunning,
+                    checked = state.serviceRunning || state.guardianArmed,
                     onCheckedChange = onToggleGuardian,
                     modifier = Modifier.semantics { contentDescription = "Ambient Guardian" }
                 )
@@ -270,6 +270,13 @@ private fun durationLabel(milliseconds: Long): String {
         seconds > 0 -> "${seconds}s"
         else -> "${milliseconds}ms"
     }
+}
+
+private fun guardianStatusLabel(state: DiagnosticsUiState): String = when {
+    state.serviceRunning -> modeLabel(state.activeMode)
+    state.guardianArmed && !state.privileges.recordAudioGranted -> "Armed · Microphone required"
+    state.guardianArmed -> "Armed · Service stopped"
+    else -> modeLabel(state.activeMode)
 }
 
 private fun modeLabel(mode: CaptureSourceMode): String = when (mode) {

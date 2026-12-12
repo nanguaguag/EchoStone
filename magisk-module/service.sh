@@ -17,7 +17,9 @@ command -v dumpsys >/dev/null 2>&1 || exit 0
 
   [ -f "$ev_module_dir/enable-doze-helper" ] || exit 0
   [ ! -f "$ev_module_dir/disable" ] && [ ! -f "$ev_module_dir/remove" ] || exit 0
-  pm path "$ev_package" 2>/dev/null | grep -q '^package:/system/priv-app/' || exit 0
+  if ! pm path "$ev_package" 2>/dev/null | grep -q '^package:/system/priv-app/'; then
+    dumpsys package "$ev_package" 2>/dev/null | grep -Eq '(privateFlags|privatePkgFlags)=\[[^]]*PRIVILEGED' || exit 0
+  fi
 
   ev_whitelist=$(dumpsys deviceidle whitelist 2>/dev/null) || exit 0
   if printf '%s\n' "$ev_whitelist" | grep -Fq ",$ev_package,"; then

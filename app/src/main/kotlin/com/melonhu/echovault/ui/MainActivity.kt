@@ -20,6 +20,7 @@ open class MainActivity : ComponentActivity() {
 
     protected open val armOnLaunch: Boolean = false
     private var handledArmRequest = false
+    private var handledAutoPermissionPrompt = false
     private var awaitingArmPermission = false
 
     private val viewModel: DiagnosticsViewModel by viewModels()
@@ -37,6 +38,7 @@ open class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         handledArmRequest = savedInstanceState?.getBoolean("handledArmRequest") ?: false
+        handledAutoPermissionPrompt = savedInstanceState?.getBoolean("handledAutoPermissionPrompt") ?: false
         awaitingArmPermission = savedInstanceState?.getBoolean("awaitingArmPermission") ?: false
         enableEdgeToEdge()
 
@@ -45,7 +47,7 @@ open class MainActivity : ComponentActivity() {
                 val state by viewModel.uiState.collectAsStateWithLifecycle()
                 DebugConsoleScreen(
                     state = state,
-                    onToggleGuardian = viewModel::setGuardianEnabled,
+                    onToggleGuardian = ::handleGuardianToggle,
                     onToggleSpeakerAntiPollution = viewModel::setSpeakerAntiPollution,
                     onRunNativeSmoke = viewModel::runNativeSmokeCheck,
                     onRunRamFreeze = viewModel::runRamFreezeCheck,
@@ -60,6 +62,16 @@ open class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         viewModel.refreshDiagnostics()
+        if (!armOnLaunch && !awaitingArmPermission) {
+            viewModel.reconcileArmedGuardianOnForeground(
+                hasMicPermission = hasMicrophonePermission(),
+                allowPermissionPrompt = !handledAutoPermissionPrompt
+            ) {
+                handledAutoPermissionPrompt = true
+                awaitingArmPermission = true
+                requestRequiredPermissions()
+            }
+        }
     }
 
     override fun onPostResume() {
@@ -77,7 +89,18 @@ open class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putBoolean("handledArmRequest", handledArmRequest)
+        outState.putBoolean("handledAutoPermissionPrompt", handledAutoPermissionPrompt)
         outState.putBoolean("awaitingArmPermission", awaitingArmPermission)
+    }
+
+    private fun handleGuardianToggle(enabled: Boolean) {
+        if (!enabled || hasMicrophonePermission()) {
+            awaitingArmPermission = false
+            viewModel.setGuardianEnabled(enabled)
+        } else {
+            awaitingArmPermission = true
+            requestRequiredPermissions()
+        }
     }
 
     private fun hasMicrophonePermission(): Boolean =

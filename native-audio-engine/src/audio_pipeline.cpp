@@ -139,7 +139,7 @@ bool AudioPipeline::process_single_frame(std::span<int16_t> frame_pcm,
     if (!recording) {
         const auto preroll = ring_buffer_.read_chronological(pre_roll_scratch_);
         const auto frames = static_cast<int64_t>(preroll / frame_sample_count_);
-        auto epoch_ms = frame_epoch_ms - frames * config_.frame_ms;
+        auto epoch_ms = std::max<int64_t>(0, frame_epoch_ms - frames * config_.frame_ms);
         for (std::size_t pos = 0; pos < preroll; pos += frame_sample_count_) {
             const auto pre_frame = std::span<const int16_t>(pre_roll_scratch_).subspan(pos, frame_sample_count_);
             ok = encode_and_mux_frame(pre_frame, epoch_ms) && ok;

@@ -255,6 +255,14 @@ void test_three_second_ring_and_pipeline_preroll() {
              "Exactly 150 pre-roll frames plus the onset are encoded");
     EV_CHECK(stats.active_segment_start_ms == 2000, "Segment starts three seconds before the partial-frame onset");
     EV_CHECK(allocation_count == 0, "Pre-roll, split frames and encoding make no C++ heap allocations");
+
+    echovault::AudioPipeline epoch_zero_pipeline;
+    EV_CHECK(epoch_zero_pipeline.init({}), "Epoch-zero pipeline initializes");
+    std::vector<int16_t> short_silence(16000);
+    EV_CHECK(epoch_zero_pipeline.process_pcm(short_silence, 0) == 0, "Epoch-zero silence processes");
+    EV_CHECK(epoch_zero_pipeline.process_pcm(speech, 1000) == 0, "Epoch-zero onset processes");
+    EV_CHECK(epoch_zero_pipeline.stats().active_segment_start_ms == 0,
+             "Pre-roll epoch clamps at zero near Unix epoch start");
 }
 
 void test_pipeline_burst_and_preroll_encoding() {

@@ -1,10 +1,13 @@
 package com.melonhu.echovault
 
+import android.app.usage.UsageEvents
 import com.melonhu.echovault.audio.ArbitrationSignals
 import com.melonhu.echovault.audio.AudioArbitrator
 import com.melonhu.echovault.audio.CaptureSourceMode
+import com.melonhu.echovault.audio.ForegroundActivityState
 import com.melonhu.echovault.audio.applyMicBackoff
 import com.melonhu.echovault.audio.hasExternalRecording
+import com.melonhu.echovault.audio.reduceForegroundActivity
 import com.melonhu.echovault.audio.shouldSuppressForSpeakerMedia
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -111,5 +114,20 @@ class AudioArbitratorTest {
         assertTrue(shouldSuppressForSpeakerMedia(true, false, "com.ss.android.ugc.aweme"))
         assertTrue(shouldSuppressForSpeakerMedia(true, false, "tv.danmaku.bili"))
         assertTrue(shouldSuppressForSpeakerMedia(true, false, null))
+    }
+
+    @Test
+    fun `intra-app activity transitions preserve foreground meeting package`() {
+        var state = ForegroundActivityState()
+        state = reduceForegroundActivity(state, UsageEvents.Event.ACTIVITY_RESUMED, "com.tencent.wemeet.app", "Main")
+        state = reduceForegroundActivity(state, UsageEvents.Event.ACTIVITY_RESUMED, "com.tencent.wemeet.app", "Meeting")
+        state = reduceForegroundActivity(state, UsageEvents.Event.ACTIVITY_PAUSED, "com.tencent.wemeet.app", "Main")
+        assertEquals("com.tencent.wemeet.app", state.packageName)
+
+        state = reduceForegroundActivity(state, UsageEvents.Event.ACTIVITY_PAUSED, "com.ss.android.ugc.aweme", "Feed")
+        assertEquals("com.tencent.wemeet.app", state.packageName)
+
+        state = reduceForegroundActivity(state, UsageEvents.Event.ACTIVITY_PAUSED, "com.tencent.wemeet.app", "Meeting")
+        assertEquals(null, state.packageName)
     }
 }
