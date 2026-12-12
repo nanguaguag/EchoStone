@@ -50,11 +50,11 @@
 | **`V2-10`** | V2 benchmarks, 16KB/security audit & on-device verification harness (`HOST_READY`, synthetic device checks passed, live KPIs `PENDING_DEVICE`) | `V2-03`, `V2-04`, `V2-06`, `V2-08`, `V2-09` | `scripts/verify_v2_device.sh`, `docs/V2_DEVICE_VERIFICATION.md` | Host CTest, JVM tests, `lintDebug`, `dexdump`, all-`.so` `llvm-readelf` `0x4000`, APK `< 20 MB`, and [device evidence](V2_DEVICE_VERIFICATION.md). |
 | **`V2-11`** | **P0** Guardian isolation and verification (`PARTIAL — SOAK BLOCKED`) | `V2-10` | Private AIDL, six guardian components, publication locks, ABI ZIP | Host checks passed. Binder lifecycle and device contention pending. No OEM bypass, stealth or forced boot recording. |
 
-## Phase 3: V3 — Full AI Pipeline & Zero-Knowledge Cold Vault *(Queued — Work Orders Ready)*
+## Phase 3: V3 — Full AI Pipeline & Zero-Knowledge Cold Vault *(EchoDebug development)*
 
 | ID | Task | Dependencies | Deliverables | Verification Criteria |
 | :--- | :--- | :--- | :--- | :--- |
-| **`V3-01`** | `age` (X25519) seekable cold archive, BIP-39 recovery & permanent offset index | `V2-11` | `ColdArchiveFormat.kt`, `ColdKeyCustody.kt`, SQLCipher v3 offset fields | BIP-39 derivation, byte-range single-segment decrypt, tamper rejection, Tier-1 zero private key persistence pass unit tests. |
+| **`V3-01`** | `age` (X25519) seekable cold archive, BIP-39 recovery & permanent offset index (`DONE`) | `V2-11` | `ColdArchiveFormat.kt`, `ColdKeyCustody.kt`, SQLCipher v3 offset fields | BIP-39 derivation, byte-range single-segment decrypt, tamper rejection, Tier-1 zero private key persistence pass unit tests. |
 | **`V3-02`** | S3 & WebDAV cold backup sync (`ColdBackupPort`) & `HTTP Range` playback | `V3-01` | `ColdArchiveWorker.kt`, S3 SigV4/WebDAV clients, `EncryptedOpusPlayer` Range | MockWebServer SigV4/WebDAV upload + `HEAD` verify + failed upload retention + Range chunk playback tests pass; APK `< 20 MB`. |
 | **`V3-03`** | RFC 3161 TSA evidence anchoring, App Lock, disguise & duress wipe | `V3-01` | `EvidenceAnchorManager.kt`, `AppLockGate.kt`, `DuressWipeManager.kt` | DER `TimeStampReq` encoding/verify, biometric lock gate, decoy PIN full CE key/DB teardown tests pass. |
 | **`V3-04`** | LSPosed `VoipAudioHook` (WeChat/QQ/TG) & `IVoipStreamSink` IPC | `V2-11` | `IVoipStreamSink.aidl`, `VoipAudioHook.kt`, `EchoBridgeProvider`, `AudioArbitrator` | `VOIP_BYPASS` priority arbitration + UID package whitelist tests pass; `:xposed-module` classpath clean; `dexdump` retains hooks. |

@@ -140,3 +140,16 @@ Supersedes the process-priority and self-microphone-indicator restrictions in AD
    status-bar microphone dot via `system_server` / `com.android.systemui` hooks when explicitly
    enabled, without suppressing any third-party app's privacy indicators. Android emergency
    calls, alarms, and visible user-confirmed SOS review remain untouched.
+
+## ADR-020 — V3-01 local archive and recovery
+
+Use a versioned EVCOLD01 container with independent ChaCha20-Poly1305 blocks and ephemeral
+X25519. The companion Node reader supplies interoperability. Standard age readers cannot
+open this container. Bouncy Castle lightweight primitives run without registering a provider.
+The catalog pins the Maven Central jar and preBuild verifies its SHA-256.
+
+Keep only the recipient in CE by default. Explicit escrow uses per-operation authenticated
+hardware Android Keystore AES-GCM. Recovery words remain essential if the hardware key is
+invalidated. This format reveals the recipient, record UUIDs, lengths and order. Anyone
+with the recipient can construct a fresh archive. Trust the local SQLCipher manifest for
+object identity. Independent recovery requires a trusted copy of the archive digest.

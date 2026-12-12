@@ -1,6 +1,6 @@
 package com.melonhu.echovault
 
-import com.melonhu.echovault.storage.RetentionCleanerWorker
+import com.melonhu.echovault.storage.RetentionCleaner
 import com.melonhu.echovault.storage.StorageTier
 import com.melonhu.echovault.storage.StorageTierManager
 import org.junit.Assert.assertEquals
@@ -84,7 +84,7 @@ class StorageTierPolicyTest {
     }
 
     @Test
-    fun `retention cleaner deletes files older than 30 days and keeps recent files`() {
+    fun `retention never deletes unindexed files by age`() {
         val tempRoot = Files.createTempDirectory("ev-retention-test").toFile()
         try {
             val dayDir = File(tempRoot, "2026-11-01").apply { mkdirs() }
@@ -96,9 +96,9 @@ class StorageTierPolicyTest {
             oldFile.setLastModified(nowMs - maxAgeMs - 5_000L)
             newFile.setLastModified(nowMs - 1_000L)
 
-            val deleted = RetentionCleanerWorker.pruneExpiredAudioFiles(tempRoot, nowMs, maxAgeMs)
-            assertEquals(1, deleted)
-            assertFalse(oldFile.exists())
+            val storage = StorageTierManager(tempRoot, { tempRoot }, { true })
+            RetentionCleaner(tempRoot, InMemorySegmentStore(), storage) { nowMs }.prune()
+            assertTrue(oldFile.exists())
             assertTrue(newFile.exists())
         } finally {
             tempRoot.deleteRecursively()

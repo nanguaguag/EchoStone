@@ -122,7 +122,20 @@ val verifySherpa by tasks.registering {
     }
 }
 
+val cryptoJar by configurations.creating
+val expectedCryptoDigest = libs.versions.bcDigest.get()
+val verifyCrypto by tasks.registering {
+    inputs.files(cryptoJar)
+    doLast {
+        val digest = MessageDigest.getInstance("SHA-256").digest(cryptoJar.singleFile.readBytes())
+        check(digest.joinToString("") { "%02x".format(it) } == expectedCryptoDigest)
+    }
+}
+tasks.named("preBuild").configure { dependsOn(verifyCrypto) }
+
 dependencies {
+    cryptoJar(libs.bc)
+    implementation(libs.bc)
     implementation(files(sherpaAar).builtBy(verifySherpa))
     implementation(project(":xposed-module"))
     implementation(libs.sqlcipher)

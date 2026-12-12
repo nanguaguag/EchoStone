@@ -9,3 +9,7 @@
 # LSPosed supplies the compile-only Xposed API in its hooked processes.
 -dontwarn de.robv.android.xposed.**
 -keep class com.k2fsa.sherpa.onnx.** { *; }
+# Keep the recovery API available in shrunk builds before the settings UI is connected.
+-keep class com.melonhu.echovault.crypto.ColdKeyCustody { *; }
+-keep class com.melonhu.echovault.crypto.ColdArchiveFormat { *; }
+-keep class com.melonhu.echovault.storage.ColdArchiveStager { *; }

@@ -156,11 +156,16 @@ internal class InMemorySegmentStore : SegmentStore {
     override fun pathsInTier(tier: StorageTier): Set<String> =
         records.values.filter { it.storageTier == tier }.map { it.relativePath }.toSet()
 
-    override fun deleteIfExpired(id: Long, cutoffMs: Long, preparePayload: () -> Unit): Boolean {
+    val verified = mutableSetOf<String>()
+    private val evicted = mutableSetOf<String>()
+    override fun isEvicted(uuid: String) = uuid in evicted
+
+    override fun evictIfVerified(id: Long, cutoffMs: Long, preparePayload: () -> Unit): Boolean {
         val record = queryExpired(cutoffMs).firstOrNull { it.id == id } ?: return false
+        if (record.segmentUuid !in verified || isEvicted(record.segmentUuid)) return false
         preparePayload()
         if (rejectAfterPayloadPrepare) throw IOException("Simulated rollback")
-        records.remove(record.segmentUuid)
+        evicted.add(record.segmentUuid)
         return true
     }
 

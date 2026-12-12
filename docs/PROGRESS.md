@@ -4,6 +4,31 @@
 
 ## Current Status
 
+### V3-01 · 2026-12-12 · DONE on feat/v3-ai-and-cold-vault from c2cc264
+
+EVCOLD01, BIP-39, opt-in hardware escrow API, SQLCipher v3, permanent offset and retention
+checks. Host SQLite replayed the migration with populated FTS. Node independently decrypted
+a Kotlin archive. The first compile caught a duplicate worker and mixed array type, fixed
+before the final run. No device access. Next focus V3-02. V2-11 remains PARTIAL.
+
+```bash
+cmake -S native-audio-engine -B build-host -G Ninja && cmake --build build-host && ctest --test-dir build-host --output-on-failure --verbose
+sh -n magisk-module/customize.sh && sh -n magisk-module/service.sh && sh -n magisk-module/uninstall.sh
+export JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10; export PATH="$JAVA_HOME/bin:$PATH"; ./gradlew :xposed-module:compileDebugKotlin :xposed-module:testDebugUnitTest --rerun :app:testDebugUnitTest --rerun :app:lintDebug :app:assembleDebug :xposed-module:dependencies --configuration debugRuntimeClasspath --no-daemon
+python3 scripts/verify_v2_apks.py
+```
+
+Host and syntax exit 0 (0.307 s combined), CTest 1/1 in 0.08 s with Opus.
+Gradle BUILD SUCCESSFUL in 1m, app 53/53, Xposed 6/6. Lint 0 errors / 27 warnings.
+Kotlin metadata warnings persist. Runtime stdlib 2.3.0 and annotations 13.0 only.
+APK audit 1.335 s PASS EchoDebug arm64-v8a 18039183 bytes, x86_64 19851837 bytes,
+six ELF per ABI all LOAD 0x4000. Signature, ZIP, identity, bridge and dexdump including
+VoipAudioHook (stub), SystemServerHook callbacks and IpcBridgeClient passed.
+PENDING_DEVICE for biometric escrow, real SQLCipher upgrade and process contention.
+PENDING_PRIV_DEVICE for existing system hooks. No automatic upload or UI in this ticket.
+
+## Previous main handoff
+
 * Merged `feat/v2-memory-and-sos` (`V2-00`–`V2-11` partial + V2 audit bugfixes + `V3-01`–`V3-10` workorders) into `main` per owner instruction; switched target device to privileged `com.melonhu.echovault` (`:guardian` process isolation active, visible FGS notification/mic dot & OS task-kill rules intact).
 * Next focus is verifying privileged `com.melonhu.echovault` post-reboot Direct Boot, `:guardian` IPC, V1->V2 DB migration, and live V2 KPIs on device.
 

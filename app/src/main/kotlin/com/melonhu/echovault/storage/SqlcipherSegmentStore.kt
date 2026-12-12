@@ -1,6 +1,7 @@
 package com.melonhu.echovault.storage
 
 import android.content.ContentValues
+import com.melonhu.echovault.crypto.ColdArchiveFormat
 import android.content.Context
 import android.database.DatabaseUtils
 import android.database.Cursor
@@ -51,7 +52,8 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
             arrayOf(startInclusiveMs.toString(), endExclusiveMs.toString()), "start_epoch_ms ASC, id ASC")
 
     override fun queryExpired(beforeMs: Long): List<SegmentRecord> = query(
-        EXPIRED_FILTER, expiryArgs(beforeMs),
+        "$EXPIRED_FILTER AND segment_uuid NOT IN (SELECT segment_uuid FROM cold_entries WHERE evicted=1)",
+        expiryArgs(beforeMs),
         "start_epoch_ms ASC, id ASC"
     )
 
@@ -64,21 +66,60 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
         buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) }
     }
 
-    override fun deleteIfExpired(id: Long, cutoffMs: Long, preparePayload: () -> Unit): Boolean {
+    fun stageArchive(key: String, manifest: ColdArchiveFormat.Manifest, digest: ByteArray, cutoff: Long) =
+        storage.withPublicationLock {
+            val db = writable()
+            db.beginTransaction()
+            try {
+                val last = manifest.entries.last()
+                db.execSQL(
+                    "INSERT INTO cold_archives(object_key,header,object_size,digest) VALUES(?,?,?,?)",
+                    arrayOf(key, manifest.header, Math.addExact(last.offset, last.length), digest)
+                )
+                for (entry in manifest.entries) {
+                    val uuid = entry.uuid.toString()
+                    val fields = ContentValues().apply {
+                        put("cold_archive_key", key)
+                        put("cold_byte_offset", entry.offset)
+                        put("cold_byte_length", entry.length)
+                    }
+                    check(db.update(
+                        TABLE, fields, "segment_uuid=? AND cold_archive_key IS NULL AND $EXPIRED_FILTER",
+                        arrayOf(uuid) + expiryArgs(cutoff)
+                    ) == 1)
+                    db.execSQL(
+                        "INSERT INTO cold_entries(segment_uuid,object_key,plain_size) VALUES(?,?,?)",
+                        arrayOf<Any>(uuid, key, entry.size)
+                    )
+                }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+        }
+
+    override fun evictIfVerified(id: Long, cutoffMs: Long, preparePayload: () -> Unit): Boolean {
         val database = writable()
         database.beginTransaction()
         try {
-            val deleted = database.delete(TABLE, "id = ? AND $EXPIRED_FILTER", arrayOf(id.toString()) + expiryArgs(cutoffMs))
-            if (deleted == 1) {
-                database.execSQL(TranscriptStore.PRUNE)
-                preparePayload()
-            }
+            val where = "evicted=0 AND object_key IN (SELECT object_key FROM cold_archives WHERE verified=1) " +
+                "AND segment_uuid IN (SELECT segment_uuid FROM audio_segments WHERE id=? AND $EXPIRED_FILTER " +
+                "AND cold_archive_key=cold_entries.object_key AND cold_byte_offset>=72 AND cold_byte_length>24)"
+            val changed = database.update(
+                "cold_entries", ContentValues().apply { put("evicted", 1) }, where,
+                arrayOf(id.toString()) + expiryArgs(cutoffMs)
+            )
+            if (changed == 1) preparePayload()
             database.setTransactionSuccessful()
-            return deleted == 1
+            return changed == 1
         } finally {
             database.endTransaction()
         }
     }
+
+    override fun isEvicted(uuid: String): Boolean = readable().rawQuery(
+        "SELECT 1 FROM cold_entries WHERE segment_uuid=? AND evicted=1", arrayOf(uuid)
+    ).use { it.moveToFirst() }
 
     override fun deleteByIds(ids: Collection<Long>): Int {
         if (ids.isEmpty()) return 0
@@ -213,7 +254,7 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
                         val schema = context.assets.open("segment_schema.sql").bufferedReader().use { it.readText() }
                         schemaStatements(schema).forEach { db.execSQL(it) }
                         if (legacy.exists()) importRows(legacy, db)
-                        db.version = 2
+                        db.version = 3
                         db.setTransactionSuccessful()
                     } finally {
                         db.endTransaction()
@@ -224,7 +265,18 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
             }
             val db = connect(target, key)
             try {
-                if (db.version != 2) throw IOException("Unsupported encrypted schema")
+                if (db.version == 2) {
+                    db.beginTransaction()
+                    try {
+                        val schema = context.assets.open("segment_schema.sql").bufferedReader().use { it.readText() }
+                        schemaStatements(schema).forEach { db.execSQL(it) }
+                        db.version = 3
+                        db.setTransactionSuccessful()
+                    } finally {
+                        db.endTransaction()
+                    }
+                }
+                if (db.version != 3) throw IOException("Unsupported encrypted schema")
                 if (legacy.exists() && !LegacyDatabase.deleteDatabase(legacy)) {
                     throw IOException("Legacy database cleanup failed")
                 }

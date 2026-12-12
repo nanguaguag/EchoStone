@@ -290,3 +290,17 @@ locks. Order when nested is publication, database open, key initialization. No c
 waits for a native reset while holding a file lock. Database writes use DELETE journaling
 with a 5 s busy timeout. Timeouts, crashes and filesystem errors can still interrupt a
 multi-file operation. The V2-01 and V2-04 limitations continue to apply.
+
+### V3-01 cold storage
+
+On the EchoDebug branch retention keeps the CE metadata and search rows permanently
+unless explicitly erased. The worker rechecks the verified archive relation and protected
+flags in a transaction under the existing publication lock. Eviction commits a payload
+marker. Recovery restores uncommitted renames. Unindexed and unverified payloads remain
+local, so storage can grow beyond 30 days without working backup.
+
+A caller on an I/O worker selects the date bucket and cutoff. ColdArchiveStager reads
+sealed CE inputs outside the publication lock, checks cancellation between blocks,
+syncs ciphertext and stages offsets in one SQLCipher transaction under the lock. A crash
+before SQL commit may leave an unreferenced encrypted file. V3-02 owns remote verification.
+No change to the guardian, bridge or inference Binder contracts.

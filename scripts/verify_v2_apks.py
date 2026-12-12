@@ -70,6 +70,8 @@ def audit(abi, apk, identity=IDENTITY):
                                 callbacks.add("entry")
                             if "Lcom/echovault/xposed/SystemServerHook;" in line:
                                 callbacks.add("server")
+                            if "Lcom/echovault/xposed/VoipAudioHook;" in line:
+                                callbacks.add("voip")
                             if "Lcom/echovault/xposed/IpcBridgeClient;" in line:
                                 callbacks.add("client")
                         elif hook and "name " in line:
@@ -79,7 +81,7 @@ def audit(abi, apk, identity=IDENTITY):
                     require(process.wait() == 0, "dexdump")
     require({"libechovault_jni.so", "libc++_shared.so", "libsqlcipher.so", "libsherpa-onnx-jni.so",
              "libonnxruntime.so"} <= libraries, "required libraries missing")
-    require(callbacks == {"entry", "server", "client", "beforeHookedMethod", "afterHookedMethod"}, "Xposed callback missing")
+    require(callbacks == {"entry", "server", "voip", "client", "beforeHookedMethod", "afterHookedMethod"}, "Xposed callback missing")
     print(f"PASS {abi} {size} bytes, {len(libraries)} libraries, signature, identity, ZIP and Xposed")
 
 

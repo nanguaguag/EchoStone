@@ -40,3 +40,18 @@ CREATE TABLE IF NOT EXISTS transcript_segments (
 );
 
 CREATE VIRTUAL TABLE IF NOT EXISTS transcript_fts USING fts5(text, tokenize='trigram');
+
+CREATE TABLE IF NOT EXISTS cold_archives (
+    object_key TEXT PRIMARY KEY NOT NULL,
+    header BLOB NOT NULL CHECK(length(header)=72),
+    object_size INTEGER NOT NULL CHECK(object_size>72),
+    digest BLOB NOT NULL CHECK(length(digest)=32),
+    verified INTEGER NOT NULL DEFAULT 0 CHECK(verified IN (0,1))
+);
+
+CREATE TABLE IF NOT EXISTS cold_entries (
+    segment_uuid TEXT PRIMARY KEY NOT NULL REFERENCES audio_segments(segment_uuid) ON DELETE CASCADE,
+    object_key TEXT NOT NULL REFERENCES cold_archives(object_key),
+    plain_size INTEGER NOT NULL CHECK(plain_size>0),
+    evicted INTEGER NOT NULL DEFAULT 0 CHECK(evicted IN (0,1))
+);

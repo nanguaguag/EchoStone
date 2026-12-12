@@ -376,3 +376,33 @@ calls run on I/O workers. The binding timeout does not interrupt in-flight Binde
   SQLCipher verifies `PRAGMA busy_timeout=5000` on open.
 * Main writes debug observations to v2_metrics. Guardian writes SOS and notification
   deletion results to guardian_metrics to avoid cross-process SharedPreferences writes.
+
+### V3-01 EVCOLD01
+
+All integers are big endian. Header = ASCII EVCOLD01, ephemeral X25519 public key and
+recipient public key (32 bytes each in X25519 wire order). Records contain a 16-byte
+UUID, u64 plaintext size, then contiguous 65536-byte plaintext blocks encrypted separately
+with ChaCha20-Poly1305 and a 16-byte tag each. Only the last block may be shorter.
+HKDF-SHA256 uses the X25519 shared secret, header salt and info = 24-byte record prefix
+followed by u64 absolute record offset. Derive 32 bytes. Nonce = eight zero bytes plus
+u32 zero-based block index. AAD = header || info || nonce. Never reuse the ephemeral key.
+
+English [BIP-39](https://bips.dev/39/) uses 256 entropy bits and 8 checksum bits.
+[Word list](https://github.com/bitcoin/bips/blob/master/bip-0039/english.txt) SHA-256
+2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed3b24dbda.
+Compute the standard seed with empty BIP-39 passphrase. Without an additional password
+use HKDF-SHA256(seed, zero32, ASCII EVCOLD01-X25519). With a password use Argon2id v19
+on NFKD UTF-8, seed as salt, 65536 KiB, t=3, p=1. Both return 32 X25519 private bytes.
+CE vault/cold.pub holds the raw recipient. Optional cold.wrap contains a 12-byte IV and
+AES-GCM sealed secret with 16-byte tag and recipient AAD. Authenticate the prepared
+cipher through BiometricPrompt before finishing the operation. Managed runtime copies
+of mnemonic strings cannot be reliably zeroed.
+
+Run node scripts/read_cold_archive.mjs ARCHIVE UUID with words on stdin line one and
+optional password on line two (requires crypto.argon2Sync for password mode). Pipe stdout
+to an audio decoder. Verify the archive digest first. The JVM cross-check uses Node 22+.
+
+Schema v3 creates cold_archives and cold_entries idempotently under the database open
+lock. Object key, header, ciphertext size and SHA-256 identify each staged archive.
+audio_segments offsets cover the record including its prefix and tags. cold_entries
+retains the plaintext length and eviction state. Only verified=1 permits eviction.
