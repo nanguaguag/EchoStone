@@ -1,5 +1,6 @@
 package com.melonhu.echovault.core.ai
 
+import com.melonhu.echovault.core.VerificationMetrics
 import android.content.Context
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -26,6 +27,8 @@ internal class NightlyAiBatchWorker(context: Context, params: WorkerParameters) 
         fun allowed() = !isStopped && AiBatchPolicy.eligible(context)
         if (!allowed()) return@withContext Result.retry()
         try {
+            val start = VerificationMetrics.now()
+            var processedMs = 0L
             val models = ModelManager(storage)
             models.verified(ModelManager.sense)
             models.verified(ModelManager.tokens)
@@ -33,7 +36,14 @@ internal class NightlyAiBatchWorker(context: Context, params: WorkerParameters) 
             SqlcipherSegmentStore(context, storage).use { store ->
                 while (allowed()) {
                     val batch = store.pendingAsr()
-                    if (batch.isEmpty()) return@withContext Result.success()
+                    if (batch.isEmpty()) {
+                        if (processedMs > 0) {
+                            VerificationMetrics.record(
+                                context, "asr_audio_ms", processedMs, "asr_wall_ms" to (VerificationMetrics.now() - start)
+                            )
+                        }
+                        return@withContext Result.success()
+                    }
                     if (!AiBatchPolicy.batch(batch, ::allowed) { row ->
                             val file = File(storage.ceAudioRoot(), row.relativePath)
                             if (!file.isFile || file.length() != row.sizeBytes || !file.canRead()) {
@@ -41,6 +51,7 @@ internal class NightlyAiBatchWorker(context: Context, params: WorkerParameters) 
                                 true
                             } else {
                                 val result = engine.transcribeSegment(file.path)
+                                if (result.isSuccess) processedMs += row.durationMs
                                 if (result.exceptionOrNull() is CorruptAudioException && allowed()) {
                                     store.skipAsr(row.id)
                                     true

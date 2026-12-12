@@ -119,3 +119,10 @@ Keep Android emergency calls, alarms, process priorities and microphone indicato
 Five power presses request a cancellable UI. Sharing requires an explicit user action.
 No cover screen, unattended sending or automatic SMS. This supersedes conflicting parts
 of V2-07 and V2-08.
+
+## ADR-018 — Separate synthetic and live acceptance evidence
+
+Use disposable CE fixtures and ephemeral keys for on-device storage checks during the V1
+soak. Keep synthetic results separate from live measurements. A process snapshot cannot
+establish power compliance over time. The host and device reports retain unobserved cases
+as pending. Only the debug variant exposes the probe, guarded by android.permission.DUMP.

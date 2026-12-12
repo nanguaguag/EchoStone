@@ -5,7 +5,7 @@
 ## Current Status
 
 * V2 branch from main a5c49bf. Ordinary EchoDebug installs only. V1 soak remains independent on main.
-* Next focus is V2-10. Privileged V2 checks are PENDING_PRIV_DEVICE.
+* Next focus is the one-hour synthetic ASR benchmark on a charging, idle dedicated device. Privileged V2 checks remain PENDING_PRIV_DEVICE.
 
 ### V2 verification command
 
@@ -248,3 +248,19 @@ JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10 ./gradlew :xposed-module:compi
 * V2 Gradle command BUILD SUCCESSFUL in 68s. App 44/44, Xposed 5/5, lint 0 errors / 23 warnings.
   R8 metadata warnings persist. APK bytes arm64 17930232, x86_64 19742890. Both passed zipalign,
   0x4000 ELF and dexdump hook/client checks. Xposed runtime stdlib and annotations only.
+
+### V2-10 (2026-12-12)
+
+* Added binary audit, read-only device snapshot, debug-only aggregate metrics and
+  disposable SQLCipher migration, AES seek, FTS5 and deletion boundary probe.
+  [Commands, checksums, evidence and pending cases](V2_DEVICE_VERIFICATION.md).
+* CTest 1/1 passed. V2 Gradle command BUILD SUCCESSFUL in 59s. App 44/44, Xposed 5/5.
+  Lint 0 errors / 28 warnings, R8 Kotlin metadata warnings. Hook runtime stdlib and
+  annotations only. Both ABI audits passed including 12 ELF files and dexdump.
+* Android 13 arm64 install -r Success. APK hash matched. Both IDs present, no active
+  EchoDebug Guardian or :ai observed. External model hashes matched. Synthetic probe
+  passed with 10,000 rows, 30 warm SQLCipher queries and P95 2.024 ms.
+* PENDING_DEVICE for live audio, playback, RAM deletion, SOS timing, interrupted migration,
+  one-hour charging ASR and unplug cancellation. Phone was awake on battery.
+  PENDING_PRIV_DEVICE for system hooks, locked boot, Doze and VOICE_CALL.
+  Skipped production module packaging to preserve V1 isolation.

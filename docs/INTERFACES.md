@@ -339,3 +339,13 @@ scans authenticated pages, skips complete 20 ms packets before an 80 ms warm-up,
 discards samples at 16 per ms. The mono float AudioTrack streams without plaintext files.
 Call bubbles alternate by turn, without speaker identification. Model links open the
 official source externally. Local file selection routes through the pinned import verifier.
+
+### V2-10 debug measurements
+
+CE preferences `v2_metrics` contain only latest numeric observations. All times use elapsed
+realtime. `search_ms` excludes UI debounce and requires at least three Unicode code points.
+`sos_first_ms` starts at confirmed save and ends at the first local queue entry.
+`asr_audio_ms` and `asr_wall_ms` are written together when a nonempty batch drains.
+`shred_completed` is 1 on completion and 0 on error. Absence means unmeasured.
+The separate debug-only `vault_probe` file holds elapsed start, pass status and synthetic
+query timings in microseconds. The probe accepts no external paths, data or SQL.

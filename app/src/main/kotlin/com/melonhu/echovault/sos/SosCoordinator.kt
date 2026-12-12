@@ -1,5 +1,6 @@
 package com.melonhu.echovault.sos
 
+import com.melonhu.echovault.core.VerificationMetrics
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -18,6 +19,13 @@ internal interface SosTransportPort {
 
 internal object SosCoordinator : SosTransportPort {
     const val NOTIFICATION = 3103
+    @Volatile private var saveStart = 0L
+    private var app: Context? = null
+
+    fun attach(context: Context) {
+        app = context.applicationContext
+    }
+
     val foreground = MutableStateFlow(false)
     val review = MutableStateFlow(false)
     val available = MutableStateFlow(false)
@@ -42,12 +50,16 @@ internal object SosCoordinator : SosTransportPort {
 
     fun begin() {
         if (available.value && !recording.value) {
+            saveStart = VerificationMetrics.now()
             queued.value = emptyList()
             recording.value = true
         }
     }
 
     override fun queue(path: String) {
+        if (queued.value.isEmpty()) {
+            app?.let { VerificationMetrics.record(it, "sos_first_ms", VerificationMetrics.now() - saveStart) }
+        }
         queued.value = (queued.value + path).takeLast(10)
     }
 }

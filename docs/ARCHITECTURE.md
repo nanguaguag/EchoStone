@@ -255,3 +255,11 @@ Timeline, local models and diagnostics share the Material 3 shell. Query changes
 for 70 ms. I/O, model verification and decoding use background dispatchers. Pause cancels
 playback, releases the track and retains the position. The review page continues to follow
 ADR-017. The destructive recent deletion action in the UI asks for confirmation.
+
+### V2-10 verification
+
+The debug source set contains a DUMP-permission-gated activity that creates an independent
+temporary CE directory, ephemeral keys and synthetic fixtures on an I/O worker. It invokes
+the actual database migration, timeline search and vault purge methods. The activity never
+calls the global shred entry point or requests audio. The device script only reads state.
+See [device evidence and limits](V2_DEVICE_VERIFICATION.md).

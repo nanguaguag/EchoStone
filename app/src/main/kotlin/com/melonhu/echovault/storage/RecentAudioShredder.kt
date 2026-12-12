@@ -1,5 +1,6 @@
 package com.melonhu.echovault.storage
 
+import com.melonhu.echovault.core.VerificationMetrics
 import android.content.Context
 import com.melonhu.echovault.audio.CaptureControls
 import com.melonhu.echovault.audio.EchoRuntimeCoordinator
@@ -28,6 +29,7 @@ internal object RecentAudioShredder {
                 }
             }
         }.isSuccess
+        VerificationMetrics.record(context, "shred_completed", if (success) 1 else 0)
         EchoRuntimeCoordinator.recordEvent("Storage", if (success) "Recent audio deleted" else "Deletion incomplete")
     }
 
@@ -39,7 +41,7 @@ internal object RecentAudioShredder {
             it.storageTier == StorageTier.CE_HOT_VAULT && overlaps(it, now)
         }
         for (row in rows) wipe(File(root, row.relativePath))
-        store.deleteByIds(rows.map { it.id })
+        check(store.deleteByIds(rows.map { it.id }) == rows.size)
         purgeFiles(root, now, store.pathsInTier(StorageTier.CE_HOT_VAULT))
     }
 

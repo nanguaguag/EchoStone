@@ -1,5 +1,6 @@
 package com.melonhu.echovault.ui
 
+import com.melonhu.echovault.core.VerificationMetrics
 import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
@@ -55,7 +56,13 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
 
     private fun load(filter: SearchFilters) {
         try {
-            val results = store.timeline(filter.term.trim(), filter.source, filter.emotion, filter.anchor)
+            val start = VerificationMetrics.now()
+            val term = filter.term.trim()
+            val results = store.timeline(term, filter.source, filter.emotion, filter.anchor)
+            val elapsed = VerificationMetrics.now() - start
+            if (term.codePointCount(0, term.length) >= 3) {
+                VerificationMetrics.record(app, "search_ms", elapsed)
+            }
             val anchors = store.anchors()
             mutable.update { if (it.filters == filter) it.copy(hits = results, anchors = anchors) else it }
         } catch (_: Exception) {

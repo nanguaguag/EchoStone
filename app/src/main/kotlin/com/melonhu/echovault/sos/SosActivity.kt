@@ -28,6 +28,7 @@ internal class SosActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        SosCoordinator.attach(this)
         SosCoordinator.review.value = false
         setContent { EchoVaultTheme { Surface { Review() } } }
     }
