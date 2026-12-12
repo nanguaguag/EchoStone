@@ -4,13 +4,18 @@
 
 ## Current Status
 
-* **Active Phase**: V1 software and build readiness complete (`V1-00`–`V1-12`). Device soak running.
-* **Next Single Focus Task**: **`V1-12` device sign-off** — Complete the seven-day sample window and remaining live scenarios in [V1_DEVICE_VERIFICATION.md](V1_DEVICE_VERIFICATION.md).
+* **Active Phase**: V1 software and post-audit fixes complete (`e378950`, installed on device and verified post-reboot). V1 7-day device soak running on `main`; V2 work orders (`V2-01`–`V2-10`) queued for isolated branch development.
+* **Next Single Focus Task**: **`V1-12` device sign-off** (finish 7-day soak & remaining live scenarios in [V1_DEVICE_VERIFICATION.md](V1_DEVICE_VERIFICATION.md) on `main`) + parallel **`V2-01`** on an isolated `feat/v2-memory-and-sos` branch (without installing V2 builds onto the V1 soak phone).
 * **Repository VCS**: Git initialized with `third_party/opus` submodule pinned at `v1.6.1`.
 
 ---
 
 ## Completed Milestones
+
+### Post-Reboot V1 Verification & V2 Work Order Planning (`2026-12-12`)
+
+* Post-reboot device check (`192.168.31.180:5554`, Android 13 / KernelSU) confirmed both `/data/adb/modules/echovault/system/priv-app/EchoVault/EchoVault.apk` and active `/data/app/.../base.apk` share identical SHA-256 (`9605cca9ceb88fdb8a6b0aa2aee00d314422aafe4352eeeab77c155c6cabf6cd`), `EchoKeepAliveService` is running as foreground service (`uptime_s=8428`, `guardian_running=1`), and `scripts/verify_v1_device.sh` passed privileged/Doze/Direct-Boot checks (`0`).
+* Created atomic V2 Codex work orders [V2-01](../workorders/V2-01_hot_vault_aes_gcm_and_de_sealing.md)–[V2-10](../workorders/V2-10_v2_benchmarks_16kb_security_and_device_harness.md), updated [workorders/README.md](../workorders/README.md) with branch/soak isolation rules, and expanded Phase 2 in [ROADMAP.md](ROADMAP.md).
 
 ### `V1-12` Audit & Bugfix Pass (`2026-12-12`)
 

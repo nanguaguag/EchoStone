@@ -32,11 +32,22 @@
 
 ---
 
-## Phase 2: V2 — Offline Memory Search & Silent SOS *(Deferred)*
-* Integrate `sherpa-onnx` (`SenseVoice-Small` + `Silero VAD`) inside isolated `:ai` process scheduled strictly on `Charging + Screen Off + Wi-Fi`.
-* Migrate V1 SQLite to `SQLCipher` + `FTS5` full-text timestamp search + DE public-key sealing.
-* Implement 5x-power `SystemServerHook` (`PhoneWindowManager.interceptKeyBeforeQueueing`) → `ISystemBridge.onSilentSosTriggered()` → pre-2m + streaming-3m SOS + SMS fallback.
-* Implement "15-minute shredder" ("后悔药") & "Dashcam" rolling 30-min mode.
+## Phase 2: V2 — Offline Memory Search & Silent SOS *(Work Orders Queued on Isolated `feat/v2` Branch)*
+
+> Execute V2 work orders on an isolated `feat/v2-memory-and-sos` branch so the V1 7-day device soak on `main` (`e378950`) remains uncontaminated.
+
+| ID | Task | Dependencies | Deliverables | Verification Criteria |
+| :--- | :--- | :--- | :--- | :--- |
+| **`V2-01`** | Hot Vault `AES-256-GCM` chunk crypto & Direct Boot DE asymmetric sealing (`TODO`) | `V1-12` | `ChunkedAesGcmCipher.kt`, `HotVaultKeyManager.kt`, `DeSealingEnvelope.kt` | Unit tests verify chunk-seek decryption, tag/AAD tamper rejection, DE public-key seal without private key, and CE re-seal on unlock. |
+| **`V2-02`** | `SQLCipher` encrypted DB migration & `FTS5` transcript/search store (`TODO`) | `V2-01` | `VaultDatabaseKeyProvider.kt`, `SqlcipherSegmentStore.kt`, `TranscriptStore.kt`, `segment_schema.sql` | Verified Maven coords in `libs.versions.toml`; `llvm-readelf -lW` `0x4000` on `libsqlcipher.so`; V1->V2 row preservation & `FTS5` tests pass. |
+| **`V2-03`** | `L3 Silero VAD` adapter & pure-C++20 DSP hot-path isolation (`TODO`) | `V1-12` | `SileroVadVerifier.kt`, `IVadDetector` adapter, optional `libfvad` eval | `echovault_dsp` stays pure C++20; zero hot-path allocations verified via host `ctest`; fallback to `EnergyZcrVad` tested when locked/missing weights. |
+| **`V2-04`** | 15-minute physical shredder ("后悔药") & Vol-Down RAM flashback (`TODO`) | `V2-01`, `V2-02` | `RecentAudioShredder.kt`, `nativeShredRecent`, `DoubleTapKeyDetector.kt`, `ISystemBridge.aidl` | Host C++ shred test passes; 15-min file/DB purge & Vol-Down double-tap tests pass; `dexdump` confirms R8 keeps hook callbacks. |
+| **`V2-05`** | Isolated `:ai` process, external Model Manager & `sherpa-onnx` (`SenseVoice-Small`) (`TODO`) | `V2-01`, `V2-02` | `AiInferenceService.kt` (`:ai`), `ModelManager.kt`, `SenseVoiceAsrEngine.kt` | `llvm-readelf -lW` `0x4000` on `sherpa-onnx` `.so`; APK `< 20 MB` (models in `ce_files/models/`); zero plaintext temp files; `:xposed-module` untouched. |
+| **`V2-06`** | Strict power-gated nightly ASR batch scheduler (`WorkManager`) (`TODO`) | `V2-02`, `V2-05` | `AiBatchPolicy.kt`, `NightlyAiBatchWorker.kt` | Unit tests enforce `Charging + Screen Off/Idle + Unlocked` + thermal guard and clean abort/release on unplug. |
+| **`V2-07`** | LSPosed 5x-power Silent SOS hook & optional `OomAdjuster`/privacy shells (`TODO`) | `V1-12` | `PowerSosDetector.kt`, `SystemServerHook.kt`, `IpcBridgeClient.kt` | Non-blocking `interceptKeyBeforeQueueing` state-machine unit tests pass; `:xposed-module` classpath clean; `dexdump` retains all hook methods. |
+| **`V2-08`** | `:app` Silent SOS orchestrator (pre-2m + streaming 3m, fake shutdown & SMS) (`TODO`) | `V2-01`, `V2-04`, `V2-07` | `SosCoordinator.kt`, `SosTransportPort.kt`, `SosSmsFallback.kt`, `SosCoverActivity.kt` | Unit tests verify pre-2m + 15–30s chunking, 3m cap, offline SMS truncation (`<=50` chars), and zero PII/transcript Logcat leaks. |
+| **`V2-09`** | Material 3 V2 timeline, "搜字听音" search & encrypted playback UI (`TODO`) | `V2-01`, `V2-02`, `V2-04`, `V2-05`, `V2-06`, `V2-08` | `EncryptedOpusPlayer.kt`, M3 Timeline/Bubble/Controls screens | Zero plaintext temp files on playback; M3-only compliance; search debounce & player seek unit tests + `lintDebug` + `assembleDebug` pass. |
+| **`V2-10`** | V2 benchmarks, 16KB/security audit & on-device verification harness (`TODO`) | `V2-03`, `V2-04`, `V2-06`, `V2-08`, `V2-09` | `scripts/verify_v2_device.sh`, `docs/V2_DEVICE_VERIFICATION.md` | Host CTest, JVM tests, `lintDebug`, `dexdump`, all-`.so` `llvm-readelf` `0x4000`, APK `< 20 MB`, and device harness checks verified. |
 
 ## Phase 3: V3 — Full AI Pipeline & Zero-Knowledge Cold Vault *(Deferred)*
 * Implement `age` (X25519 + XChaCha20-Poly1305) daily cold archive + BIP-39 recovery + S3/WebDAV sync.
