@@ -305,3 +305,11 @@ indicates failure. Results are inserted transactionally by the app, never logged
 ModelManager.install accepts a local stream for each pinned model or vocabulary.
 Source: csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17 (model.int8.onnx
 and tokens.txt) and the V2-03 Silero graph, stored under CE ce_files/models only.
+
+### V2-06 nightly policy
+
+The owner reads at most 32 pending CE rows at a time, excluding mask 5 (suppressed or
+shredded). Success updates transcripts, FTS and status 1 in one transaction. Missing or
+invalid-sized files, detected tag failures and unexpected EOF can be skipped with status 2.
+Other failures leave rows pending. IAiInference.cancelBatch is a one-way cancellation
+signal to the private inference process. The caller always releases its binding.

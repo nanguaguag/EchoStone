@@ -105,3 +105,10 @@ Each device installs one standalone APK. Gradle produces one APK for each target
 the two sets of compressed JNI + ONNX Runtime libraries alone exceed 20 MB together.
 The GitHub AAR is versioned and SHA-256 pinned in the catalog and verified before build.
 The production Magisk packaging task is not a distribution path for this branch.
+
+## ADR-016 — Batch cancellation
+
+The inference library has a synchronous decode call. When an active batch loses
+eligibility, the :ai service may terminate only its own process after verifying its
+process name. The owner retains pending state on disconnect. A stopped worker does
+not commit partial results. Unmetered Wi-Fi is mandatory even with local weights.

@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import androidx.core.content.ContextCompat
 import com.melonhu.echovault.boot.DirectBootReceiver
+import com.melonhu.echovault.core.ai.NightlyAiBatchWorker
 import com.melonhu.echovault.storage.RetentionCleanerScheduler
 import com.melonhu.echovault.storage.StorageTierManager
 import com.melonhu.echovault.storage.StorageTier
@@ -33,6 +34,7 @@ class EchoVaultApp : Application() {
                 runCatching { storage.prepareKeys(StorageTier.CE_HOT_VAULT) }
             }
             RetentionCleanerScheduler.scheduleDaily(this@EchoVaultApp, storage)
+            NightlyAiBatchWorker.schedule(this@EchoVaultApp, storage)
         }
     }
 

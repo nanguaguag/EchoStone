@@ -1,0 +1,78 @@
+package com.melonhu.echovault.core.ai
+
+import android.content.Context
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import com.melonhu.echovault.storage.SqlcipherSegmentStore
+import com.melonhu.echovault.storage.StorageTier
+import com.melonhu.echovault.storage.StorageTierManager
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.time.ZonedDateTime
+import java.time.Duration
+import java.util.concurrent.TimeUnit
+
+internal class NightlyAiBatchWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        val context = applicationContext
+        val storage = StorageTierManager.create(context)
+        fun allowed() = !isStopped && AiBatchPolicy.eligible(context)
+        if (!allowed()) return@withContext Result.retry()
+        try {
+            val models = ModelManager(storage)
+            models.verified(ModelManager.sense)
+            models.verified(ModelManager.tokens)
+            val engine = SenseVoiceAsrEngine(context, storage)
+            SqlcipherSegmentStore(context, storage).use { store ->
+                while (allowed()) {
+                    val batch = store.pendingAsr()
+                    if (batch.isEmpty()) return@withContext Result.success()
+                    if (!AiBatchPolicy.batch(batch, ::allowed) { row ->
+                            val file = File(storage.ceAudioRoot(), row.relativePath)
+                            if (!file.isFile || file.length() != row.sizeBytes || !file.canRead()) {
+                                store.skipAsr(row.id)
+                                true
+                            } else {
+                                val result = engine.transcribeSegment(file.path)
+                                if (result.exceptionOrNull() is CorruptAudioException && allowed()) {
+                                    store.skipAsr(row.id)
+                                    true
+                                } else result.isSuccess
+                            }
+                        }
+                    ) break
+                }
+                Result.retry()
+            }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            Result.retry()
+        }
+    }
+
+    companion object {
+        fun schedule(context: Context, storage: StorageTierManager) {
+            if (storage.currentTier() != StorageTier.CE_HOT_VAULT) return
+            val now = ZonedDateTime.now()
+            val tonight = now.toLocalDate().atTime(2, 0).atZone(now.zone)
+            val next = if (now.isBefore(tonight)) tonight else tonight.plusDays(1)
+            val request = PeriodicWorkRequestBuilder<NightlyAiBatchWorker>(24, TimeUnit.HOURS)
+                .setInitialDelay(Duration.between(now, next))
+                .setConstraints(Constraints.Builder()
+                    .setRequiresCharging(true)
+                    .setRequiresDeviceIdle(true)
+                    .setRequiredNetworkType(NetworkType.UNMETERED)
+                    .build())
+                .build()
+            WorkManager.getInstance(context).enqueueUniquePeriodicWork("nightly-asr", ExistingPeriodicWorkPolicy.KEEP, request)
+        }
+    }
+}

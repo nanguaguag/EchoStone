@@ -14,6 +14,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.delay
+import javax.crypto.AEADBadTagException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -22,6 +26,8 @@ import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
 
+internal class CorruptAudioException : IOException()
+
 internal class SenseVoiceAsrEngine(
     private val context: Context,
     private val storage: StorageTierManager
@@ -29,6 +35,7 @@ internal class SenseVoiceAsrEngine(
     override suspend fun transcribeSegment(opusFilePath: String): Result<Unit> = withContext(Dispatchers.IO) {
         try {
             storage.requireCeAvailable()
+            check(AiBatchPolicy.eligible(context))
             val file = File(opusFilePath).canonicalFile
             val root = storage.ceAudioRoot().canonicalFile
             require(file.parentFile?.parentFile == root && file.isFile)
@@ -41,11 +48,17 @@ internal class SenseVoiceAsrEngine(
                     Utterance(uuid, i, row.getLong("start"), row.getLong("end"), row.getString("text"),
                         emotion = row.getString("emotion"), events = row.getString("events"))
                 }
+                currentCoroutineContext().ensureActive()
+                check(AiBatchPolicy.eligible(context))
                 store.transcripts.insertUtterances(uuid, rows)
             }
             Result.success(Unit)
         } catch (cancel: CancellationException) {
             throw cancel
+        } catch (_: AEADBadTagException) {
+            Result.failure(CorruptAudioException())
+        } catch (invalid: CorruptAudioException) {
+            Result.failure(invalid)
         } catch (_: Exception) {
             Result.failure(IOException("ASR unavailable"))
         }
@@ -78,8 +91,18 @@ internal class SenseVoiceAsrEngine(
                     }
                 }
             }
-            val result = read.use { remote.transcribe(it) }
+            val request = async(Dispatchers.IO) { read.use { remote.transcribe(it) } }
+            val result = try {
+                while (!request.isCompleted) {
+                    delay(250)
+                    check(AiBatchPolicy.eligible(context))
+                }
+                request.await()
+            } finally {
+                if (!request.isCompleted) runCatching { remote.cancelBatch() }
+            }
             writer.await()
+            if (result == "corrupt") throw CorruptAudioException()
             if (result.isNullOrEmpty()) throw IOException("No inference response")
             result
         } finally {

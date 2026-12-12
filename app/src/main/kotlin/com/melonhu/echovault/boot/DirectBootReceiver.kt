@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.database.sqlite.SQLiteException
 import com.melonhu.echovault.audio.EchoRuntimeCoordinator
+import com.melonhu.echovault.core.ai.NightlyAiBatchWorker
 import com.melonhu.echovault.storage.RetentionCleanerScheduler
 import com.melonhu.echovault.storage.SegmentIndex
 import com.melonhu.echovault.storage.StorageTierManager
@@ -38,6 +39,7 @@ class DirectBootReceiver : BroadcastReceiver() {
                         EchoRuntimeCoordinator.recordEvent("Storage", "Segment index unavailable. Staging kept for retry.")
                     }
                     RetentionCleanerScheduler.scheduleDaily(app, storage)
+                    NightlyAiBatchWorker.schedule(app, storage)
                 }
                 if (action != Intent.ACTION_USER_UNLOCKED) {
                     RecordingStartPolicy.tryStartGuardianAfterBoot(app)

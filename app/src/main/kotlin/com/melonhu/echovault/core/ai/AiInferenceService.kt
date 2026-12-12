@@ -1,6 +1,14 @@
 package com.melonhu.echovault.core.ai
 
 import android.app.Service
+import android.app.Application
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.IntentFilter
+import android.os.Process
+import androidx.core.content.ContextCompat
+import java.io.EOFException
+import java.util.concurrent.atomic.AtomicBoolean
 import android.content.Intent
 import android.os.ParcelFileDescriptor
 import com.k2fsa.sherpa.onnx.OfflineRecognizer
@@ -32,11 +40,39 @@ internal object SenseVoiceParser {
 
 /** Bound-only service. Remote AIDL calls execute on a Binder worker in :ai. */
 internal class AiInferenceService : Service() {
+    private val running = AtomicBoolean()
+    private val powerChanged = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = abortInference()
+    }
+
+    // The native decoder cannot interrupt an in-flight ONNX call. Only this dedicated
+    // child process may terminate itself. The app retains all pending database rows.
+    private fun abortInference() {
+        if (running.get() && Application.getProcessName() == "$packageName:ai") {
+            Process.killProcess(Process.myPid())
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        val filter = IntentFilter(Intent.ACTION_POWER_DISCONNECTED).apply { addAction(Intent.ACTION_SCREEN_ON) }
+        ContextCompat.registerReceiver(this, powerChanged, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+    }
+
+    override fun onDestroy() {
+        unregisterReceiver(powerChanged)
+        super.onDestroy()
+    }
+
     private val binder = object : IAiInference.Stub() {
+        override fun cancelBatch() = abortInference()
+
         @Synchronized
         override fun transcribe(audio: ParcelFileDescriptor): String {
+            running.set(true)
             return try {
                 ParcelFileDescriptor.AutoCloseInputStream(audio).use { input ->
+                    check(AiBatchPolicy.eligible(this@AiInferenceService))
                     val manager = ModelManager(StorageTierManager.create(this@AiInferenceService))
                     val config = OfflineRecognizerConfig().apply {
                         modelConfig.senseVoice.model = manager.verified(ModelManager.sense).path
@@ -47,6 +83,7 @@ internal class AiInferenceService : Service() {
                         modelConfig.modelType = "sense_voice"
                         modelConfig.debug = false
                     }
+                    check(AiBatchPolicy.eligible(this@AiInferenceService))
                     val recognizer = OfflineRecognizer(null, config)
                     try {
                         recognize(input, recognizer)
@@ -54,9 +91,12 @@ internal class AiInferenceService : Service() {
                         recognizer.release()
                     }
                 }
+            } catch (_: EOFException) {
+                "corrupt"
             } catch (_: Exception) {
                 ""
             } finally {
+                running.set(false)
                 stopSelf()
             }
         }
@@ -71,9 +111,11 @@ internal class AiInferenceService : Service() {
         var start = 0L
         fun submit() {
             if (used == 0) return
+            check(AiBatchPolicy.eligible(this))
             val stream = recognizer.createStream()
             try {
                 stream.acceptWaveform(if (used == block.size) block else block.copyOf(used), 16000)
+                check(AiBatchPolicy.eligible(this))
                 recognizer.decode(stream)
                 val raw = recognizer.getResult(stream)
                 val row = SenseVoiceParser.parse(raw.text, raw.lang, raw.emotion, raw.event)

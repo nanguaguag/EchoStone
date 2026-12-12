@@ -223,3 +223,13 @@ back together with database changes after a crash. A locked request only touches
 The separate :ai process shares the application UID, not the main process heap.
 It skips app startup scheduling and vault initialization. See ADR-015 for the IPC and
 per-ABI standalone APK choice. Model imports verify pinned length and digest before rename.
+
+### V2-06 unattended inference
+
+The unique nightly-asr periodic request starts no earlier than the next local 02:00
+and requires charging, idle and unmetered network. Runtime checks also require plugged
+power, non-interactive display, unlocked CE, non-severe thermal status, active unmetered
+Wi-Fi and verified models. Recheck before each segment and decode, during the request
+at 250 ms intervals and before result insertion. Screen-on and unplug broadcasts abort
+active inference in the dedicated child. WorkManager timing and broadcast delivery
+are OS-dependent. No foreground bypass is enabled.

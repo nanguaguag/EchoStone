@@ -108,6 +108,15 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
                 cursor.getLong(0)
             }
 
+    fun pendingAsr() = query(
+        "storage_tier='CE_HOT' AND asr_status=0 AND (flags & 5)=0",
+        null, "start_epoch_ms ASC, id ASC", "32"
+    )
+
+    fun skipAsr(id: Long) {
+        writable().execSQL("UPDATE audio_segments SET asr_status=2 WHERE id=? AND asr_status=0", arrayOf(id))
+    }
+
     fun uuidForPath(relative: String): String? = readable().rawQuery(
         "SELECT segment_uuid FROM audio_segments WHERE relative_path=? AND storage_tier='CE_HOT'", arrayOf(relative)
     ).use { if (it.moveToFirst()) it.getString(0) else null }

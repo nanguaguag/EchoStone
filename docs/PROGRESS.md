@@ -5,7 +5,7 @@
 ## Current Status
 
 * V2 branch from main a5c49bf. Ordinary EchoDebug installs only. V1 soak remains independent on main.
-* Next focus is V2-06. Privileged V2 checks are PENDING_PRIV_DEVICE.
+* Next focus is V2-07. Privileged V2 checks are PENDING_PRIV_DEVICE.
 
 ### V2 verification command
 
@@ -215,3 +215,11 @@ JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10 ./gradlew :xposed-module:compi
   arm64 17079384 bytes, x86_64 18891942 bytes, zipalign and all 12 ELF 0x4000 passed.
   dexdump retained both callbacks/client. Xposed classpath unchanged. Model checksum and parser
   tests passed. Device model import, inference, timestamp quality and process isolation pending.
+
+### V2-06 (2026-12-12)
+
+* Nightly worker and cancellation gates. All 128 policy cases and simulated unplug passed.
+  In-flight device cancellation latency and the hour-in-five-minutes benchmark remain PENDING_DEVICE.
+* V2 Gradle command BUILD SUCCESSFUL in 56s. App 39/39, Xposed 3/3, lint 0 errors / 20 warnings.
+  R8 metadata warnings persist. APK bytes arm64 17092212, x86_64 18904766. Both passed zipalign,
+  0x4000 ELF and dexdump hook/client checks. Xposed runtime stdlib and annotations only.
