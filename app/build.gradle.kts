@@ -12,7 +12,7 @@ android {
     ndkVersion = "28.2.13676358"
 
     defaultConfig {
-        applicationId = "com.melonhu.echovault"
+        applicationId = providers.gradleProperty("echoInstallId").get()
         minSdk = 29
         targetSdk = 35
         versionCode = 1

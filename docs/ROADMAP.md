@@ -32,7 +32,7 @@
 
 ---
 
-## Phase 2: V2 — Offline Memory Search & Silent SOS *(Work Orders Queued on Isolated `feat/v2` Branch)*
+## Phase 2: V2 — Offline Memory Search & Silent SOS *(EchoDebug isolation DONE)*
 
 > Execute V2 work orders on an isolated `feat/v2-memory-and-sos` branch so the V1 7-day device soak on `main` (`e378950`) remains uncontaminated.
 

@@ -9,11 +9,14 @@ android {
 
     defaultConfig {
         minSdk = 29
+        val installId = providers.gradleProperty("echoInstallId").get()
+        buildConfigField("String", "BRIDGE_AUTHORITY", "\"$installId.bridge\"")
         consumerProguardFiles("consumer-rules.pro")
     }
 
     buildFeatures {
         aidl = true
+        buildConfig = true
     }
 
     compileOptions {

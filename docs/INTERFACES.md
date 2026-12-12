@@ -189,7 +189,7 @@ Call metadata stores a locally salted SHA-256 hash of normalized telephone digit
 ## 5. `:xposed-module` ↔ `:app` IPC Protocol
 
 ### 5.1 Provider Endpoint
-* Authority: `${applicationId}.bridge` (`com.melonhu.echovault.bridge`)
+* Authority: `${applicationId}.bridge` (`com.melonhu.echodebug.bridge`)
 * Manifest flags: `android:exported="true"`, `android:directBootAware="true"`
 * Access verification inside `EchoBridgeProvider.call()`:
   * `acquire_system_bridge`: Requires the kernel-reported caller app ID to be `Process.SYSTEM_UID` (1000) after removing its Android user offset. Each returned Binder transaction repeats the check.

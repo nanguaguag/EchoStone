@@ -10,7 +10,7 @@
 
 | Parameter | Baseline Setting | Rationale |
 | :--- | :--- | :--- |
-| **ApplicationId** | `com.melonhu.echovault` | Locked at Checkpoint 1; kept consistent with `privapp-permissions-echovault.xml`. |
+| **ApplicationId** | `com.melonhu.echovault` | Production only. V2 uses `echoInstallId=com.melonhu.echodebug` for ordinary installs. Production ID kept consistent with `privapp-permissions-echovault.xml`. |
 | **minSdk** | `29` (Android 10) | Required for `AudioPlaybackCapture` (V3), scoped DE/CE storage APIs, and modern `InCallService` + `VOICE_CALL` compatibility. |
 | **targetSdk** | `35` (Android 15) *(Recommended)* | Stable modern behavior baseline; avoids Android 16 strict enforcement surprises in V1 while honoring Android 15 FGS & 16KB rules. |
 | **compileSdk** | `36` (Android 16) | Compiles cleanly against latest Android 16 SDK headers installed locally (`android-36`). |
@@ -103,7 +103,7 @@ The process registers for `USER_UNLOCKED` at runtime. `BOOT_COMPLETED` retries i
 2. Android SELinux `neverallow` rules block `untrusted_app` (e.g., WeChat) from connecting to `priv_app` Unix sockets.
 
 **Solution: Kernel-Verified Binder IPC via `EchoBridgeProvider` (`ContentProvider.call`)**:
-- `:app` exposes an exported, `directBootAware="true"` `ContentProvider` (`com.melonhu.echovault.bridge`).
+- `:app` exposes an exported, `directBootAware="true"` `ContentProvider` (`com.melonhu.echodebug.bridge`).
 - **`system_server` (`UID 1000`) → `:app` (V1/V2)**:
   - `system_server` bypasses Android 11+ `<queries>` visibility restrictions automatically.
   - Hook calls `contentResolver.call(BRIDGE_URI, "acquire_system_bridge", ...)`.

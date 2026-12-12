@@ -1,5 +1,7 @@
 package com.echovault.xposed
 
+import com.melonhu.echovault.xposed.BuildConfig
+
 import android.content.Context
 import android.net.Uri
 import android.os.SystemClock
@@ -10,7 +12,7 @@ import java.util.concurrent.TimeUnit
 
 /** Acquires the kernel-UID-verified Binder on a dedicated process-local worker. */
 internal object IpcBridgeClient {
-    private const val AUTHORITY = "com.melonhu.echovault.bridge"
+    private const val AUTHORITY = BuildConfig.BRIDGE_AUTHORITY
     private const val METHOD_ACQUIRE_SYSTEM_BRIDGE = "acquire_system_bridge"
     private const val EXTRA_BINDER = "binder"
     private val retryDelaysSeconds = longArrayOf(1L, 2L, 4L, 8L, 15L, 30L)

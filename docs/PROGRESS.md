@@ -4,8 +4,19 @@
 
 ## Current Status
 
-* **Active Phase**: V1 software and post-audit fixes complete (`e378950`, installed on device and verified post-reboot). V1 7-day device soak running on `main`; V2 work orders (`V2-01`–`V2-10`) queued for isolated branch development.
-* **Next Single Focus Task**: **`V1-12` device sign-off** (finish 7-day soak & remaining live scenarios in [V1_DEVICE_VERIFICATION.md](V1_DEVICE_VERIFICATION.md) on `main`) + parallel **`V2-01`** on an isolated `feat/v2-memory-and-sos` branch (without installing V2 builds onto the V1 soak phone).
+* V2 branch from main a5c49bf. Ordinary EchoDebug installs only. V1 soak remains independent on main.
+* Next focus is V2-01. Privileged V2 checks are PENDING_PRIV_DEVICE.
+
+### V2 verification command
+
+```bash
+JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10 ./gradlew :xposed-module:compileDebugKotlin :xposed-module:testDebugUnitTest --rerun :app:testDebugUnitTest --rerun :app:lintDebug :app:assembleDebug :xposed-module:dependencies --configuration debugRuntimeClasspath --no-daemon
+```
+
+* Isolation baseline passed (BUILD SUCCESSFUL in 54s, lint 0 errors / 18 warnings, R8 Kotlin metadata warnings).
+  APK 11318553 bytes, both ABIs PT_LOAD 0x4000. Xposed runtime only stdlib and annotations.
+  Manifest and desktop label verified. No device changes.
+
 * **Repository VCS**: Git initialized with `third_party/opus` submodule pinned at `v1.6.1`.
 
 ---

@@ -12,6 +12,7 @@ import android.os.HandlerThread
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import com.melonhu.echovault.BuildConfig
 import com.melonhu.echovault.EchoVaultApp
 import com.melonhu.echovault.R
 import com.melonhu.echovault.audio.AndroidMicCaptureSource
@@ -215,6 +216,6 @@ class EchoKeepAliveService : Service() {
         private const val SAMPLE_RATE_HZ = 16000
         private const val CHANNELS = 1
         private const val SOURCE_TAG = "amb"
-        const val ACTION_STOP = "com.melonhu.echovault.action.STOP_GUARDIAN"
+        val ACTION_STOP = "${BuildConfig.APPLICATION_ID}.action.STOP_GUARDIAN"
     }
 }
