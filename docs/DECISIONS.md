@@ -112,3 +112,10 @@ The inference library has a synchronous decode call. When an active batch loses
 eligibility, the :ai service may terminate only its own process after verifying its
 process name. The owner retains pending state on disconnect. A stopped worker does
 not commit partial results. Unmetered Wi-Fi is mandatory even with local weights.
+
+## ADR-017 — Visible SOS review (owner confirmed 2026-12-12)
+
+Keep Android emergency calls, alarms, process priorities and microphone indicators intact.
+Five power presses request a cancellable UI. Sharing requires an explicit user action.
+No cover screen, unattended sending or automatic SMS. This supersedes conflicting parts
+of V2-07 and V2-08.

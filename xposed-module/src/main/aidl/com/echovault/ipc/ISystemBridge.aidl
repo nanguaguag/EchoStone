@@ -5,4 +5,5 @@ interface ISystemBridge {
     oneway void onSilentSosTriggered(long triggerEpochMs, int pressCount);
     boolean isGuardianActive();
     oneway void onRamFlashbackTriggered(long triggerEpochMs);
+    boolean isSosShortcutEnabled();
 }

@@ -2,6 +2,8 @@ package com.melonhu.echovault.ipc
 
 import android.content.ContentProvider
 import android.content.ContentValues
+import android.content.Context
+import kotlinx.coroutines.flow.MutableStateFlow
 import android.database.Cursor
 import android.net.Uri
 import android.os.Binder
@@ -26,8 +28,13 @@ class EchoBridgeProvider : ContentProvider() {
 
         override fun onSilentSosTriggered(triggerEpochMs: Long, pressCount: Int) {
             if (!isAuthorizedSystemUid(Binder.getCallingUid())) return
-            // V2 will dispatch to SOS subsystem; V1 keeps stub non-blocking.
-            Log.i(TAG, "Silent SOS stub event received: count=$pressCount")
+            if (pressCount == 5 && isSosShortcutEnabled()) sosReview.value = triggerEpochMs
+        }
+
+        override fun isSosShortcutEnabled(): Boolean {
+            if (!isAuthorizedSystemUid(Binder.getCallingUid())) return false
+            val app = context ?: return false
+            return sosPreferences(app).getBoolean("enabled", false)
         }
 
         override fun onRamFlashbackTriggered(triggerEpochMs: Long) {
@@ -73,6 +80,11 @@ class EchoBridgeProvider : ContentProvider() {
     ): Int = 0
 
     internal companion object {
+        val sosReview = MutableStateFlow(0L)
+
+        fun sosPreferences(context: Context) =
+            context.createDeviceProtectedStorageContext().getSharedPreferences("sos", Context.MODE_PRIVATE)
+
         private const val TAG = "EchoBridgeProvider"
         private const val PER_USER_RANGE = 100_000
         private const val METHOD_ACQUIRE_SYSTEM_BRIDGE = "acquire_system_bridge"

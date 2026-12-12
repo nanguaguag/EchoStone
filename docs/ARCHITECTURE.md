@@ -233,3 +233,9 @@ Wi-Fi and verified models. Recheck before each segment and decode, during the re
 at 250 ms intervals and before result insertion. Screen-on and unplug broadcasts abort
 active inference in the dedicated child. WorkManager timing and broadcast delivery
 are OS-dependent. No foreground bypass is enabled.
+
+### V2-07 optional power shortcut
+
+The system key callback observes only power and volume-down timing. A prestarted worker
+handles provider lookup, opt-in checks and one-way IPC after a matching gesture.
+The power gesture requests an app review under ADR-017. No system gestures are consumed.

@@ -5,7 +5,7 @@
 ## Current Status
 
 * V2 branch from main a5c49bf. Ordinary EchoDebug installs only. V1 soak remains independent on main.
-* Next focus is V2-07. Privileged V2 checks are PENDING_PRIV_DEVICE.
+* Next focus is V2-08. Privileged V2 checks are PENDING_PRIV_DEVICE.
 
 ### V2 verification command
 
@@ -222,4 +222,11 @@ JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10 ./gradlew :xposed-module:compi
   In-flight device cancellation latency and the hour-in-five-minutes benchmark remain PENDING_DEVICE.
 * V2 Gradle command BUILD SUCCESSFUL in 56s. App 39/39, Xposed 3/3, lint 0 errors / 20 warnings.
   R8 metadata warnings persist. APK bytes arm64 17092212, x86_64 18904766. Both passed zipalign,
+  0x4000 ELF and dexdump hook/client checks. Xposed runtime stdlib and annotations only.
+
+### V2-07 (2026-12-12)
+
+* Owner-selected visible review path only (ADR-017). Hardware gesture PENDING_PRIV_DEVICE.
+* V2 Gradle command BUILD SUCCESSFUL in 52s. App 39/39, Xposed 5/5, lint 0 errors / 20 warnings.
+  R8 metadata warnings persist. APK bytes arm64 17092788, x86_64 18905342. Both passed zipalign,
   0x4000 ELF and dexdump hook/client checks. Xposed runtime stdlib and annotations only.

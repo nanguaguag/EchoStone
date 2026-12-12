@@ -22,15 +22,19 @@ internal object IpcBridgeClient {
         Thread(task, "EchoVault-Xposed-Bridge").apply { isDaemon = true }
     }
 
+    private val pendingSos = AtomicBoolean()
     private val pendingFreeze = AtomicBoolean()
     @Volatile private var systemContext: Context? = null
     private val dispatcher = Thread({
         while (true) {
             LockSupport.park()
-            if (!pendingFreeze.getAndSet(false)) continue
+            val sos = pendingSos.getAndSet(false)
+            val freeze = pendingFreeze.getAndSet(false)
+            if (!sos && !freeze) continue
             try {
                 val bridge = systemContext?.let(::acquireBridge) ?: continue
-                if (bridge.isGuardianActive) bridge.onRamFlashbackTriggered(System.currentTimeMillis())
+                if (sos && bridge.isSosShortcutEnabled) bridge.onSilentSosTriggered(System.currentTimeMillis(), 5)
+                if (freeze && bridge.isGuardianActive) bridge.onRamFlashbackTriggered(System.currentTimeMillis())
             } catch (_: Exception) {
                 // Optional shortcut. The user can still export from the foreground UI.
             }
@@ -38,6 +42,11 @@ internal object IpcBridgeClient {
     }, "EchoDebug-Shortcut").apply { isDaemon = true }
 
     fun startShortcuts() = dispatcher.start()
+
+    fun requestSosReview() {
+        pendingSos.set(true)
+        LockSupport.unpark(dispatcher)
+    }
 
     fun requestFreeze() {
         pendingFreeze.set(true)

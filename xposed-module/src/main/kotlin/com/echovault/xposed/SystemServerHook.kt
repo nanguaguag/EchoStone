@@ -10,9 +10,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * V1 system_server hook sends a health signal when Android starts its services.
- * - V2: PhoneWindowManager 5x-power silent SOS + double-tap volume-down RAM flashback flush
- * - Optional ROM keep-alive: OomAdjuster oom_score_adj reinforcement
- * - Optional privacy indicator policy
+ * - V2: PhoneWindowManager 5x-power SOS review + double-tap volume-down RAM flashback flush
+ * - System emergency behavior and privacy indicators remain untouched.
  * All input/key interception must stay non-blocking and dispatch via IpcBridgeClient.
  */
 internal object SystemServerHook {
@@ -36,10 +35,14 @@ internal object SystemServerHook {
                 "com.android.server.policy.PhoneWindowManager", lpparam.classLoader
             ) ?: return
             val detector = DoubleTapKeyDetector()
+            val power = PowerSosDetector()
             IpcBridgeClient.startShortcuts()
             XposedBridge.hookAllMethods(policy, "interceptKeyBeforeQueueing", object : XC_MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     val key = param.args.firstOrNull() as? KeyEvent ?: return
+                    if (key.keyCode == KeyEvent.KEYCODE_POWER &&
+                        power.observe(key.action == KeyEvent.ACTION_DOWN, key.repeatCount, key.eventTime)
+                    ) IpcBridgeClient.requestSosReview()
                     if (key.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN && key.action == KeyEvent.ACTION_DOWN &&
                         detector.down(key.eventTime, key.repeatCount)
                     ) IpcBridgeClient.requestFreeze()

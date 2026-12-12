@@ -313,3 +313,11 @@ shredded). Success updates transcripts, FTS and status 1 in one transaction. Mis
 invalid-sized files, detected tag failures and unexpected EOF can be skipped with status 2.
 Other failures leave rows pending. IAiInference.cancelBatch is a one-way cancellation
 signal to the private inference process. The caller always releases its binding.
+
+### V2-07 visible help request
+
+The existing onSilentSosTriggered method name remains for wire compatibility only.
+It raises a pending, cancellable review request and never sends data. The added
+isSosShortcutEnabled() is UID-checked and read on the shortcut worker. DE preference
+sos/enabled defaults to false. Five distinct non-repeat power downs in a rolling
+2500 ms window wake the worker. The input callback never changes an event or result.
