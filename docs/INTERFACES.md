@@ -267,3 +267,14 @@ TranscriptStore replaces one segment's utterances atomically. Offsets are millis
 relative to segment start. Search returns at most 100 matches with optional foreground
 package equality. Three or more code points use a bound literal FTS5 phrase ordered by
 BM25, shorter queries use a substring scan. Neither path logs query text.
+
+### V2-03 external VAD
+
+`nativeInstallSilero(handle: Long, model: ByteArray): Boolean` runs once on the capture owner
+before PCM ingestion. Accept only mono ambient 16 kHz and exact SHA-256
+`f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31`
+from CE `ce_files/models/silero_vad.onnx` (2204103 bytes). The Kotlin verifier authenticates
+the same bytes sent to JNI. C++ copies the 16 kHz tensors at installation. No retained JNI
+references. L2 candidates accumulate into 512-sample windows with 64 samples of context.
+Start at probability >= 0.50, sustain at >= 0.35. Reset hidden state, cell and context on
+segment close or flush. Locked, absent, different or invalid weights leave the RMS/ZCR gate active.

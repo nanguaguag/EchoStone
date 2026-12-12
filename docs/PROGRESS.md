@@ -5,7 +5,7 @@
 ## Current Status
 
 * V2 branch from main a5c49bf. Ordinary EchoDebug installs only. V1 soak remains independent on main.
-* Next focus is V2-03. Privileged V2 checks are PENDING_PRIV_DEVICE.
+* Next focus is V2-04. Privileged V2 checks are PENDING_PRIV_DEVICE.
 
 ### V2 verification command
 
@@ -181,3 +181,16 @@ JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10 ./gradlew :xposed-module:compi
 * Serial-scoped EchoDebug install -r succeeded. Microphone denied. Cold launch returned ok.
   Verified private vault.db (49152 bytes), db.key and keys.v1 exist. Real legacy upgrade and
   search latency pending. Host SQL contract covered row equality, ranking, offsets, app filter and deletion.
+
+### V2-03 (2026-12-12)
+
+* Fixed-graph Silero VAD with external weights from snakers4/silero-vad
+  `src/silero_vad/data/silero_vad.onnx`. Host comparison against ONNX Runtime 1.32.0
+  across 64 consecutive synthetic windows (silence, seeded noise, sine) gave maximum
+  absolute probability difference 2.265e-6. The model was used only on the host.
+* `cmake -S native-audio-engine -B build-host -G Ninja && cmake --build build-host && ctest --test-dir build-host --output-on-failure --verbose` passed 1/1 in 0.45s.
+  Includes stateful mock, zero allocations and flush. JVM tests also compile a native
+  hysteresis/reset probe. V2 Gradle command passed in 48s, app 32/32, Xposed 2/2,
+  lint 0 errors / 18 warnings, R8 metadata warnings, verified callback and bridge.
+  APK 18953392 bytes, all 8 ELF aligned 0x4000, Xposed classpath unchanged.
+  Speech quality, power and model-enabled capture remain PENDING_DEVICE.

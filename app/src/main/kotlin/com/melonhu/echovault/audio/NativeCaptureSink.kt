@@ -64,6 +64,9 @@ internal class NativeCaptureSink private constructor(
         ): NativeCaptureSink? {
             if (!NativeAudioEngine.ensureLoaded()) return null
             if (!publisher.prepare()) return null
+            val model = if (sampleRateHz == 16000 && channels == 1 && sourceTag == "amb") {
+                publisher.sileroModel()
+            } else null
             val handle = NativeAudioEngine.nativeCreate(
                 sampleRateHz = sampleRateHz,
                 channels = channels,
@@ -74,6 +77,7 @@ internal class NativeCaptureSink private constructor(
                 outputDir = publisher.captureDir.absolutePath,
                 sourceTag = sourceTag
             )
+            if (handle != 0L && model != null) NativeAudioEngine.nativeInstallSilero(handle, model)
             return if (handle == 0L) null else NativeCaptureSink(handle, publisher, contextAnchors, peer)
         }
     }

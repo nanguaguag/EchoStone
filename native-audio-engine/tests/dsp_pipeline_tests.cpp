@@ -224,6 +224,33 @@ void test_ring_buffer_chronological_wrap() {
              "RingBuffer preserves chronological order after overwrite");
 }
 
+void test_stateful_vad() {
+    struct WindowVad final : echovault::IVadDetector {
+        std::size_t pending = 0;
+        int windows = 0;
+        bool is_speech(std::span<const int16_t> pcm, int) noexcept override {
+            pending += pcm.size();
+            if (pending >= 512) {
+                pending -= 512;
+                ++windows;
+            }
+            return windows > 0;
+        }
+        void reset() noexcept override { pending = 0; windows = 0; }
+    };
+    echovault::AudioPipeline pipeline;
+    auto detector = std::make_unique<WindowVad>();
+    auto* state = detector.get();
+    EV_CHECK(pipeline.init({}, std::move(detector)), "Stateful detector initializes");
+    const auto samples = generate_sine(800.0, 16000, 60, 9000.0);
+    watch_allocations = true;
+    const auto result = pipeline.process_pcm(samples, 1000);
+    watch_allocations = false;
+    EV_CHECK(result == 0 && state->windows == 1 && state->pending == 448, "Carry across 20 ms frames");
+    EV_CHECK(allocation_count == 0, "Stateful VAD allocates nothing");
+    EV_CHECK(pipeline.flush_segment() == 0 && !state->windows && !state->pending, "Flush clears VAD");
+}
+
 void test_three_second_ring_and_pipeline_preroll() {
     constexpr std::size_t kCapacity = 48000;
     std::vector<int16_t> input(kCapacity + 320);
@@ -585,6 +612,7 @@ void test_ogg_opus_muxer_1s_roundtrip() {
 }  // namespace
 
 int main() {
+    test_stateful_vad();
     test_biquad_hpf_attenuates_pocket_rumble();
     test_biquad_hpf_sweep_and_stereo();
     test_energy_gate_and_hangover();

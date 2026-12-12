@@ -61,6 +61,7 @@ target_compile_options(echovault_file_io PRIVATE -Wall -Wextra -Wpedantic
 add_library(echovault_dsp STATIC
     src/biquad_hpf.cpp
     src/energy_gate.cpp
+    src/silero_vad.cpp
     src/ring_buffer.cpp
     src/ram_flashback_ring.cpp
     src/opus_encoder.cpp
@@ -68,6 +69,7 @@ add_library(echovault_dsp STATIC
     src/audio_pipeline.cpp
 )
 
+set_source_files_properties(src/silero_vad.cpp PROPERTIES COMPILE_OPTIONS "-O3")
 target_include_directories(echovault_dsp
     PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/include"

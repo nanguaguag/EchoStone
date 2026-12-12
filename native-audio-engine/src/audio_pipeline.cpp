@@ -221,6 +221,7 @@ uint16_t AudioPipeline::pre_skip_48k() const noexcept {
 }
 
 bool AudioPipeline::close_active_segment() noexcept {
+    if (stats_.recording_active && vad_) vad_->reset();
     const auto start_ms = stats_.active_segment_start_ms;
     const auto duration_ms = stats_.active_segment_duration_ms;
     stats_.recording_active = false;

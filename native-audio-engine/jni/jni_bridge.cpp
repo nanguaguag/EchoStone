@@ -1,5 +1,6 @@
 #include "echovault/audio_pipeline.hpp"
 
+#include "echovault/silero_vad.hpp"
 #include <jni.h>
 
 #include <array>
@@ -63,6 +64,25 @@ Java_com_melonhu_echovault_audio_nativeengine_NativeAudioEngine_nativeCreate(
             ? static_cast<jlong>(reinterpret_cast<uintptr_t>(pipeline.release())) : 0;
     } catch (...) {
         return 0;
+    }
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_melonhu_echovault_audio_nativeengine_NativeAudioEngine_nativeInstallSilero(
+    JNIEnv* env, jobject, jlong handle, jbyteArray model) {
+    auto* pipeline = from_handle(handle);
+    if (!pipeline || !model || env->ExceptionCheck() || pipeline->config().channels != 1 ||
+        pipeline->config().sample_rate_hz != 16000) return JNI_FALSE;
+    const auto size = env->GetArrayLength(model);
+    if (env->ExceptionCheck() || size != echovault::SileroVadDetector::model_size) return JNI_FALSE;
+    try {
+        std::vector<uint8_t> bytes(size);
+        env->GetByteArrayRegion(model, 0, size, reinterpret_cast<jbyte*>(bytes.data()));
+        if (env->ExceptionCheck()) return JNI_FALSE;
+        pipeline->install_vad(std::make_unique<echovault::SileroVadDetector>(bytes));
+        return JNI_TRUE;
+    } catch (...) {
+        return JNI_FALSE;
     }
 }
 

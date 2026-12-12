@@ -202,3 +202,9 @@ legacy rows with IDs to an encrypted sibling, checks the count and sets schema v
 The writer closes and syncs the import before atomic rename. Successful reopen precedes
 unlinking the legacy database and journals. Unlink cannot guarantee flash block erasure.
 Model workers must use app-owned IPC for database access.
+
+### V2-03 L3 gate
+
+The optional ambient IVadDetector evaluates the pinned Silero graph on L2 candidate
+frames. It gates segment start. Existing energy hangover and rotation still control
+recording continuity. No weights, JNI headers or inference runtime are linked into DSP.

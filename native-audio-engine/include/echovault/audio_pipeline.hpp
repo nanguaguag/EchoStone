@@ -13,6 +13,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace echovault {
@@ -74,6 +75,8 @@ public:
               std::unique_ptr<IVadDetector> vad = nullptr,
               std::unique_ptr<IOpusEncoder> encoder = nullptr);
 
+    // Installation is serialized by the owner before the first PCM burst.
+    void install_vad(std::unique_ptr<IVadDetector> detector) noexcept { vad_ = std::move(detector); }
     int process_pcm(std::span<const int16_t> pcm_interleaved, int64_t timestamp_ms) noexcept;
     int flush_segment() noexcept;
     int update_mode(std::string source_tag, int bitrate_bps);

@@ -80,3 +80,10 @@ fails closed when required keys are unavailable. Existing key bundles are never 
 Use the SQLCipher Android driver for the CE index and built-in FTS5 trigram for mixed
 CJK and Latin text. Keep the V1 table intact. Avoid opening the index from Direct Boot.
 Use an independent database passphrase protected by the V2-01 Keystore hierarchy.
+
+## ADR-013 — Fixed Silero graph
+
+The generic ONNX Runtime Android 1.32.0 AAR exceeds the APK budget even compressed.
+V2-03 specializes the official Silero 16 kHz branch in portable C++20. Only the exact
+serialized model in INTERFACES is supported. Changes require re-extracting tensor offsets,
+checking the graph and validating probabilities against ONNX Runtime before changing the digest.

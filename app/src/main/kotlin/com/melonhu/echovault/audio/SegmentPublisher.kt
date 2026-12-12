@@ -24,6 +24,10 @@ internal class SegmentPublisher(
 ) {
     val captureDir = File(paths.audioOutputDir, ".capture-$sourceTag")
 
+    fun sileroModel(): ByteArray? = SileroVadVerifier.load(
+        paths.tier == StorageTier.CE_HOT_VAULT, storage::ceModelsDir
+    )
+
     fun prepare(): Boolean = handleStorageFailures {
         storage.prepareKeys(paths.tier)
         Files.createDirectories(captureDir.toPath())

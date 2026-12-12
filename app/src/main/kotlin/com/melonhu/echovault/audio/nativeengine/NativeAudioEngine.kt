@@ -54,6 +54,8 @@ internal object NativeAudioEngine {
         sourceTag: String
     ): Long
 
+    external fun nativeInstallSilero(handle: Long, model: ByteArray): Boolean
+
     external fun nativeProcessPcmDirect(
         handle: Long,
         pcmBuffer: ByteBuffer,
