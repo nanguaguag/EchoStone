@@ -26,6 +26,8 @@ import com.melonhu.echovault.audio.ForegroundPackageTracker
 import com.melonhu.echovault.audio.MediaPollutionMonitor
 import com.melonhu.echovault.audio.MicConcurrencyMonitor
 import com.melonhu.echovault.audio.CommunicationBackoff
+import com.melonhu.echovault.audio.BluetoothMicRouter
+import com.melonhu.echovault.audio.SceneAutomationEngine
 import com.melonhu.echovault.audio.NativeCaptureSink
 import com.melonhu.echovault.audio.PcmCaptureLoop
 import com.melonhu.echovault.audio.PcmCaptureSource
@@ -64,6 +66,7 @@ class EchoKeepAliveService : Service() {
     private var policyJob: Job? = null
     private var captureJob: Job? = null
     private var source: PcmCaptureSource? = null
+    private lateinit var router: BluetoothMicRouter
     private lateinit var foregroundTracker: ForegroundPackageTracker
 
     override fun onCreate() {
@@ -86,10 +89,13 @@ class EchoKeepAliveService : Service() {
         foregroundTracker = ForegroundPackageTracker(this)
         val activeMode = EchoRuntimeCoordinator.arbitrator.activeMode
         val microphone = AndroidMicCaptureSource.ambient(this)
+        router = BluetoothMicRouter(
+            requireNotNull(getSystemService(AudioManager::class.java)), SceneAutomationEngine(this), foregroundTracker
+        )
         source = microphone
         EchoRuntimeCoordinator.setServiceRunning(true)
         EchoBridgeProvider.guardianActiveFlag = true
-        EchoRuntimeCoordinator.arbitrator.updateSignals { it.copy(guardianEnabled = true) }
+        EchoRuntimeCoordinator.arbitrator.updateSignals { it.copy(guardianEnabled = true, privacyMuted = true) }
 
         modeJob = serviceScope.launch {
             activeMode.collect { mode ->
@@ -138,6 +144,7 @@ class EchoKeepAliveService : Service() {
         val arbitrator = EchoRuntimeCoordinator.arbitrator
         try {
             coroutineScope {
+                launch { router.monitor(handler, arbitrator) { source?.interruptRead() } }
                 launch { CommunicationBackoff(audio, handler, arbitrator).monitor() }
                 launch { MicConcurrencyMonitor(audio, handler, arbitrator).monitor() }
                 launch { MediaPollutionMonitor(this@EchoKeepAliveService, audio, handler, arbitrator, foregroundTracker).monitor() }
@@ -150,7 +157,7 @@ class EchoKeepAliveService : Service() {
         Unit
     }
 
-    private suspend fun captureAmbient(microphone: PcmCaptureSource) =
+    private suspend fun captureAmbient(microphone: AndroidMicCaptureSource) =
         EchoRuntimeCoordinator.ambientCaptureMutex.withLock {
             val storage = StorageTierManager.create(this)
             val contextAnchors = ContextAnchorProvider(this) {
@@ -170,13 +177,16 @@ class EchoKeepAliveService : Service() {
             var retryMs = 1000L
             while (coroutine.isActive) {
                 activeMode.first { it == ambientMode }
+                val plan = router.plan
+                microphone.preferred = plan.input
                 val result = try {
                     SegmentIndex.open(this, storage).use { index ->
                         val paths = storage.ensureActiveTierDirectories()
-                        val publisher = SegmentPublisher(storage, paths, index, SOURCE_TAG)
+                        val publisher = SegmentPublisher(storage, paths, index, plan.tag, plan.scene.sleep)
                         val sink = NativeCaptureSink.open(
-                            SAMPLE_RATE_HZ, CHANNELS, SOURCE_TAG, publisher, contextAnchors,
-                            ramOnly = CaptureControls.preferences(this).getBoolean("enabled", false)
+                            SAMPLE_RATE_HZ, CHANNELS, plan.tag, publisher, contextAnchors,
+                            ramOnly = CaptureControls.preferences(this).getBoolean("enabled", false),
+                            scene = plan.scene
                         )
                         sink?.use {
                             if (paths.tier == StorageTier.CE_HOT_VAULT &&
@@ -188,7 +198,7 @@ class EchoKeepAliveService : Service() {
                                 microphone, it,
                                 shouldCapture = {
                                     coroutine.isActive && activeMode.value == ambientMode &&
-                                        storage.currentTier() == paths.tier
+                                        storage.currentTier() == paths.tier && !plan.scene.muted && router.plan == plan
                                 },
                                 onMicrophoneOpen = EchoRuntimeCoordinator::setAmbientMicOpen
                             )
@@ -197,6 +207,7 @@ class EchoKeepAliveService : Service() {
                 } catch (_: IOException) {
                     CaptureResult.PROCESS_FAILED
                 }
+                if (plan.input != null && result == CaptureResult.OPEN_FAILED) router.reject(plan.input)
                 if (result == CaptureResult.YIELDED) {
                     retryMs = 1000L
                 } else {
@@ -238,7 +249,6 @@ class EchoKeepAliveService : Service() {
         private const val NOTIFICATION_ID = 1001
         private const val SAMPLE_RATE_HZ = 16000
         private const val CHANNELS = 1
-        private const val SOURCE_TAG = "amb"
         val ACTION_STOP = "${BuildConfig.APPLICATION_ID}.action.STOP_GUARDIAN"
     }
 }

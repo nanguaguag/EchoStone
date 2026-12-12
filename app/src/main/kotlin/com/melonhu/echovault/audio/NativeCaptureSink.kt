@@ -85,7 +85,8 @@ internal class NativeCaptureSink private constructor(
             publisher: SegmentPublisher,
             contextAnchors: ContextAnchorProvider,
             peer: PeerMetadata? = null,
-            ramOnly: Boolean = false
+            ramOnly: Boolean = false,
+            scene: Scene? = null
         ): NativeCaptureSink? {
             if (!NativeAudioEngine.ensureLoaded()) return null
             if (!publisher.prepare()) return null
@@ -97,13 +98,17 @@ internal class NativeCaptureSink private constructor(
                 channels = channels,
                 bitrateBps = if (channels == 2) 32000 else 24000,
                 hpfCutoffHz = 120.0f,
-                energyThresholdDbfs = -42.0f,
+                energyThresholdDbfs = if (scene?.sleep == true) -48.0f else -42.0f,
                 preRollSeconds = 3,
                 outputDir = publisher.captureDir.absolutePath,
                 sourceTag = sourceTag
             )
             if (handle != 0L && model != null) NativeAudioEngine.nativeInstallSilero(handle, model)
             if (handle == 0L) return null
+            if (scene != null && NativeAudioEngine.nativeSetMode(handle, sourceTag, scene.bitrate) != 0) {
+                NativeAudioEngine.nativeDestroy(handle)
+                return null
+            }
             if (ramOnly && NativeAudioEngine.nativeSetRamFlashbackMode(handle, true, 11 * 512 * 1024) != 0) {
                 NativeAudioEngine.nativeDestroy(handle)
                 return null

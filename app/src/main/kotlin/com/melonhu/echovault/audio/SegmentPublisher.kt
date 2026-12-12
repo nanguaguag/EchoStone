@@ -20,7 +20,8 @@ internal class SegmentPublisher(
     private val storage: StorageTierManager,
     private val paths: StorageTierPaths,
     private val index: SegmentIndex,
-    private val sourceTag: String
+    private val sourceTag: String,
+    private val sleep: Boolean = false
 ) {
     val captureDir = File(paths.audioOutputDir, ".capture-$sourceTag")
 
@@ -71,7 +72,7 @@ internal class SegmentPublisher(
             btDeviceName = anchors.btDeviceName,
             wifiSsid = anchors.wifiSsid,
             cellId = anchors.cellId,
-            flags = event.flags
+            flags = event.flags or (if (sleep) SegmentRecord.FLAG_SLEEP else 0)
         )
         return handleStorageFailures {
             val encrypted = File(captureDir, "$name.enc")

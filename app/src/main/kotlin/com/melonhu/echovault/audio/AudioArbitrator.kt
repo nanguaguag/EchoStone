@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.asStateFlow
 
 enum class CaptureSourceMode {
     IDLE,
+    PRIVACY_MUTED,
     AMBIENT_GUARDIAN,
     MEDIA_PLAYBACK_SUPPRESSED,
     EXTERNAL_APP_BACKOFF,
@@ -15,6 +16,7 @@ enum class CaptureSourceMode {
 
 data class ArbitrationSignals(
     val guardianEnabled: Boolean = false,
+    val privacyMuted: Boolean = false,
     val cellularCallActive: Boolean = false,
     val voipCallActive: Boolean = false,
     val externalMicBusy: Boolean = false,
@@ -50,6 +52,7 @@ internal class AudioArbitrator {
             if (s.cellularCallActive) return CaptureSourceMode.CELLULAR_VOICE_CALL
             if (s.voipCallActive) return CaptureSourceMode.VOIP_BYPASS
             if (!s.guardianEnabled) return CaptureSourceMode.IDLE
+            if (s.privacyMuted) return CaptureSourceMode.PRIVACY_MUTED
             if (s.externalMicBusy) return CaptureSourceMode.EXTERNAL_APP_BACKOFF
             if (s.speakerAntiPollutionEnabled && s.speakerMediaPlaying) {
                 return CaptureSourceMode.MEDIA_PLAYBACK_SUPPRESSED

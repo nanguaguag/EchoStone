@@ -334,3 +334,13 @@ The guardian observes AudioManager communication mode. Android 12+ uses the mode
 listener, Android 10–11 samples once a second alongside existing recording callbacks.
 A communication claim suspends ambient capture. Telecom retains priority. OEM mode
 reporting and actual release latency require a separate device.
+
+### V3-05 ambient route and scenes
+
+The guardian waits for an initial scene decision. Input device callbacks and a 15-second
+policy refresh drive route changes. Only the ambient AudioRecord requests a preferred
+input. The system communication device and call routes remain untouched. Unsupported
+SCO routing falls back to platform default after a failed open. A changed plan interrupts
+the read, closes the source and flushes the old publisher before starting a new handle.
+As with other owner restarts, unsaved RAM flashback history does not span this boundary.
+Device changes, scene refresh and HAL release can introduce gaps.

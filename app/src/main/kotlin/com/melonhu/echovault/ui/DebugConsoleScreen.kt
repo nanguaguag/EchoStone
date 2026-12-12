@@ -313,6 +313,7 @@ private fun guardianStatusLabel(state: DiagnosticsUiState): String = when {
 
 private fun modeLabel(mode: CaptureSourceMode): String = when (mode) {
     CaptureSourceMode.IDLE -> "Idle"
+    CaptureSourceMode.PRIVACY_MUTED -> "隐私区域，暂停环境录音"
     CaptureSourceMode.AMBIENT_GUARDIAN -> "Capturing ambient audio"
     CaptureSourceMode.MEDIA_PLAYBACK_SUPPRESSED -> "Paused for speaker media"
     CaptureSourceMode.EXTERNAL_APP_BACKOFF -> "Yielding to another app"

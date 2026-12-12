@@ -87,6 +87,7 @@ private fun Timeline(state: TimelineState, vm: TimelineViewModel, review: () -> 
                 Text(stringResource(R.string.app_name), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
                 Text("回响时间线", style = MaterialTheme.typography.headlineMedium)
             }
+            SceneSettings()
             if (gate != null) {
                 IconButton({ gate.authenticate(true) }) {
                     Icon(if (gate.enabled) Icons.Outlined.Lock else Icons.Outlined.LockOpen,

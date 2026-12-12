@@ -81,7 +81,7 @@ internal class MediaPollutionMonitor(
     }
 }
 
-private val meetingPackages = setOf(
+internal val meetingPackages = setOf(
     "com.tencent.wemeet.app", "us.zoom.videomeetings", "com.ss.android.lark", "com.microsoft.teams",
     "com.ss.android.lark.kami", "com.google.android.apps.meetings"
 )

@@ -4,6 +4,26 @@
 
 ## Current Status
 
+### V3-05 · 2026-12-12 · DONE
+
+Opt-in input routing, scene settings, sleep tagging, default fallback and hashed Wi-Fi
+privacy rules. No geolocation collection. PENDING_DEVICE for actual SCO/BLE, OEM fallback,
+sleep sensitivity, SSID visibility and transition gaps. No device access. Unconfirmed BT
+routes fail back to the system default. Scene changes can drop unsaved RAM history.
+Host and shell exit 0 (0.404 s), CTest 1/1 0.09 s. Gradle BUILD SUCCESSFUL in 1m 39s,
+app 61/61, Xposed 6/6, lint 0 errors / 33 warnings. Xposed stdlib and annotations only.
+EchoDebug APK audit PASS 1.507 s, arm64 18623123 and x86_64 18523205 bytes, all 12 ELF
+LOAD 0x4000, identity, ZIP, signature and dexdump passed. Next V3-06.
+
+Verification commands
+
+```bash
+cmake -S native-audio-engine -B build-host -G Ninja && cmake --build build-host && ctest --test-dir build-host --output-on-failure --verbose
+sh -n magisk-module/customize.sh && sh -n magisk-module/service.sh && sh -n magisk-module/uninstall.sh
+export JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10; export PATH="$JAVA_HOME/bin:$PATH"; ./gradlew :xposed-module:compileDebugKotlin :xposed-module:testDebugUnitTest --rerun :app:testDebugUnitTest --rerun :app:lintDebug :app:assembleDebug :xposed-module:dependencies --configuration debugRuntimeClasspath --no-daemon
+python3 scripts/verify_v2_apks.py
+```
+
 ### V3-04 · 2026-12-12 · PARTIAL
 
 Communication backoff, bridge rejection tests and guarded hook dispatch. No third-party

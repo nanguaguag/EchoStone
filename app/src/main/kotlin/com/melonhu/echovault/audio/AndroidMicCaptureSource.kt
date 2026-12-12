@@ -10,6 +10,7 @@ import androidx.core.content.ContextCompat
 import java.nio.ByteBuffer
 
 internal class AndroidMicCaptureSource(private val audioSources: IntArray) : PcmCaptureSource {
+    var preferred: android.media.AudioDeviceInfo? = null
     private val lifecycleLock = Any()
 
     @Volatile
@@ -33,9 +34,12 @@ internal class AndroidMicCaptureSource(private val audioSources: IntArray) : Pcm
                 attempt = AudioRecord.Builder().setAudioSource(audioSource).setAudioFormat(format)
                     .setBufferSizeInBytes(maxOf(bufferBytes, minimum)).build()
                 if (attempt.state == AudioRecord.STATE_INITIALIZED) {
+                    val device = preferred
+                    if (device != null && !attempt.setPreferredDevice(device)) continue
                     EchoRuntimeCoordinator.rememberRecordingSession(attempt.audioSessionId)
                     attempt.startRecording()
                     if (attempt.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                        if (device != null && attempt.routedDevice?.id != device.id) continue
                         record = attempt
                         return@synchronized true
                     }

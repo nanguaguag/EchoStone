@@ -449,3 +449,13 @@ VOIP_BYPASS is a legacy enum value for communication backoff only. No PCM or pee
 metadata crosses IPC. EchoBridgeProvider only brokers acquire_system_bridge to a
 nonnegative system app ID. acquire_voip_sink returns null even for the system UID.
 The R8-retained VoipAudioHook.init remains an inert compatibility method.
+
+### V3-05 scene rules
+
+DE config/scenes is atomically replaced by the UI. It contains a 32-byte random salt,
+three booleans (Bluetooth preference, automatic presets, economy), followed by optional
+private SSID, classroom SSID and accessory SHA-256(salt || trimmed UTF-8 name), each
+with a presence boolean. No location coordinates are collected. Existing usage access
+provides the meeting allowlist. Missing SSID with configured privacy rule mutes ambient.
+Privacy precedes meeting 32000, charging screen-off 22:00–07:00 sleep (-48 dBFS,
+flag 16), economy 16000 and default 24000. BT labels require a confirmed input route.
