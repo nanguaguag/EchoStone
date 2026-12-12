@@ -5,7 +5,7 @@
 ## Current Status
 
 * V2 branch from main a5c49bf. Ordinary EchoDebug installs only. V1 soak remains independent on main.
-* Next focus is V2-02. Privileged V2 checks are PENDING_PRIV_DEVICE.
+* Next focus is V2-03. Privileged V2 checks are PENDING_PRIV_DEVICE.
 
 ### V2 verification command
 
@@ -167,3 +167,17 @@ JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10 ./gradlew :xposed-module:compi
 * adb devices showed one target. Serial-scoped install -r returned Success and pm list packages
   confirmed both IDs. No microphone use. Real Keystore and locked boot remain untested.
   Native capture remains plaintext until sealed. See ARCHITECTURE for crash limits.
+
+### V2-02 (2026-12-12)
+
+* Maven Central metadata and Gradle dependencyInsight verified net.zetetic:sqlcipher-android:4.21.0
+  and androidx.sqlite:sqlite:2.7.0. The latter was needed explicitly after initial compilation failed.
+  Host SDK sqlite3 lacked FTS5. System sqlite3 rejected virtual table writes inside triggers,
+  so the DAO now maintains the index transactionally. /usr/bin/sqlite3 -bail :memory: passed the DDL.
+* V2 verification command returned BUILD SUCCESSFUL in 48s, app 30/30 and Xposed 2/2.
+  Lint 0 errors / 18 warnings. R8 metadata warning persists. dexdump retained the client and hook.
+  Compressed native packaging, APK 11532132 bytes, zipalign -c -P 16 4 passed,
+  all eight APK libraries had 0x4000 PT_LOAD alignment. Xposed runtime unchanged.
+* Serial-scoped EchoDebug install -r succeeded. Microphone denied. Cold launch returned ok.
+  Verified private vault.db (49152 bytes), db.key and keys.v1 exist. Real legacy upgrade and
+  search latency pending. Host SQL contract covered row equality, ranking, offsets, app filter and deletion.

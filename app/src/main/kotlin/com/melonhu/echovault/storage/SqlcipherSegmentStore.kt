@@ -2,25 +2,26 @@ package com.melonhu.echovault.storage
 
 import android.content.ContentValues
 import android.content.Context
-import android.content.ContextWrapper
+import android.database.DatabaseUtils
 import android.database.Cursor
-import android.database.sqlite.SQLiteDatabase
-import android.database.sqlite.SQLiteOpenHelper
+import android.database.sqlite.SQLiteDatabase as LegacyDatabase
+import net.zetetic.database.sqlcipher.SQLiteDatabase
+import java.io.IOException
+import java.io.RandomAccessFile
+import java.nio.file.StandardCopyOption
 import java.io.File
 import java.nio.file.Files
 
-internal class SqliteSegmentStore(context: Context, private val storage: StorageTierManager) : SegmentStore {
-    private val helper = SegmentDatabase(context.applicationContext, storage)
+internal class SqlcipherSegmentStore(context: Context, private val storage: StorageTierManager) : SegmentStore {
+    private val connection = lazy { open(context.applicationContext) }
+    val transcripts by lazy { TranscriptStore(::readable) }
 
     private fun readable(): SQLiteDatabase {
         storage.requireCeAvailable()
-        return helper.readableDatabase
+        return connection.value
     }
 
-    private fun writable(): SQLiteDatabase {
-        storage.requireCeAvailable()
-        return helper.writableDatabase
-    }
+    private fun writable() = readable()
 
     override fun insert(record: SegmentRecord): Long {
         val database = writable()
@@ -66,7 +67,10 @@ internal class SqliteSegmentStore(context: Context, private val storage: Storage
         database.beginTransaction()
         try {
             val deleted = database.delete(TABLE, "id = ? AND $EXPIRED_FILTER", arrayOf(id.toString()) + expiryArgs(cutoffMs))
-            if (deleted == 1) preparePayload()
+            if (deleted == 1) {
+                database.execSQL(TranscriptStore.PRUNE)
+                preparePayload()
+            }
             database.setTransactionSuccessful()
             return deleted == 1
         } finally {
@@ -84,6 +88,7 @@ internal class SqliteSegmentStore(context: Context, private val storage: Storage
                 val placeholders = batch.joinToString(",") { "?" }
                 deleted += database.delete(TABLE, "id IN ($placeholders)", batch.map(Long::toString).toTypedArray())
             }
+            database.execSQL(TranscriptStore.PRUNE)
             database.setTransactionSuccessful()
             deleted
         } finally {
@@ -114,7 +119,9 @@ internal class SqliteSegmentStore(context: Context, private val storage: Storage
     override fun setFlags(id: Long, flags: Int): Boolean =
         writable().update(TABLE, ContentValues().apply { put("flags", flags) }, "id = ?", arrayOf(id.toString())) == 1
 
-    override fun close() = helper.close()
+    override fun close() {
+        if (connection.isInitialized()) connection.value.close()
+    }
 
     private fun query(where: String?, args: Array<String>?, order: String, limit: String? = null): List<SegmentRecord> =
         readable().query(TABLE, null, where, args, null, null, order, limit).use { cursor ->
@@ -123,35 +130,89 @@ internal class SqliteSegmentStore(context: Context, private val storage: Storage
             }
         }
 
-    private class SegmentDatabase(context: Context, storage: StorageTierManager) : SQLiteOpenHelper(
-        VaultDatabaseContext(context, storage), "echovault.db", null, 1
-    ) {
-        private val assets = context.assets
-
-        override fun onCreate(db: SQLiteDatabase) {
-            val sql = assets.open("segment_schema.sql").bufferedReader().use { it.readText() }
-            val statements = sql.lineSequence()
-                .map { it.substringBefore("--") }
-                .joinToString("\n")
-                .split(';')
-            statements.map(String::trim).filter(String::isNotEmpty).forEach(db::execSQL)
-        }
-
-        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-            error("Unsupported EchoVault schema upgrade from $oldVersion to $newVersion")
+    private fun open(context: Context): SQLiteDatabase = synchronized(openLock) {
+        storage.requireCeAvailable()
+        System.loadLibrary("sqlcipher")
+        val dir = storage.ceDatabaseDir()
+        Files.createDirectories(dir.toPath())
+        val legacy = File(dir, "echovault.db")
+        val target = File(dir, "vault.db")
+        val key = VaultDatabaseKeyProvider(storage).load(target.exists())
+        try {
+            if (!target.exists()) {
+                val temp = File(dir, "vault.import")
+                LegacyDatabase.deleteDatabase(temp)
+                connect(temp, key).use { db ->
+                    db.beginTransaction()
+                    try {
+                        val schema = context.assets.open("segment_schema.sql").bufferedReader().use { it.readText() }
+                        schemaStatements(schema).forEach { db.execSQL(it) }
+                        if (legacy.exists()) importRows(legacy, db)
+                        db.version = 2
+                        db.setTransactionSuccessful()
+                    } finally {
+                        db.endTransaction()
+                    }
+                }
+                RandomAccessFile(temp, "rw").use { it.fd.sync() }
+                Files.move(temp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            }
+            val db = connect(target, key)
+            try {
+                if (db.version != 2) throw IOException("Unsupported encrypted schema")
+                if (legacy.exists() && !LegacyDatabase.deleteDatabase(legacy)) {
+                    throw IOException("Legacy database cleanup failed")
+                }
+                db
+            } catch (failure: Exception) {
+                db.close()
+                throw failure
+            }
+        } finally {
+            key.fill(0)
         }
     }
 
-    private class VaultDatabaseContext(context: Context, private val storage: StorageTierManager) :
-        ContextWrapper(context) {
-        override fun getDatabasePath(name: String): File {
-            val directory = storage.ceDatabaseDir()
-            Files.createDirectories(directory.toPath())
-            return File(directory, name)
+    private fun connect(file: File, key: ByteArray): SQLiteDatabase {
+        // Override the default destructive corruption handler, including wrong-key opens.
+        val db = SQLiteDatabase.openOrCreateDatabase(file, key.clone(), null) { _, error -> throw error }
+        try {
+            db.setForeignKeyConstraintsEnabled(true)
+            db.rawQuery("PRAGMA journal_mode=DELETE", emptyArray<String>()).use {
+                if (!it.moveToFirst() || !it.getString(0).equals("delete", true)) throw IOException("Unsafe journal")
+            }
+            return db
+        } catch (failure: Exception) {
+            db.close()
+            throw failure
+        }
+    }
+
+    private fun importRows(legacy: File, db: SQLiteDatabase) {
+        LegacyDatabase.openDatabase(legacy.path, null, LegacyDatabase.OPEN_READONLY, {
+            throw IOException("Legacy database corruption")
+        }).use { old ->
+            val count = DatabaseUtils.queryNumEntries(old, TABLE)
+            old.rawQuery("SELECT * FROM audio_segments ORDER BY id", null).use { rows ->
+                while (rows.moveToNext()) {
+                    val values = ContentValues()
+                    DatabaseUtils.cursorRowToContentValues(rows, values)
+                    db.insertOrThrow(TABLE, null, values)
+                }
+            }
+            db.rawQuery("SELECT count(*) FROM audio_segments", emptyArray<String>()).use {
+                if (!it.moveToFirst() || it.getLong(0) != count) throw IOException("Incomplete database import")
+            }
         }
     }
 
     companion object {
+        private val openLock = Any()
+
+        // The schema separates complete statements with blank lines.
+        fun schemaStatements(schema: String): List<String> =
+            schema.trim().split(Regex("""\r?\n\s*\r?\n""")).map { it.trim() }
+
         private const val TABLE = "audio_segments"
         private const val EXPIRED_FILTER = "start_epoch_ms < ? AND storage_tier = ? AND (flags & ?) = 0"
         private val CE_PATH = Regex("""\d{4}-\d{2}-\d{2}/[a-z0-9_]+\.opus(?:\.enc)?""")

@@ -36,7 +36,7 @@ internal class RetentionCleanerWorker(
         val storage = StorageTierManager.create(applicationContext)
         if (storage.currentTier() != StorageTier.CE_HOT_VAULT) return@withContext Result.retry()
         try {
-            SqliteSegmentStore(applicationContext, storage).use { store ->
+            SqlcipherSegmentStore(applicationContext, storage).use { store ->
                 RetentionCleaner(storage.ceAudioRoot(), store).prune()
             }
             Result.success()

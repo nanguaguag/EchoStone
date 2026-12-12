@@ -194,3 +194,11 @@ The owner journals the completion, syncs encrypted output, atomically renames it
 the plaintext. A crash before journaling or a failed seal can leave private plaintext in the spool.
 Journal recovery runs on the next preparation of that source and tier. DE migration decrypts
 directly into the CE encryptor. See ADR-011 and the V2-01 audio envelope contract.
+
+### V2-02 index upgrade
+
+The app process owns migration. On first unlocked database access, a transaction copies
+legacy rows with IDs to an encrypted sibling, checks the count and sets schema version 2.
+The writer closes and syncs the import before atomic rename. Successful reopen precedes
+unlinking the legacy database and journals. Unlink cannot guarantee flash block erasure.
+Model workers must use app-owned IPC for database access.

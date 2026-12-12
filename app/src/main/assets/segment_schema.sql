@@ -25,3 +25,18 @@ CREATE TABLE IF NOT EXISTS audio_segments (
 
 CREATE INDEX IF NOT EXISTS idx_segments_start_ms ON audio_segments(start_epoch_ms);
 CREATE INDEX IF NOT EXISTS idx_segments_tier ON audio_segments(storage_tier);
+
+CREATE TABLE IF NOT EXISTS transcript_segments (
+    id INTEGER PRIMARY KEY,
+    segment_uuid TEXT NOT NULL REFERENCES audio_segments(segment_uuid) ON DELETE CASCADE,
+    utterance_index INTEGER NOT NULL CHECK(utterance_index >= 0),
+    start_offset_ms INTEGER NOT NULL CHECK(start_offset_ms >= 0),
+    end_offset_ms INTEGER NOT NULL CHECK(end_offset_ms > start_offset_ms),
+    speaker_label TEXT,
+    emotion_tag TEXT,
+    event_tags TEXT,
+    text TEXT NOT NULL,
+    UNIQUE(segment_uuid, utterance_index)
+);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS transcript_fts USING fts5(text, tokenize='trigram');

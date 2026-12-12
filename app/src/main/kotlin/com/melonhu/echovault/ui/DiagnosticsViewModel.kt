@@ -22,7 +22,7 @@ import com.melonhu.echovault.boot.ForegroundGuardianAction
 import com.melonhu.echovault.boot.RecordingStartPolicy
 import com.melonhu.echovault.service.EchoKeepAliveService
 import com.melonhu.echovault.storage.SegmentRecord
-import com.melonhu.echovault.storage.SqliteSegmentStore
+import com.melonhu.echovault.storage.SqlcipherSegmentStore
 import com.melonhu.echovault.storage.StorageTier
 import com.melonhu.echovault.storage.StorageTierManager
 import kotlinx.coroutines.Dispatchers
@@ -150,7 +150,7 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
             return
         }
         vaultFlow.value = try {
-            SqliteSegmentStore(context, storage).use { store ->
+            SqlcipherSegmentStore(context, storage).use { store ->
                 val (count, bytes) = store.vaultTotals()
                 VaultSummary(count, bytes, store.recentSegments(8), available = true)
             }

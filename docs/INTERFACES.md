@@ -256,3 +256,14 @@ DE prepends EVD/01, u32 SPKI length, ephemeral P-256 SPKI and 32-byte salt.
 HKDF-SHA256 derives the segment key from ECDH with info `EchoDebug-DE-v1` followed by SPKI.
 Migration authenticates all chunks, atomically publishes fresh CE ciphertext, indexes CE byte length
 and removes the DE source after success. Interrupted retries compare authenticated contents.
+
+### V2-02 encrypted index
+
+CE `vault/db/vault.db` is SQLCipher schema v2. The independent 32-byte database password
+is wrapped in `db.key` through the CE chunk cipher. The schema asset separates whole
+statements by blank lines. All connections require foreign keys. Segment UUID deletion
+cascades to utterances and DAO operations update the trigram index in the same transaction.
+TranscriptStore replaces one segment's utterances atomically. Offsets are milliseconds
+relative to segment start. Search returns at most 100 matches with optional foreground
+package equality. Three or more code points use a bound literal FTS5 phrase ordered by
+BM25, shorter queries use a substring scan. Neither path logs query text.

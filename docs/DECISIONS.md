@@ -74,3 +74,9 @@ It wraps the random audio DEK and P-256 keypair in CE `vault/keys.v1`. Only the 
 copied to DE `config/sealing.pub`. The app caches unwrapped keys in process after unlock for
 screen-off operation. The optional user authentication setting defaults off. Capture preparation
 fails closed when required keys are unavailable. Existing key bundles are never silently reset.
+
+## ADR-012 — Encrypted transcript search
+
+Use the SQLCipher Android driver for the CE index and built-in FTS5 trigram for mixed
+CJK and Latin text. Keep the V1 table intact. Avoid opening the index from Direct Boot.
+Use an independent database passphrase protected by the V2-01 Keystore hierarchy.

@@ -65,6 +65,7 @@ android {
     }
 
     packaging {
+        jniLibs.useLegacyPackaging = true
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
@@ -77,6 +78,8 @@ kotlin {
 
 dependencies {
     implementation(project(":xposed-module"))
+    implementation(libs.sqlcipher)
+    implementation(libs.androidx.sqlite)
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)

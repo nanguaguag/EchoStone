@@ -37,6 +37,6 @@ internal class SegmentIndex(
 
     companion object {
         fun open(context: Context, storage: StorageTierManager): SegmentIndex =
-            SegmentIndex(storage, SqliteSegmentStore(context, storage))
+            SegmentIndex(storage, SqlcipherSegmentStore(context, storage))
     }
 }
