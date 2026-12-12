@@ -8,6 +8,10 @@ import androidx.lifecycle.viewModelScope
 import com.melonhu.echovault.core.ai.ModelAsset
 import com.melonhu.echovault.core.ai.ModelManager
 import com.melonhu.echovault.playback.EncryptedOpusPlayer
+import com.melonhu.echovault.playback.ColdPlayback
+import com.melonhu.echovault.core.sync.ColdConfig
+import com.melonhu.echovault.core.sync.ColdRemote
+import com.melonhu.echovault.crypto.ColdKeyCustody
 import com.melonhu.echovault.storage.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
@@ -98,15 +102,38 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
         refresh()
     }
 
-    fun seekTo(offset: Long) {
+    fun recoverAndPlay(words: List<String>, password: String) = seekTo(state.value.positionMs) {
+        ColdKeyCustody(storage, app).recover(words, password) { it.copyOf() }
+    }
+
+    fun biometricPlay(cipher: javax.crypto.Cipher) = seekTo(state.value.positionMs) {
+        ColdKeyCustody(storage, app).unlock(cipher) { it.copyOf() }
+    }
+
+    fun seekTo(offset: Long) = seekTo(offset, null)
+
+    private fun seekTo(offset: Long, recover: (() -> ByteArray)?) {
         val row = state.value.selected ?: return
         pause()
         val start = offset.coerceIn(0, row.durationMs)
         mutable.update { it.copy(positionMs = start, playing = true, status = "") }
         playback = viewModelScope.launch(Dispatchers.IO) {
+            var secret: ByteArray? = null
             audioLock.lock()
             try {
-                EncryptedOpusPlayer.play(storage, row, start) { ms ->
+                val current = checkNotNull(store.findById(row.id))
+                val remote = !File(storage.ceAudioRoot(), current.relativePath).exists() &&
+                    current.coldArchiveKey != null
+                if (remote && recover == null) {
+                    mutable.update { it.copy(playing = false, status = "请先解锁冷归档") }
+                    return@launch
+                }
+                if (remote) secret = requireNotNull(recover).invoke()
+                val cold = secret?.let {
+                    val config = checkNotNull(ColdConfig(storage).load())
+                    ColdPlayback(store, ColdRemote(config) { ensureActive() }, it)
+                }
+                EncryptedOpusPlayer.play(storage, current, start, cold) { ms ->
                     if (isActive) mutable.update { it.copy(positionMs = ms.coerceAtMost(row.durationMs)) }
                 }
                 ensureActive()
@@ -116,6 +143,7 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
             } catch (_: Exception) {
                 if (isActive) mutable.update { it.copy(playing = false, status = "无法解密或播放此片段") }
             } finally {
+                secret?.fill(0)
                 audioLock.unlock()
             }
         }

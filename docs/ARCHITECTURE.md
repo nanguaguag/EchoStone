@@ -304,3 +304,14 @@ sealed CE inputs outside the publication lock, checks cancellation between block
 syncs ciphertext and stages offsets in one SQLCipher transaction under the lock. A crash
 before SQL commit may leave an unreferenced encrypted file. V3-02 owns remote verification.
 No change to the guardian, bridge or inference Binder contracts.
+
+### V3-02 cold sync
+
+Main schedules a constrained worker. Without an enrolled recipient and configured HTTPS
+destination, no upload can occur. Main owns authenticated hot reads, encrypted staging
+and database transactions under ADR-015. The private :ai service receives a read-only
+ciphertext descriptor and transient destination parameters. It runs the upload and HEAD
+check synchronously on a Binder worker. Only a successful response permits publication.
+Both processes apply AiBatchPolicy. Main monitors every 250 ms and the child checks
+between chunks. Screen-on and power disconnect reuse batch abort. User-selected playback
+reads on the existing I/O dispatcher. No background capture service is started.

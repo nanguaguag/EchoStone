@@ -55,3 +55,9 @@ CREATE TABLE IF NOT EXISTS cold_entries (
     plain_size INTEGER NOT NULL CHECK(plain_size>0),
     evicted INTEGER NOT NULL DEFAULT 0 CHECK(evicted IN (0,1))
 );
+
+CREATE TABLE IF NOT EXISTS cold_offsets (
+    segment_uuid TEXT PRIMARY KEY NOT NULL REFERENCES cold_entries(segment_uuid) ON DELETE CASCADE,
+    byte_offset INTEGER NOT NULL CHECK(byte_offset>=72),
+    byte_length INTEGER NOT NULL CHECK(byte_length>24)
+);

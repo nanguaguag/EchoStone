@@ -4,6 +4,28 @@
 
 ## Current Status
 
+### V3-02 · 2026-12-12 · DONE
+
+Platform HTTPS, S3 SigV4, DAV, child-process upload, SQLCipher v4 and Range playback.
+Replaced unavailable JDK HttpServer with ServerSocket. Loopback PUT/HEAD/GET, mismatched
+ETag, 500 and invalid 200 Range rejection passed. MKCOL callback simulated. No external
+network storage or phone used. Host and shell exit 0 in 0.323 s, CTest 1/1 in 0.08 s.
+Gradle BUILD SUCCESSFUL in 1m 4s, app 56/56, Xposed 6/6, lint 0 errors / 27 warnings.
+R8 Kotlin metadata warnings persist. Xposed stdlib 2.3.0 and annotations 13.0 only.
+APK audit PASS in 1.422 s, EchoDebug arm64 18058339 and x86_64 19870997 bytes,
+all 12 ELF LOAD 0x4000, ZIP, signature, identity, bridge and dexdump including VoIP stub.
+PENDING_DEVICE for external services, real MKCOL, process cancellation, hardware keys,
+SQLCipher upgrade and playback. PENDING_PRIV_DEVICE for privileged hooks. Next V3-03.
+
+Verification commands
+
+```bash
+cmake -S native-audio-engine -B build-host -G Ninja && cmake --build build-host && ctest --test-dir build-host --output-on-failure --verbose
+sh -n magisk-module/customize.sh && sh -n magisk-module/service.sh && sh -n magisk-module/uninstall.sh
+export JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10; export PATH="$JAVA_HOME/bin:$PATH"; ./gradlew :xposed-module:compileDebugKotlin :xposed-module:testDebugUnitTest --rerun :app:testDebugUnitTest --rerun :app:lintDebug :app:assembleDebug :xposed-module:dependencies --configuration debugRuntimeClasspath --no-daemon
+python3 scripts/verify_v2_apks.py
+```
+
 ### V3-01 · 2026-12-12 · DONE on feat/v3-ai-and-cold-vault from c2cc264
 
 EVCOLD01, BIP-39, opt-in hardware escrow API, SQLCipher v3, permanent offset and retention

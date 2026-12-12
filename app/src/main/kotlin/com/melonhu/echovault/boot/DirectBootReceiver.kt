@@ -6,6 +6,7 @@ import android.content.Intent
 import android.app.Application
 import com.melonhu.echovault.audio.EchoRuntimeCoordinator
 import com.melonhu.echovault.core.ai.NightlyAiBatchWorker
+import com.melonhu.echovault.core.sync.ColdArchiveWorker
 import com.melonhu.echovault.storage.RetentionCleanerScheduler
 import com.melonhu.echovault.storage.SegmentIndex
 import com.melonhu.echovault.storage.StorageTierManager
@@ -32,6 +33,7 @@ class DirectBootReceiver : BroadcastReceiver() {
                 if (Application.getProcessName() == app.packageName) {
                     RetentionCleanerScheduler.scheduleDaily(app, storage)
                     NightlyAiBatchWorker.schedule(app, storage)
+                    ColdArchiveWorker.schedule(app, storage)
                     return@launch
                 }
                 storage.ensureActiveTierDirectories()

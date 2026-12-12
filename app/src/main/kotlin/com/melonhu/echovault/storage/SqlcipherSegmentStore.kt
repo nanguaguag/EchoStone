@@ -66,6 +66,40 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
         buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) }
     }
 
+    data class ColdObject(val key: String, val size: Long, val digest: ByteArray, val header: ByteArray)
+
+    fun coldObject(key: String, verified: Boolean): ColdObject? = readable().rawQuery(
+        "SELECT object_size,digest,header FROM cold_archives WHERE object_key=? AND verified=?",
+        arrayOf(key, if (verified) "1" else "0")
+    ).use { if (it.moveToFirst()) ColdObject(key, it.getLong(0), it.getBlob(1), it.getBlob(2)) else null }
+
+    fun pendingObject(day: String): String? = readable().rawQuery(
+        "SELECT e.object_key FROM cold_entries e JOIN cold_archives c USING(object_key) " +
+            "JOIN audio_segments a USING(segment_uuid) WHERE c.verified=0 AND a.relative_path LIKE ? LIMIT 1",
+        arrayOf("$day/%")
+    ).use { if (it.moveToFirst()) it.getString(0) else null }
+
+    fun verifyArchive(obj: ColdObject) = storage.withPublicationLock {
+        val db = writable()
+        db.beginTransaction()
+        try {
+            val current = checkNotNull(coldObject(obj.key, false))
+            check(current.size == obj.size && current.digest.contentEquals(obj.digest))
+            db.execSQL(
+                "UPDATE audio_segments SET cold_archive_key=?, " +
+                    "cold_byte_offset=(SELECT byte_offset FROM cold_offsets e WHERE " +
+                    "e.segment_uuid=audio_segments.segment_uuid), " +
+                    "cold_byte_length=(SELECT byte_length FROM cold_offsets e WHERE " +
+                    "e.segment_uuid=audio_segments.segment_uuid) WHERE segment_uuid IN " +
+                    "(SELECT segment_uuid FROM cold_entries WHERE object_key=?)", arrayOf(obj.key, obj.key)
+            )
+            db.execSQL("UPDATE cold_archives SET verified=1 WHERE object_key=?", arrayOf(obj.key))
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     fun stageArchive(key: String, manifest: ColdArchiveFormat.Manifest, digest: ByteArray, cutoff: Long) =
         storage.withPublicationLock {
             val db = writable()
@@ -78,18 +112,18 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
                 )
                 for (entry in manifest.entries) {
                     val uuid = entry.uuid.toString()
-                    val fields = ContentValues().apply {
-                        put("cold_archive_key", key)
-                        put("cold_byte_offset", entry.offset)
-                        put("cold_byte_length", entry.length)
-                    }
-                    check(db.update(
-                        TABLE, fields, "segment_uuid=? AND cold_archive_key IS NULL AND $EXPIRED_FILTER",
-                        arrayOf(uuid) + expiryArgs(cutoff)
-                    ) == 1)
+                    val row = db.query(
+                        TABLE, arrayOf("id"), "segment_uuid=? AND cold_archive_key IS NULL AND $EXPIRED_FILTER",
+                        arrayOf(uuid) + expiryArgs(cutoff), null, null, null
+                    )
+                    row.use { check(it.moveToFirst()) }
                     db.execSQL(
                         "INSERT INTO cold_entries(segment_uuid,object_key,plain_size) VALUES(?,?,?)",
                         arrayOf<Any>(uuid, key, entry.size)
+                    )
+                    db.execSQL(
+                        "INSERT INTO cold_offsets VALUES(?,?,?)",
+                        arrayOf<Any>(uuid, entry.offset, entry.length)
                     )
                 }
                 db.setTransactionSuccessful()
@@ -254,7 +288,7 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
                         val schema = context.assets.open("segment_schema.sql").bufferedReader().use { it.readText() }
                         schemaStatements(schema).forEach { db.execSQL(it) }
                         if (legacy.exists()) importRows(legacy, db)
-                        db.version = 3
+                        db.version = 4
                         db.setTransactionSuccessful()
                     } finally {
                         db.endTransaction()
@@ -265,18 +299,18 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
             }
             val db = connect(target, key)
             try {
-                if (db.version == 2) {
+                if (db.version in 2..3) {
                     db.beginTransaction()
                     try {
                         val schema = context.assets.open("segment_schema.sql").bufferedReader().use { it.readText() }
                         schemaStatements(schema).forEach { db.execSQL(it) }
-                        db.version = 3
+                        db.version = 4
                         db.setTransactionSuccessful()
                     } finally {
                         db.endTransaction()
                     }
                 }
-                if (db.version != 3) throw IOException("Unsupported encrypted schema")
+                if (db.version != 4) throw IOException("Unsupported encrypted schema")
                 if (legacy.exists() && !LegacyDatabase.deleteDatabase(legacy)) {
                     throw IOException("Legacy database cleanup failed")
                 }

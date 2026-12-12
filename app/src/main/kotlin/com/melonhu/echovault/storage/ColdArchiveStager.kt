@@ -3,6 +3,8 @@ package com.melonhu.echovault.storage
 import com.melonhu.echovault.crypto.ColdArchiveFormat
 import com.melonhu.echovault.crypto.ColdKeyCustody
 import com.melonhu.echovault.crypto.atomicWrite
+import com.melonhu.echovault.core.sync.hex
+import com.melonhu.echovault.core.sync.sha256
 import java.io.File
 import java.security.DigestOutputStream
 import java.security.MessageDigest
@@ -15,7 +17,7 @@ internal class ColdArchiveStager(
     private val store: SqlcipherSegmentStore,
     private val custody: ColdKeyCustody
 ) {
-    fun stage(day: LocalDate, cutoff: Long, checkpoint: () -> Unit): File? {
+    fun stage(day: LocalDate, cutoff: Long, checkpoint: () -> Unit): String? {
         checkpoint()
         val root = storage.ceAudioRoot()
         val files = store.queryExpired(cutoff).filter {
@@ -26,7 +28,9 @@ internal class ColdArchiveStager(
             UUID.fromString(it.segmentUuid) to source
         }
         if (files.isEmpty()) return null
-        val target = File(root.parentFile, "cold/$day-${UUID.randomUUID()}.cold")
+        val salt = ByteArray(32).also(java.security.SecureRandom()::nextBytes)
+        val key = "${day.year}/${sha256(salt + day.toString().toByteArray()).hex()}.agebin"
+        val target = File(root.parentFile, "cold/$key")
         val digest = MessageDigest.getInstance("SHA-256")
         lateinit var manifest: ColdArchiveFormat.Manifest
         atomicWrite(target) { output ->
@@ -36,11 +40,11 @@ internal class ColdArchiveStager(
         }
         try {
             checkpoint()
-            store.stageArchive(target.name, manifest, digest.digest(), cutoff)
+            store.stageArchive(key, manifest, digest.digest(), cutoff)
         } catch (error: Exception) {
             target.delete()
             throw error
         }
-        return target
+        return key
     }
 }

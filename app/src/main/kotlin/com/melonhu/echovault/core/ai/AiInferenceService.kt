@@ -1,6 +1,9 @@
 package com.melonhu.echovault.core.ai
 
 import android.app.Service
+import android.os.Bundle
+import com.melonhu.echovault.core.sync.ColdRemote
+import com.melonhu.echovault.core.sync.Destination
 import android.app.Application
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -65,6 +68,29 @@ internal class AiInferenceService : Service() {
     }
 
     private val binder = object : IAiInference.Stub() {
+        @Synchronized
+        override fun syncCold(sealedFile: ParcelFileDescriptor, options: Bundle): Boolean {
+            running.set(true)
+            return try {
+                ParcelFileDescriptor.AutoCloseInputStream(sealedFile).use { input ->
+                    check(android.os.Binder.getCallingUid() == Process.myUid())
+                    check(Application.getProcessName() == "$packageName:ai")
+                    val destination = Destination(
+                        options.getString("base")!!, options.getString("user")!!,
+                        options.getString("password")!!, options.getString("region")!!
+                    )
+                    ColdRemote(destination) { check(AiBatchPolicy.eligible(this@AiInferenceService)) }.upload(
+                        options.getString("key")!!, options.getLong("size"), options.getByteArray("digest")!!, input
+                    )
+                    true
+                }
+            } catch (_: Exception) {
+                false
+            } finally {
+                running.set(false)
+            }
+        }
+
         override fun cancelBatch() = abortInference()
 
         @Synchronized

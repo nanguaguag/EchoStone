@@ -31,7 +31,8 @@ internal object EncryptedOpusPlayer {
         }
     }
 
-    suspend fun play(storage: StorageTierManager, row: SegmentRecord, offsetMs: Long, position: (Long) -> Unit) =
+    suspend fun play(storage: StorageTierManager, row: SegmentRecord, offsetMs: Long,
+                     cold: ColdPlayback? = null, position: (Long) -> Unit) =
         withContext(Dispatchers.IO) {
             val root = storage.ceAudioRoot().canonicalFile
             val file = File(root, row.relativePath).canonicalFile
@@ -49,7 +50,7 @@ internal object EncryptedOpusPlayer {
                 skip -= fastForward * 320
                 var written = 0L
                 track.play()
-                stream(file, { storage.keys().audio }) { audio ->
+                fun decode(audio: InputStream) {
                     OpusStream.decode(audio, fastForward) { frame, count ->
                         context.ensureActive()
                         var start = minOf(skip, count.toLong()).toInt()
@@ -63,6 +64,8 @@ internal object EncryptedOpusPlayer {
                         if (written > 0) position(offsetMs + track.playbackHeadPosition / 16L)
                     }
                 }
+                if (file.isFile) stream(file, { storage.keys().audio }, ::decode)
+                else requireNotNull(cold).open(row).use(::decode)
                 repeat(50) {
                     if (track.playbackHeadPosition < written) delay(10)
                 }

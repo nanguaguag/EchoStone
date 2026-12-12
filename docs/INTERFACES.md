@@ -406,3 +406,25 @@ Schema v3 creates cold_archives and cold_entries idempotently under the database
 lock. Object key, header, ciphertext size and SHA-256 identify each staged archive.
 audio_segments offsets cover the record including its prefix and tags. cold_entries
 retains the plaintext length and eviction state. Only verified=1 permits eviction.
+
+### V3-02 remote transport
+
+Schema v4 separates pending cold_offsets from published audio_segments offsets. V2 and V3
+upgrade by replaying idempotent DDL. cold_entries links UUIDs to staged objects. Object
+names use YYYY/SHA256(random32 || ISO date).agebin. PUT and HEAD must agree on a nonempty
+strong ETag and HEAD length must equal the local length. Local digest is checked during
+upload. This cannot establish remote durability. Failure leaves a retryable CE ciphertext
+and the original hot payloads. Retention performs its normal transactional rename and
+unlink after verification. Flash-level erasure cannot be guaranteed.
+
+cold.config in CE vault uses the hardware-wrapped hot cipher. Four writeUTF strings
+hold HTTPS base, account, password and region. Empty region selects WebDAV Basic with
+MKCOL. Otherwise use S3 SigV4 with a bucket endpoint and permanent credentials.
+No redirects, URL parameters, multipart uploads or temporary session tokens. Providers
+without matching PUT/HEAD tags fail closed. IAiInference.syncCold accepts the sealed
+descriptor and a Bundle with base/user/password/region/key/size/digest.
+
+HTTP 206, exact Content-Range and Content-Length are mandatory. Fetch the record prefix
+once and authenticate each requested block before decoding. Time seek still scans Ogg
+pages within that one segment. Timeline recovery and escrow methods accept one playback
+authorization and clear the temporary key on completion. Settings and prompts belong to V3-10.
