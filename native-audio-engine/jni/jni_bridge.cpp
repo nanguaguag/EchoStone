@@ -237,3 +237,39 @@ Java_com_melonhu_echovault_audio_nativeengine_NativeAudioEngine_nativeDestroy(
 }
 
 }  // extern "C"
+
+#include <opus.h>
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_melonhu_echovault_audio_nativeengine_NativeAudioEngine_nativeDecoderCreate(
+    JNIEnv*, jobject, jint channels) {
+    if (channels != 1 && channels != 2) return 0;
+    int error = OPUS_OK;
+    auto* decoder = opus_decoder_create(16000, channels, &error);
+    return error == OPUS_OK ? reinterpret_cast<jlong>(decoder) : 0;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_melonhu_echovault_audio_nativeengine_NativeAudioEngine_nativeDecodePacket(
+    JNIEnv* env, jobject, jlong handle, jbyteArray packet, jint count, jfloatArray pcm) {
+    if (!packet || !pcm || !handle || count < 1 || count > 4000 || env->ExceptionCheck()) return -1;
+    const auto size = env->GetArrayLength(packet);
+    if (env->ExceptionCheck() || size < count) return -1;
+    const auto capacity = env->GetArrayLength(pcm);
+    if (env->ExceptionCheck() || capacity < 640) return -1;
+    std::array<unsigned char, 4000> input;
+    std::array<float, 640> output{};
+    env->GetByteArrayRegion(packet, 0, count, reinterpret_cast<jbyte*>(input.data()));
+    if (env->ExceptionCheck()) return -1;
+    const auto frames = opus_decode_float(reinterpret_cast<OpusDecoder*>(handle), input.data(),
+                                          count, output.data(), 320, 0);
+    if (frames != 320) return -1;
+    env->SetFloatArrayRegion(pcm, 0, 640, output.data());
+    return env->ExceptionCheck() ? -1 : frames;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_melonhu_echovault_audio_nativeengine_NativeAudioEngine_nativeDecoderDestroy(
+    JNIEnv*, jobject, jlong handle) {
+    if (handle) opus_decoder_destroy(reinterpret_cast<OpusDecoder*>(handle));
+}

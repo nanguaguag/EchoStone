@@ -105,6 +105,7 @@ if(ANDROID)
     target_link_libraries(echovault_jni
         PRIVATE
             echovault_dsp
+            ${ECHOVAULT_OPUS_TARGET}
             ${ANDROID_LOG_LIB}
     )
 

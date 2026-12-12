@@ -49,6 +49,12 @@
             android:name=".ui.GuardianArmActivity"
             android:exported="false" />
 
+        <service
+            android:name=".core.ai.AiInferenceService"
+            android:process=":ai"
+            android:exported="false"
+            android:directBootAware="false" />
+
         <receiver android:name=".storage.ShredReceiver" android:exported="false" android:directBootAware="true" />
 
         <receiver

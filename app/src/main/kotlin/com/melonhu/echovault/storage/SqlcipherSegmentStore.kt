@@ -108,6 +108,10 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
                 cursor.getLong(0)
             }
 
+    fun uuidForPath(relative: String): String? = readable().rawQuery(
+        "SELECT segment_uuid FROM audio_segments WHERE relative_path=? AND storage_tier='CE_HOT'", arrayOf(relative)
+    ).use { if (it.moveToFirst()) it.getString(0) else null }
+
     fun vaultTotals(): Pair<Long, Long> = readable().rawQuery(
         "SELECT count(*), coalesce(sum(size_bytes), 0) FROM $TABLE WHERE storage_tier = ?",
         arrayOf(StorageTier.CE_HOT_VAULT.storageKey)

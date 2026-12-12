@@ -5,7 +5,7 @@
 ## Current Status
 
 * V2 branch from main a5c49bf. Ordinary EchoDebug installs only. V1 soak remains independent on main.
-* Next focus is V2-05. Privileged V2 checks are PENDING_PRIV_DEVICE.
+* Next focus is V2-06. Privileged V2 checks are PENDING_PRIV_DEVICE.
 
 ### V2 verification command
 
@@ -205,3 +205,13 @@ JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10 ./gradlew :xposed-module:compi
 * Tested boundary timestamps, held-descriptor zeroes after unlink and double-tap timing.
   No device deletion or recording. Privileged shortcut and VOICE_CALL PENDING_PRIV_DEVICE.
   Flash wear leveling and crash consistency limitations are recorded in ARCHITECTURE.
+
+### V2-05 (2026-12-12)
+
+* Official k2-fsa/sherpa-onnx v2.0.4 AAR digest verified. Standalone APKs by ABI.
+  Incremental ZIP gaps initially exceeded 20 MB. Both outputs now repack with an enforced limit.
+* V2-03 Host command 1/1 in 0.09s. V2 Gradle command BUILD SUCCESSFUL in 36s.
+  App 37/37, Xposed 3/3, lint 0 errors / 20 warnings, R8 metadata warning persists.
+  arm64 17079384 bytes, x86_64 18891942 bytes, zipalign and all 12 ELF 0x4000 passed.
+  dexdump retained both callbacks/client. Xposed classpath unchanged. Model checksum and parser
+  tests passed. Device model import, inference, timestamp quality and process isolation pending.

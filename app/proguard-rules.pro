@@ -8,3 +8,4 @@
 -keep class com.melonhu.echovault.ipc.** { *; }
 # LSPosed supplies the compile-only Xposed API in its hooked processes.
 -dontwarn de.robv.android.xposed.**
+-keep class com.k2fsa.sherpa.onnx.** { *; }

@@ -80,5 +80,9 @@ internal object NativeAudioEngine {
 
     external fun nativePinToLittleCores(): Boolean
 
+    external fun nativeDecoderCreate(channels: Int): Long
+    external fun nativeDecodePacket(handle: Long, packet: ByteArray, count: Int, pcm: FloatArray): Int
+    external fun nativeDecoderDestroy(handle: Long)
+
     external fun nativeDestroy(handle: Long)
 }

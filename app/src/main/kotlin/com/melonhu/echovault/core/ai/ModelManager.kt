@@ -1,0 +1,70 @@
+package com.melonhu.echovault.core.ai
+
+import com.melonhu.echovault.storage.StorageTierManager
+import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
+
+internal data class ModelAsset(val name: String, val size: Long, val sha256: String)
+
+internal class ModelManager(private val storage: StorageTierManager) {
+    fun install(asset: ModelAsset, source: () -> InputStream) {
+        require(asset in assets)
+        val dir = storage.ceModelsDir()
+        Files.createDirectories(dir.toPath())
+        if (dir.usableSpace < asset.size + 8 * 1024 * 1024) throw IOException("Insufficient model space")
+        importVerified(dir, asset, source)
+    }
+
+    fun verified(asset: ModelAsset): File {
+        val file = File(storage.ceModelsDir(), asset.name)
+        if (file.length() != asset.size) throw IOException("Model unavailable")
+        file.inputStream().use { verify(it, asset) }
+        return file
+    }
+
+    companion object {
+        val sense = ModelAsset("model.int8.onnx", 239233841,
+            "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51")
+        val tokens = ModelAsset("tokens.txt", 315894,
+            "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc")
+        val silero = ModelAsset("silero_vad.onnx", 2204103,
+            "f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31")
+        val assets = listOf(sense, tokens, silero)
+
+        @Synchronized
+        fun importVerified(dir: File, asset: ModelAsset, source: () -> InputStream) {
+            require(asset.name.matches(Regex("[a-z0-9_.]+")) && !asset.name.startsWith("."))
+            val part = File(dir, asset.name + ".part")
+            try {
+                part.outputStream().use { out ->
+                    source().use { verify(it, asset, out) }
+                    out.fd.sync()
+                }
+                Files.move(part.toPath(), File(dir, asset.name).toPath(), StandardCopyOption.ATOMIC_MOVE)
+            } finally {
+                part.delete()
+            }
+        }
+
+        private fun verify(input: InputStream, asset: ModelAsset, out: OutputStream? = null) {
+            val digest = MessageDigest.getInstance("SHA-256")
+            val buffer = ByteArray(65536)
+            var total = 0L
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                total += count
+                if (total > asset.size) throw IOException("Oversized model")
+                digest.update(buffer, 0, count)
+                out?.write(buffer, 0, count)
+            }
+            val hash = digest.digest().joinToString("") { "%02x".format(it) }
+            if (total != asset.size || hash != asset.sha256) throw IOException("Invalid model")
+        }
+    }
+}

@@ -19,6 +19,7 @@ class EchoVaultApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        if (getProcessName() != packageName) return
         ensureNotificationChannels(this)
         ContextCompat.registerReceiver(
             this,

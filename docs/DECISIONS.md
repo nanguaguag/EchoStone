@@ -94,3 +94,14 @@ Export and wipe requests are consumed on the existing native handle owner. Reque
 do not call JNI across threads. Explicit recent deletion takes precedence over retention
 pins and drops the whole RAM session history. The system shortcut is opt-in through
 the RAM-only setting and does not start recording.
+
+## ADR-015 — Inference process and APK delivery
+
+Bind the non-exported CE-only :ai service from the owner process. The app holds audio keys
+and the database. Only a pipe of authenticated Ogg bytes crosses into inference. A synchronous
+worker Binder call returns bounded JSON and the client unbinds in finally. No foreground
+service dependency on model availability. No model assets or dynamic executable downloads.
+Each device installs one standalone APK. Gradle produces one APK for each target ABI because
+the two sets of compressed JNI + ONNX Runtime libraries alone exceed 20 MB together.
+The GitHub AAR is versioned and SHA-256 pinned in the catalog and verified before build.
+The production Magisk packaging task is not a distribution path for this branch.

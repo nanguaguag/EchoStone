@@ -217,3 +217,9 @@ The ordinary app UI can request an encrypted export. The optional shortcut requi
 a privileged test device. User-requested deletion from the notification uses an internal
 receiver. File overwrite, sync and unlink cannot guarantee flash-layer erasure or roll
 back together with database changes after a crash. A locked request only touches DE.
+
+### V2-05 inference
+
+The separate :ai process shares the application UID, not the main process heap.
+It skips app startup scheduling and vault initialization. See ADR-015 for the IPC and
+per-ABI standalone APK choice. Model imports verify pinned length and digest before rename.

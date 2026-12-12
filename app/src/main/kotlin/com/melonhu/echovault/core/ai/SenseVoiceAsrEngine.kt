@@ -1,0 +1,89 @@
+package com.melonhu.echovault.core.ai
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.os.IBinder
+import android.os.ParcelFileDescriptor
+import com.melonhu.echovault.core.ports.AsrEnginePort
+import com.melonhu.echovault.storage.SqlcipherSegmentStore
+import com.melonhu.echovault.storage.StorageTierManager
+import com.melonhu.echovault.storage.Utterance
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import org.json.JSONArray
+import java.io.File
+import java.io.IOException
+import java.io.RandomAccessFile
+
+internal class SenseVoiceAsrEngine(
+    private val context: Context,
+    private val storage: StorageTierManager
+) : AsrEnginePort {
+    override suspend fun transcribeSegment(opusFilePath: String): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            storage.requireCeAvailable()
+            val file = File(opusFilePath).canonicalFile
+            val root = storage.ceAudioRoot().canonicalFile
+            require(file.parentFile?.parentFile == root && file.isFile)
+            val relative = file.relativeTo(root).invariantSeparatorsPath
+            SqlcipherSegmentStore(context, storage).use { store ->
+                val uuid = store.uuidForPath(relative) ?: throw IOException("Missing segment")
+                val results = JSONArray(infer(file))
+                val rows = List(results.length()) { i ->
+                    val row = results.getJSONObject(i)
+                    Utterance(uuid, i, row.getLong("start"), row.getLong("end"), row.getString("text"),
+                        emotion = row.getString("emotion"), events = row.getString("events"))
+                }
+                store.transcripts.insertUtterances(uuid, rows)
+            }
+            Result.success(Unit)
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            Result.failure(IOException("ASR unavailable"))
+        }
+    }
+
+    private suspend fun infer(file: File): String = coroutineScope {
+        val connected = CompletableDeferred<IAiInference>()
+        val connection = object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName, service: IBinder) {
+                connected.complete(IAiInference.Stub.asInterface(service))
+            }
+            override fun onServiceDisconnected(name: ComponentName) {
+                connected.completeExceptionally(IOException("Inference disconnected"))
+            }
+        }
+        val intent = Intent(context, AiInferenceService::class.java)
+        check(context.bindService(intent, connection, Context.BIND_AUTO_CREATE))
+        try {
+            val remote = withTimeout(15000) { connected.await() }
+            val (read, write) = ParcelFileDescriptor.createReliablePipe()
+            val writer = async(Dispatchers.IO) {
+                ParcelFileDescriptor.AutoCloseOutputStream(write).use { output ->
+                    if (file.name.endsWith(".opus.enc")) {
+                        RandomAccessFile(file, "r").use { fd ->
+                            storage.keys().audio.open(fd).use { it.copyTo(output) }
+                        }
+                    } else {
+                        require(file.name.endsWith(".opus"))
+                        file.inputStream().use { it.copyTo(output) }
+                    }
+                }
+            }
+            val result = read.use { remote.transcribe(it) }
+            writer.await()
+            if (result.isNullOrEmpty()) throw IOException("No inference response")
+            result
+        } finally {
+            context.unbindService(connection)
+        }
+    }
+}

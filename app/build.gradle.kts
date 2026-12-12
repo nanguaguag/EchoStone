@@ -1,4 +1,6 @@
 import org.gradle.api.tasks.bundling.Zip
+import java.net.URI
+import java.security.MessageDigest
 
 plugins {
     alias(libs.plugins.android.application)
@@ -20,12 +22,9 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-        ndk {
-            abiFilters += listOf("arm64-v8a", "x86_64")
-        }
-
         externalNativeBuild {
             cmake {
+                abiFilters += listOf("arm64-v8a", "x86_64")
                 arguments += listOf("-DANDROID_STL=c++_shared")
             }
         }
@@ -64,7 +63,16 @@ android {
         targetCompatibility = JavaVersion.VERSION_21
     }
 
+    splits.abi {
+        isEnable = true
+        reset()
+        include("arm64-v8a", "x86_64")
+        isUniversalApk = false
+    }
+
     packaging {
+        dex.useLegacyPackaging = true
+        jniLibs.excludes += setOf("**/libsherpa-onnx-c-api.so", "**/libsherpa-onnx-cxx-api.so")
         jniLibs.useLegacyPackaging = true
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
@@ -76,7 +84,45 @@ kotlin {
     jvmToolchain(21)
 }
 
+// Upstream distributes Android binaries as GitHub release assets.
+val sherpaVersion = libs.versions.sherpa.get()
+val sherpaDigest = libs.versions.sherpaDigest.get()
+val sherpaAar = rootProject.layout.projectDirectory.file(".gradle/ai/sherpa-onnx-$sherpaVersion.aar")
+val verifySherpa by tasks.registering {
+    outputs.file(sherpaAar)
+    outputs.upToDateWhen { false }
+    doLast {
+        val file = sherpaAar.asFile
+        fun valid(candidate: File): Boolean {
+            if (!candidate.isFile) return false
+            val hash = MessageDigest.getInstance("SHA-256")
+            candidate.inputStream().use { input ->
+                val buffer = ByteArray(65536)
+                while (true) {
+                    val length = input.read(buffer)
+                    if (length < 0) break
+                    hash.update(buffer, 0, length)
+                }
+            }
+            return hash.digest().joinToString("") { "%02x".format(it) } == sherpaDigest
+        }
+        if (!valid(file)) {
+            file.parentFile.mkdirs()
+            val part = File.createTempFile("sherpa", ".part", file.parentFile)
+            try {
+                val url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/v$sherpaVersion/${file.name}"
+                URI(url).toURL().openStream().use { input -> part.outputStream().use { input.copyTo(it) } }
+                check(valid(part)) { "Invalid sherpa-onnx AAR digest" }
+                check(part.renameTo(file))
+            } finally {
+                part.delete()
+            }
+        }
+    }
+}
+
 dependencies {
+    implementation(files(sherpaAar).builtBy(verifySherpa))
     implementation(project(":xposed-module"))
     implementation(libs.sqlcipher)
     implementation(libs.androidx.sqlite)
@@ -116,5 +162,22 @@ tasks.register<Zip>("packageMagiskModule") {
         include("app-debug.apk")
         rename { "EchoVault.apk" }
         into("system/priv-app/EchoVault")
+    }
+}
+
+// Incremental APK updates can retain the previous DEX-sized ZIP gap. Repack the
+// two generated debug outputs from scratch without invalidating compilation.
+val prepareCompactDebugApks by tasks.registering(Delete::class) {
+    for (abi in listOf("arm64-v8a", "x86_64")) {
+        delete(layout.buildDirectory.file("outputs/apk/debug/app-$abi-debug.apk"))
+    }
+}
+tasks.matching { it.name == "packageDebug" }.configureEach {
+    dependsOn(prepareCompactDebugApks)
+    doLast {
+        for (abi in listOf("arm64-v8a", "x86_64")) {
+            val apk = layout.buildDirectory.file("outputs/apk/debug/app-$abi-debug.apk").get().asFile
+            check(apk.length() in 1L until 20_000_000L) { "Unexpected APK size for $abi: ${apk.length()}" }
+        }
     }
 }

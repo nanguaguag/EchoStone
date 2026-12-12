@@ -292,3 +292,16 @@ segment close or flush. Locked, absent, different or invalid weights leave the R
   UID can request export. Double volume-down uses event time within 400 ms without repeats.
   The hook never consumes the key. IPC runs on a separate thread. Only an active opt-in
   RAM session accepts export. The owner uses its local clock on the next PCM burst.
+
+### V2-05 local inference
+
+The app calls IAiInference.transcribe with a read-only pipe on an I/O dispatcher.
+The :ai service decodes complete EchoVault Ogg packets through a single-owner libopus
+decoder (16 kHz, stereo averaged, pre-skip applied). JNI create/decode/destroy handles
+are never shared. Inference processes 20-second blocks. Start is the first reported
+timestamp or block start, end is block end. These are approximate utterance boundaries.
+JSON carries start/end in ms, text, language, emotion and events. An empty response
+indicates failure. Results are inserted transactionally by the app, never logged.
+ModelManager.install accepts a local stream for each pinned model or vocabulary.
+Source: csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17 (model.int8.onnx
+and tokens.txt) and the V2-03 Silero graph, stored under CE ce_files/models only.

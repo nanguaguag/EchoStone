@@ -1,0 +1,52 @@
+package com.melonhu.echovault
+
+import com.melonhu.echovault.core.ai.ModelAsset
+import com.melonhu.echovault.core.ai.ModelManager
+import com.melonhu.echovault.core.ai.SenseVoiceParser
+import com.melonhu.echovault.storage.StorageTierManager
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.io.IOException
+import java.security.MessageDigest
+
+class AiModelAndParserTest {
+    @get:Rule val temp = TemporaryFolder()
+
+    @Test
+    fun verifiesBeforeReplacingAndCleansPart() {
+        val bytes = byteArrayOf(1, 3, 7)
+        val digest = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        val asset = ModelAsset("test.onnx", 3, digest)
+        ModelManager.importVerified(temp.root, asset) { bytes.inputStream() }
+        for (bad in listOf(ByteArray(3), ByteArray(1), ByteArray(10))) {
+            assertThrows(IOException::class.java) {
+                ModelManager.importVerified(temp.root, asset) { bad.inputStream() }
+            }
+            assertFalse(File(temp.root, "test.onnx.part").exists())
+            assertArrayEquals(bytes, File(temp.root, asset.name).readBytes())
+        }
+    }
+
+    @Test
+    fun lockedAndAbsentFailBeforeInference() {
+        var unlocked = false
+        val storage = StorageTierManager(temp.root, { check(unlocked); temp.root }, { unlocked })
+        val manager = ModelManager(storage)
+        assertThrows(IllegalStateException::class.java) { manager.verified(ModelManager.sense) }
+        unlocked = true
+        assertThrows(IOException::class.java) { manager.verified(ModelManager.sense) }
+    }
+
+    @Test
+    fun extractsTagsAndMilliseconds() {
+        val row = SenseVoiceParser.parse("<|zh|><|HAPPY|><|Laughter|>你好")
+        assertEquals("zh", row.language)
+        assertEquals("HAPPY", row.emotion)
+        assertEquals("laughter", row.event)
+        assertEquals("你好", row.text)
+        assertEquals(1250L, SenseVoiceParser.millis(20000))
+    }
+}
