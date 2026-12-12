@@ -51,6 +51,7 @@ internal fun DebugConsoleScreen(
     onRunRamFreeze: () -> Unit,
     onRequestPermissions: () -> Unit,
     onOpenUsageAccess: () -> Unit,
+    onReview: () -> Unit,
     onDashcam: (Boolean) -> Unit,
     onFreeze: () -> Unit,
     onShred: () -> Unit,
@@ -61,6 +62,7 @@ internal fun DebugConsoleScreen(
             TopAppBar(
                 title = { Text("EchoDebug") },
                 actions = {
+                    TextButton(onReview) { Text("SOS") }
                     IconButton(onClick = onRefresh) {
                         Icon(Icons.Outlined.Refresh, contentDescription = "Refresh diagnostics")
                     }

@@ -407,6 +407,17 @@ void test_segment_rotation_and_flashback() {
         EV_CHECK(discard.process_pcm(tone, 6000) == 0 && discard.shred_recent_and_reset() == 0 &&
                  !discard.freeze_flashback((dir / "empty.opus").string()), "RAM packets wiped");
     }
+    {
+        echovault::AudioPipeline sos;
+        auto settings = config;
+        settings.source_tag = "sos";
+        EV_CHECK(sos.init(settings) && sos.config().flashback_duration_ms == 120000, "SOS retains at most two minutes");
+        echovault::RamFlashbackRing recent;
+        recent.reserve(65536, 6000, sos.config().flashback_duration_ms);
+        constexpr uint8_t packet[] = {1, 2, 3};
+        for (int i = 0; i < 6100; ++i) recent.push(packet, 20);
+        EV_CHECK(recent.duration_ms() == 120000 && recent.packet_count() == 6000, "SOS pre-roll wraps");
+    }
     config.max_segment_seconds = 1;
     const auto speech = generate_sine(800.0, 16000, 2340, 10000.0);
     echovault::AudioPipeline pipeline;

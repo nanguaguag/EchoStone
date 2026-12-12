@@ -12,6 +12,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
+import com.melonhu.echovault.sos.SosActivity
+import com.melonhu.echovault.sos.SosCoordinator
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.melonhu.echovault.ui.theme.EchoVaultTheme
@@ -45,7 +48,15 @@ open class MainActivity : ComponentActivity() {
         setContent {
             EchoVaultTheme {
                 val state by viewModel.uiState.collectAsStateWithLifecycle()
+                val review by SosCoordinator.review.collectAsStateWithLifecycle()
+                LaunchedEffect(review) {
+                    if (review) {
+                        SosCoordinator.review.value = false
+                        startActivity(Intent(this@MainActivity, SosActivity::class.java))
+                    }
+                }
                 DebugConsoleScreen(
+                    onReview = { startActivity(Intent(this, SosActivity::class.java)) },
                     state = state,
                     onToggleGuardian = ::handleGuardianToggle,
                     onToggleSpeakerAntiPollution = viewModel::setSpeakerAntiPollution,
@@ -64,6 +75,7 @@ open class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        SosCoordinator.foreground.value = true
         viewModel.refreshDiagnostics()
         if (!armOnLaunch && !awaitingArmPermission) {
             viewModel.reconcileArmedGuardianOnForeground(
@@ -75,6 +87,11 @@ open class MainActivity : ComponentActivity() {
                 requestRequiredPermissions()
             }
         }
+    }
+
+    override fun onPause() {
+        SosCoordinator.foreground.value = false
+        super.onPause()
     }
 
     override fun onPostResume() {

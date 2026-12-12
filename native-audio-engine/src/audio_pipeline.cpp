@@ -56,6 +56,9 @@ bool AudioPipeline::init(const PipelineConfig& config,
     flush_segment();
     initialized_ = false;
     config_ = config;
+    if (config_.source_tag == "sos") {
+        config_.flashback_duration_ms = std::min(config_.flashback_duration_ms, 120000U);
+    }
     frame_sample_count_ = static_cast<std::size_t>(samples_ms / 1000) * config_.channels;
     hpf_.configure(config_.sample_rate_hz, config_.hpf_cutoff_hz);
     energy_gate_.configure(config_.energy_threshold_dbfs, config_.frame_ms, config_.hangover_ms,

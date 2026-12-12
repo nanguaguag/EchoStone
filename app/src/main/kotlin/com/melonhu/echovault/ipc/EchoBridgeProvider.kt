@@ -3,7 +3,10 @@ package com.melonhu.echovault.ipc
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.Context
-import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import com.melonhu.echovault.sos.SosCoordinator
 import android.database.Cursor
 import android.net.Uri
 import android.os.Binder
@@ -28,7 +31,10 @@ class EchoBridgeProvider : ContentProvider() {
 
         override fun onSilentSosTriggered(triggerEpochMs: Long, pressCount: Int) {
             if (!isAuthorizedSystemUid(Binder.getCallingUid())) return
-            if (pressCount == 5 && isSosShortcutEnabled()) sosReview.value = triggerEpochMs
+            val app = context?.applicationContext ?: return
+            if (pressCount == 5 && isSosShortcutEnabled()) {
+                CoroutineScope(Dispatchers.IO).launch { SosCoordinator.request(app) }
+            }
         }
 
         override fun isSosShortcutEnabled(): Boolean {
@@ -80,7 +86,6 @@ class EchoBridgeProvider : ContentProvider() {
     ): Int = 0
 
     internal companion object {
-        val sosReview = MutableStateFlow(0L)
 
         fun sosPreferences(context: Context) =
             context.createDeviceProtectedStorageContext().getSharedPreferences("sos", Context.MODE_PRIVATE)

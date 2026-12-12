@@ -4,6 +4,7 @@
 
     <!-- Core audio capture -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
 
@@ -55,6 +56,13 @@
             android:process=":ai"
             android:exported="false"
             android:directBootAware="false" />
+
+        <activity android:name=".sos.SosActivity" android:exported="false" />
+        <provider
+            android:name=".sos.SosShareProvider"
+            android:authorities="${applicationId}.sos"
+            android:grantUriPermissions="true"
+            android:exported="false" />
 
         <receiver android:name=".storage.ShredReceiver" android:exported="false" android:directBootAware="true" />
 

@@ -24,6 +24,11 @@ internal class SegmentPublisher(
 ) {
     val captureDir = File(paths.audioOutputDir, ".capture-$sourceTag")
 
+    fun relativeName(path: String): String {
+        val name = File(path).name
+        return "${StorageTierManager.dateBucket(name)}/${name.substringAfter('_')}.enc"
+    }
+
     fun sileroModel(): ByteArray? = SileroVadVerifier.load(
         paths.tier == StorageTier.CE_HOT_VAULT, storage::ceModelsDir
     )

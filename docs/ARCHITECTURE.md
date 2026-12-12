@@ -239,3 +239,12 @@ are OS-dependent. No foreground bypass is enabled.
 The system key callback observes only power and volume-down timing. A prestarted worker
 handles provider lookup, opt-in checks and one-way IPC after a matching gesture.
 The power gesture requests an app review under ADR-017. No system gestures are consumed.
+
+### V2-08 foreground SOS
+
+Foreground requests open review. Background requests use an actionable notification
+where permitted. No alarms are disabled. The owner may include a recent coarse location
+or the last 50 transcript code points. An offline SMS draft requires explicit selection
+and a trusted recipient. Android handles the final send. A local export requires active
+ambient capture. Loss of capture or leaving review stops additional audio. No webhook
+or unattended network transport is configured.

@@ -321,3 +321,12 @@ It raises a pending, cancellable review request and never sends data. The added
 isSosShortcutEnabled() is UID-checked and read on the shortcut worker. DE preference
 sos/enabled defaults to false. Five distinct non-repeat power downs in a rolling
 2500 ms window wake the worker. The input callback never changes an event or result.
+
+### V2-08 user-confirmed SOS
+
+SOS audio needs an opted-in, active CE ambient owner. A separate compressed RAM ring
+tagged sos retains up to 120 seconds. Explicit save queues that history locally followed
+by up to nine 20-second encrypted exports. The queue references vault paths only.
+Stopping drops a partial slice. The user can share text alone or explicitly include
+the listed audio files. The non-exported provider streams Ogg through random URI grants
+valid for five minutes. No plaintext playback or share files are created.

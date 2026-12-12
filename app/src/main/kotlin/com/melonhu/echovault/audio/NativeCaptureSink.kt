@@ -1,6 +1,7 @@
 package com.melonhu.echovault.audio
 
 import android.util.Log
+import com.melonhu.echovault.sos.SosBuffer
 import com.melonhu.echovault.audio.nativeengine.NativeAudioEngine
 import com.melonhu.echovault.storage.PeerMetadata
 import java.nio.ByteBuffer
@@ -13,6 +14,7 @@ internal class NativeCaptureSink private constructor(
     private val controls: CaptureControls.Owner,
     private val peer: PeerMetadata?
 ) : PcmCaptureSink, AutoCloseable {
+    var sos: SosBuffer? = null
     private var firstBurst = true
     private var lastStats = LongArray(5)
 
@@ -22,6 +24,7 @@ internal class NativeCaptureSink private constructor(
             while (buffer.hasRemaining()) buffer.put(0)
             return true
         }
+        sos?.feed(buffer, length, timestampMs)
         val result = NativeAudioEngine.nativeProcessPcmDirect(handle, buffer, length, timestampMs)
         if (controls.consumeFreeze()) {
             NativeAudioEngine.nativeFreezeRamFlashback(handle, publisher.captureDir.path, System.currentTimeMillis())
@@ -38,6 +41,7 @@ internal class NativeCaptureSink private constructor(
     private fun handleShred(): Boolean {
         val response = controls.request.getAndSet(null) ?: return false
         controls.consumeFreeze()
+        sos?.clear()
         response.complete(NativeAudioEngine.nativeShredRecent(handle) == 0)
         return true
     }
@@ -67,6 +71,7 @@ internal class NativeCaptureSink private constructor(
     }
 
     override fun close() {
+        sos?.close()
         controls.close()
         handleShred()
         NativeAudioEngine.nativeDestroy(handle)

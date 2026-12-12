@@ -1,0 +1,124 @@
+package com.melonhu.echovault.sos
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import androidx.core.app.NotificationCompat
+import com.melonhu.echovault.audio.CaptureContext
+import com.melonhu.echovault.audio.SegmentPublisher
+import com.melonhu.echovault.audio.nativeengine.NativeAudioEngine as Engine
+import kotlinx.coroutines.flow.MutableStateFlow
+import java.nio.ByteBuffer
+
+internal interface SosTransportPort {
+    fun queue(path: String)
+}
+
+internal object SosCoordinator : SosTransportPort {
+    const val NOTIFICATION = 3103
+    val foreground = MutableStateFlow(false)
+    val review = MutableStateFlow(false)
+    val available = MutableStateFlow(false)
+    val recording = MutableStateFlow(false)
+    val queued = MutableStateFlow<List<String>>(emptyList())
+
+    fun request(context: Context) {
+        review.value = true
+        if (foreground.value) return
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        val channel = "help-review"
+        manager.createNotificationChannel(NotificationChannel(channel, "SOS review", NotificationManager.IMPORTANCE_HIGH))
+        val open = PendingIntent.getActivity(context, 42, Intent(context, SosActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val notification = NotificationCompat.Builder(context, channel)
+            .setSmallIcon(android.R.drawable.ic_dialog_alert)
+            .setContentTitle("EchoDebug · SOS")
+            .setContentText("Review a request for help. Nothing has been sent.")
+            .setContentIntent(open).setAutoCancel(true).setTimeoutAfter(120000).build()
+        if (manager.areNotificationsEnabled()) runCatching { manager.notify(NOTIFICATION, notification) }
+    }
+
+    fun begin() {
+        if (available.value && !recording.value) {
+            queued.value = emptyList()
+            recording.value = true
+        }
+    }
+
+    override fun queue(path: String) {
+        queued.value = (queued.value + path).takeLast(10)
+    }
+}
+
+internal class SliceClock {
+    var elapsed = 0L
+        private set
+    fun advance(ms: Long): Boolean {
+        val previous = elapsed
+        elapsed = (elapsed + ms).coerceAtMost(180000)
+        return previous / 20000 != elapsed / 20000
+    }
+    val finished get() = elapsed >= 180000
+}
+
+/** An opt-in second RAM encoder fed only by already-authorized ambient bursts. */
+internal class SosBuffer private constructor(
+    private val handle: Long,
+    private val publisher: SegmentPublisher
+) : AutoCloseable {
+    private var clock: SliceClock? = null
+
+    fun feed(buffer: ByteBuffer, length: Int, timestamp: Long) {
+        if (SosCoordinator.recording.value && clock == null) {
+            export(timestamp)
+            clock = SliceClock()
+        } else if (!SosCoordinator.recording.value && clock != null) {
+            clear()
+        }
+        if (Engine.nativeProcessPcmDirect(handle, buffer, length, timestamp) != 0) {
+            clear()
+            return
+        }
+        val active = clock ?: return
+        val ms = length / 32L
+        if (active.advance(ms)) export(timestamp + ms)
+        if (active.finished) clear()
+    }
+
+    private fun export(epoch: Long) {
+        Engine.nativeFreezeRamFlashback(handle, publisher.captureDir.path, epoch)
+        val event = Engine.nativePollCompletedSegment(handle)
+        if (event != null && publisher.publish(event, CaptureContext(), null)) {
+            SosCoordinator.queue(publisher.relativeName(event.filePath))
+        }
+        Engine.nativeShredRecent(handle)
+    }
+
+    fun clear() {
+        Engine.nativeShredRecent(handle)
+        clock = null
+        SosCoordinator.recording.value = false
+    }
+
+    override fun close() {
+        SosCoordinator.available.value = false
+        clear()
+        Engine.nativeDestroy(handle)
+    }
+
+    companion object {
+        fun open(publisher: SegmentPublisher): SosBuffer? {
+            if (!publisher.prepare()) return null
+            val h = Engine.nativeCreate(16000, 1, 24000, 120f, -42f, 0, publisher.captureDir.path, "sos")
+            if (h == 0L) return null
+            if (Engine.nativeSetRamFlashbackMode(h, true, 1024 * 1024) != 0) {
+                Engine.nativeDestroy(h)
+                return null
+            }
+            SosCoordinator.available.value = true
+            return SosBuffer(h, publisher)
+        }
+    }
+}

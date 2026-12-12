@@ -33,6 +33,8 @@ import com.melonhu.echovault.audio.nativeengine.NativeAudioEngine
 import com.melonhu.echovault.boot.RecordingStartPolicy
 import com.melonhu.echovault.ipc.EchoBridgeProvider
 import com.melonhu.echovault.storage.SegmentIndex
+import com.melonhu.echovault.storage.StorageTier
+import com.melonhu.echovault.sos.SosBuffer
 import com.melonhu.echovault.storage.StorageTierManager
 import com.melonhu.echovault.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
@@ -170,6 +172,11 @@ class EchoKeepAliveService : Service() {
                             ramOnly = CaptureControls.preferences(this).getBoolean("enabled", false)
                         )
                         sink?.use {
+                            if (paths.tier == StorageTier.CE_HOT_VAULT &&
+                                EchoBridgeProvider.sosPreferences(this).getBoolean("enabled", false)
+                            ) {
+                                it.sos = SosBuffer.open(SegmentPublisher(storage, paths, index, "sos"))
+                            }
                             loop.capture(
                                 microphone, it,
                                 shouldCapture = {
