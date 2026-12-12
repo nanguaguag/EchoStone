@@ -30,7 +30,7 @@ internal data class SegmentRecord(
         val parts = relativePath.split('/')
         val expectedParts = if (storageTier == StorageTier.CE_HOT_VAULT) 2 else 1
         require(parts.size == expectedParts && parts.none { it.isBlank() || it == "." || it == ".." })
-        require(!relativePath.contains('\\') && parts.last().endsWith(".opus"))
+        require(!relativePath.contains('\\') && parts.last().isAudioName())
         require(startEpochMs >= 0 && durationMs > 0 && sizeBytes > 0)
         require(sampleRateHz > 0 && channels in 1..2)
     }
@@ -41,3 +41,5 @@ internal data class SegmentRecord(
         const val RETENTION_PROTECTED = FLAG_PINNED or FLAG_RAM_FLASHBACK
     }
 }
+
+internal fun String.isAudioName() = endsWith(".opus") || endsWith(".opus.enc")

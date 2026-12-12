@@ -23,7 +23,6 @@ interface ColdBackupPort {
 internal object NoOpFuturePorts :
     AsrEnginePort,
     LlmSummarizerPort,
-    HotVaultCryptoPort,
     ColdBackupPort {
 
     override suspend fun transcribeSegment(opusFilePath: String): Result<Unit> =
@@ -31,9 +30,6 @@ internal object NoOpFuturePorts :
 
     override suspend fun summarizeDay(dateIso: String): Result<String> =
         Result.failure(UnsupportedOperationException("Local LLM is scheduled for V3"))
-
-    override suspend fun sealDeSegment(plainPath: String, sealedPath: String): Result<Unit> =
-        Result.failure(UnsupportedOperationException("DE public-key sealing is scheduled for V2"))
 
     override suspend fun archiveDay(dateIso: String): Result<Unit> =
         Result.failure(UnsupportedOperationException("Cold backup is scheduled for V3"))

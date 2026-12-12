@@ -15,7 +15,7 @@ internal object SegmentSidecar {
     fun pathFor(audioFile: File): File = File(audioFile.parentFile, "${audioFile.name}.meta")
 
     fun write(audioFile: File, record: SegmentRecord) {
-        require(audioFile.extension == "opus")
+        require(audioFile.name.isAudioName())
         val staging = record.storageTier == StorageTier.DE_STAGING
         require(!staging || record.relativePath == audioFile.name)
         val destination = pathFor(audioFile).toPath()

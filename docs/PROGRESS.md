@@ -5,7 +5,7 @@
 ## Current Status
 
 * V2 branch from main a5c49bf. Ordinary EchoDebug installs only. V1 soak remains independent on main.
-* Next focus is V2-01. Privileged V2 checks are PENDING_PRIV_DEVICE.
+* Next focus is V2-02. Privileged V2 checks are PENDING_PRIV_DEVICE.
 
 ### V2 verification command
 
@@ -156,3 +156,14 @@ JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10 ./gradlew :xposed-module:compi
 * `cmake -S native-audio-engine -B build-host -G Ninja && cmake --build build-host && ctest --test-dir build-host --output-on-failure --verbose` → `1/1 Test #1: echovault_dsp_host_tests` PASSED (`ECHOVAULT_HAS_OPUS=1`, `third_party/opus` `v1.6.1`)
 * `JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10 ./gradlew :xposed-module:compileDebugKotlin :app:testDebugUnitTest :app:packageMagiskModule --no-daemon` → `BUILD SUCCESSFUL` (NDK `arm64-v8a` & `x86_64` static `libopus` compiled, 5/5 JVM tests passed, Magisk ZIP built)
 * `llvm-readelf -l .../arm64-v8a/libechovault_jni.so` → `Align 0x4000` (16KB page-size aligned)
+
+### V2-01 (2026-12-12)
+
+* V2 verification command above returned BUILD SUCCESSFUL in 52s. App 29/29, Xposed 2/2,
+  lint 0 errors / 18 warnings. R8 Kotlin metadata warnings persist. No native code changes.
+* Checked authenticated seek, changed bytes, swapped chunks, truncated tag, DE-only publication,
+  wrong private key and unlock retry. APK 18592365 bytes, all six ELF PT_LOAD align 0x4000.
+  dexdump retained IpcBridgeClient and afterHookedMethod. Xposed classpath unchanged.
+* adb devices showed one target. Serial-scoped install -r returned Success and pm list packages
+  confirmed both IDs. No microphone use. Real Keystore and locked boot remain untested.
+  Native capture remains plaintext until sealed. See ARCHITECTURE for crash limits.

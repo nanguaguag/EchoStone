@@ -31,6 +31,7 @@ class DirectBootReceiver : BroadcastReceiver() {
                 storage.ensureActiveTierDirectories()
                 if (action != Intent.ACTION_LOCKED_BOOT_COMPLETED) {
                     try {
+                        runCatching { storage.prepareKeys(storage.currentTier()) }
                         val migrated = SegmentIndex.open(app, storage).use { it.migrateStaging() }
                         EchoRuntimeCoordinator.recordEvent("Storage", "Staged segments migrated=${migrated.size}")
                     } catch (_: SQLiteException) {

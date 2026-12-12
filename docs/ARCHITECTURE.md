@@ -186,3 +186,11 @@ CMake resolves `opus` deterministically without breaking offline workflows:
 Unlocked application startup and unlock delivery enqueue the same unique 24-hour WorkManager retention job. The worker prunes CE recordings strictly older than 30 days, preserving pinned recordings, RAM exports and pending publications. It stages payload deletion by rename inside the index transaction. The next run recovers that rename if interrupted.
 
 The Material 3 diagnostics console reads immutable worker-published counters and loads recent redacted vault records off the UI thread. Its synthetic Opus and RAM freeze checks use app-private cache. Debug APKs are code- and resource-shrunk for the privileged module size budget.
+
+### V2-01 publication boundary
+
+On EchoDebug the native writer still uses a private plaintext capture file until segment close.
+The owner journals the completion, syncs encrypted output, atomically renames it and unlinks
+the plaintext. A crash before journaling or a failed seal can leave private plaintext in the spool.
+Journal recovery runs on the next preparation of that source and tier. DE migration decrypts
+directly into the CE encryptor. See ADR-011 and the V2-01 audio envelope contract.

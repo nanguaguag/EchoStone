@@ -23,10 +23,12 @@ internal class SegmentIndex(
         val record = SegmentSidecar.read(source)
         if (record != null) {
             if (record.storageTier != StorageTier.DE_STAGING) throw IOException("Invalid staging tier")
-            if (record.sizeBytes != target.length()) throw IOException("Segment metadata size mismatch")
+            if (record.sizeBytes != source.length()) throw IOException("Segment metadata size mismatch")
             val relativePath = "${target.parentFile?.name}/${target.name}"
             if (!store.markTierMigrated(record.segmentUuid, relativePath)) {
-                store.insert(record.copy(relativePath = relativePath, storageTier = StorageTier.CE_HOT_VAULT))
+                store.insert(record.copy(
+                    relativePath = relativePath, storageTier = StorageTier.CE_HOT_VAULT, sizeBytes = target.length()
+                ))
             }
         }
     }

@@ -59,7 +59,7 @@ internal class RetentionCleanerWorker(
             for (day in dayDirectories(vaultAudioRoot)) {
                 for (file in day.listFiles().orEmpty()) {
                     val relative = "${day.name}/${file.name}"
-                    if (file.extension == "opus" && relative !in protectedPaths &&
+                    if (file.name.isAudioName() && relative !in protectedPaths &&
                         Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS) && file.lastModified() < cutoff
                     ) {
                         if (Files.deleteIfExists(file.toPath())) deletedCount++
@@ -131,7 +131,7 @@ internal class RetentionCleaner(
     private fun pendingPublicationPaths(): Set<String> = buildSet {
         val spools = audioRoot.listFiles { entry -> entry.isDirectory && entry.name.startsWith(".capture-") }.orEmpty()
         for (spool in spools) {
-            for (journal in spool.listFiles { file -> file.name.endsWith(".opus.meta") }.orEmpty()) {
+            for (journal in spool.listFiles { file -> file.name.endsWith(".meta") && file.name.removeSuffix(".meta").isAudioName() }.orEmpty()) {
                 val source = File(spool, journal.name.removeSuffix(".meta"))
                 val record = SegmentSidecar.read(source)
                 if (record?.storageTier == StorageTier.CE_HOT_VAULT) add(record.relativePath)
@@ -140,7 +140,7 @@ internal class RetentionCleaner(
     }
 
     companion object {
-        private val tombstoneName = Regex("""\.purge-(\d+)-([^/]+\.opus)""")
+        private val tombstoneName = Regex("""\.purge-(\d+)-([^/]+\.opus(?:\.enc)?)""")
     }
 }
 

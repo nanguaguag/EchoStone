@@ -2,6 +2,10 @@ package com.melonhu.echovault.storage
 
 import android.content.Context
 import android.os.UserManager
+import com.melonhu.echovault.crypto.DeSealingEnvelope
+import com.melonhu.echovault.crypto.HotVaultKeyManager
+import com.melonhu.echovault.crypto.atomicWrite
+import java.security.GeneralSecurityException
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -35,6 +39,34 @@ internal class StorageTierManager(
 ) {
     private val deConfigDir get() = File(deRootDir, "de_files/config")
     private val deStagingDir get() = File(deRootDir, "de_files/staging")
+
+    private val publicFile get() = File(deConfigDir, "sealing.pub")
+    private val envelope get() = DeSealingEnvelope(publicFile)
+    private val manager get() = HotVaultKeyManager({ File(ceFilesRoot(), "ce_files/vault") }, publicFile)
+    var keys: () -> HotVaultKeyManager.Keys = { manager.keys() }
+        internal set
+
+    fun prepareKeys(tier: StorageTier) {
+        if (tier == StorageTier.CE_HOT_VAULT) {
+            requireCeAvailable()
+            keys()
+        } else if (!publicFile.isFile) {
+            throw IOException("DE sealing key unavailable")
+        }
+    }
+
+    fun sealCapture(source: File, target: File, tier: StorageTier) {
+        if (target.exists()) throw IOException("Duplicate segment")
+        if (tier == StorageTier.DE_STAGING) {
+            envelope.seal(source, target)
+        } else {
+            requireCeAvailable()
+            val cipher = keys().audio
+            atomicWrite(target) { output ->
+                source.inputStream().use { cipher.seal(it, source.length(), output) }
+            }
+        }
+    }
 
     fun currentTier(): StorageTier =
         if (isUserUnlockedProvider()) StorageTier.CE_HOT_VAULT else StorageTier.DE_STAGING
@@ -71,18 +103,51 @@ internal class StorageTierManager(
     ): List<File> = synchronized(migrationLock) {
         if (currentTier() == StorageTier.DE_STAGING) return@synchronized emptyList()
         val staged = deStagingDir.listFiles { file ->
-            file.extension == "opus" && Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS)
+            file.name.isAudioName() && Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS)
         }.orEmpty()
         val audioRoot = ceAudioRoot()
         staged.mapNotNull { source ->
             val date = dateBucket(source.name) ?: return@mapNotNull null
             if (indexPublishedFile == null && SegmentSidecar.pathFor(source).exists()) return@mapNotNull null
             try {
-                if (isFinalizedOpus(source)) migrate(source, File(audioRoot, date), indexPublishedFile) else null
+                when {
+                    source.name.endsWith(".opus.enc") -> migrateEncrypted(source, File(audioRoot, date), indexPublishedFile)
+                    isFinalizedOpus(source) -> migrate(source, File(audioRoot, date), indexPublishedFile)
+                    else -> null
+                }
+            } catch (_: GeneralSecurityException) {
+                null
             } catch (_: IOException) {
                 null // Leave the source in DE so a subsequent migration can retry.
             }
         }
+    }
+
+    private fun migrateEncrypted(source: File, dir: File, index: ((File, File) -> Unit)?): File? {
+        val keySet = keys()
+        val target = File(dir, source.name.substringAfter('_'))
+        if (target.exists()) {
+            // A previous attempt may have committed CE before the index transaction.
+            RandomAccessFile(source, "r").use { de ->
+                RandomAccessFile(target, "r").use { ce ->
+                    envelope.open(de, keySet.privateKey).use { left ->
+                        keySet.audio.open(ce).use { right ->
+                            if (left.length != right.length) return null
+                            val a = ByteArray(8192)
+                            val b = ByteArray(8192)
+                            while (true) {
+                                val n = left.read(a)
+                                if (n < 0) break
+                                if (right.read(b) != n || !a.contentEquals(b)) return null
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            envelope.unsealToCeEncrypted(source, target, keySet.privateKey, keySet.audio)
+        }
+        return finishMigration(source, target, index)
     }
 
     private fun migrate(
@@ -142,7 +207,7 @@ internal class StorageTierManager(
 
     companion object {
         private val migrationLock = Any()
-        private val segmentName = Regex("""(\d{8})_\d{6}_\d{3}_[a-z0-9_]+_\d{4,10}\.opus""")
+        private val segmentName = Regex("""(\d{8})_\d{6}_\d{3}_[a-z0-9_]+_\d{4,10}\.opus(?:\.enc)?""")
 
         fun <T> withPublicationLock(block: () -> T): T = synchronized(migrationLock, block)
 

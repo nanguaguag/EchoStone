@@ -11,6 +11,7 @@ import com.melonhu.echovault.storage.StorageTierManager
 import com.melonhu.echovault.storage.StorageTierPaths
 import java.io.File
 import java.io.IOException
+import java.security.GeneralSecurityException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 
@@ -23,15 +24,18 @@ internal class SegmentPublisher(
 ) {
     val captureDir = File(paths.audioOutputDir, ".capture-$sourceTag")
 
-    fun prepare() {
+    fun prepare(): Boolean = handleStorageFailures {
+        storage.prepareKeys(paths.tier)
         Files.createDirectories(captureDir.toPath())
-        if (paths.tier == StorageTier.CE_HOT_VAULT) {
-            captureDir.listFiles { file -> file.name.endsWith(".opus.meta") }.orEmpty().forEach { journal ->
-                val staged = File(captureDir, journal.name.removeSuffix(".meta"))
-                handleStorageFailures {
-                    val record = SegmentSidecar.read(staged) ?: return@handleStorageFailures
-                    publishCe(staged, File(paths.audioOutputDir, record.relativePath), record)
-                }
+        for (journal in captureDir.listFiles().orEmpty()) {
+            if (!journal.name.endsWith(".opus.meta") && !journal.name.endsWith(".opus.enc.meta")) continue
+            val staged = File(captureDir, journal.name.removeSuffix(".meta"))
+            val record = SegmentSidecar.read(staged) ?: continue
+            if (record.storageTier != paths.tier) throw IOException("Unexpected tier")
+            if (staged.name.endsWith(".enc")) {
+                finish(staged, record)
+            } else {
+                publishCe(staged, File(paths.audioOutputDir, record.relativePath), record)
             }
         }
     }
@@ -42,7 +46,7 @@ internal class SegmentPublisher(
         val day = StorageTierManager.dateBucket(name) ?: return false
         if (sealed.parentFile != captureDir || event.sourceTag != sourceTag) return false
         val ce = paths.tier == StorageTier.CE_HOT_VAULT
-        val relativePath = if (ce) "$day/${name.substringAfter('_')}" else name
+        val relativePath = (if (ce) "$day/${name.substringAfter('_')}" else name) + ".enc"
         val record = SegmentRecord(
             relativePath = relativePath,
             storageTier = paths.tier,
@@ -61,16 +65,32 @@ internal class SegmentPublisher(
             flags = event.flags
         )
         return handleStorageFailures {
-            val target = File(paths.audioOutputDir, relativePath)
-            if (ce) {
-                SegmentSidecar.write(sealed, record)
-                publishCe(sealed, target, record)
-            } else {
-                if (target.exists()) throw IOException("Staging path already exists")
-                index.persist(target, record)
-                Files.move(sealed.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
-                if (storage.currentTier() == StorageTier.CE_HOT_VAULT) index.migrateStaging()
+            val encrypted = File(captureDir, "$name.enc")
+            if (SegmentSidecar.pathFor(encrypted).exists()) throw IOException("Pending segment")
+            SegmentSidecar.write(encrypted, record)
+            finish(encrypted, record)
+        }
+    }
+
+    private fun finish(encrypted: File, record: SegmentRecord) {
+        val target = File(paths.audioOutputDir, record.relativePath)
+        val plain = File(captureDir, encrypted.name.removeSuffix(".enc"))
+        if (plain.exists()) {
+            if (!encrypted.exists()) storage.sealCapture(plain, encrypted, paths.tier)
+            SegmentSidecar.write(encrypted, record.copy(sizeBytes = encrypted.length()))
+            Files.delete(plain.toPath())
+        }
+        val published = SegmentSidecar.read(encrypted) ?: throw IOException("Missing journal")
+        if (paths.tier == StorageTier.CE_HOT_VAULT) {
+            publishCe(encrypted, target, published)
+        } else {
+            if (encrypted.exists()) {
+                if (target.exists()) throw IOException("Duplicate segment")
+                index.persist(target, published)
+                Files.move(encrypted.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
             }
+            Files.deleteIfExists(SegmentSidecar.pathFor(encrypted).toPath())
+            if (storage.currentTier() == StorageTier.CE_HOT_VAULT) index.migrateStaging()
         }
     }
 
@@ -90,6 +110,10 @@ internal class SegmentPublisher(
         StorageTierManager.withPublicationLock(action)
         true
     } catch (_: IOException) {
+        false
+    } catch (_: GeneralSecurityException) {
+        false
+    } catch (_: java.security.ProviderException) {
         false
     } catch (_: SQLiteException) {
         false

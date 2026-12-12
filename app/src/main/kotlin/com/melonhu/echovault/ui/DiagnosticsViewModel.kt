@@ -144,7 +144,7 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
         val storage = StorageTierManager.create(context)
         val tier = storage.currentTier()
         if (tier == StorageTier.DE_STAGING) {
-            val staged = storage.resolveActivePaths().audioOutputDir.listFiles { file -> file.extension == "opus" }
+            val staged = storage.resolveActivePaths().audioOutputDir.listFiles { file -> file.extension == "opus" || file.name.endsWith(".opus.enc") }
                 .orEmpty()
             vaultFlow.value = VaultSummary(staged.size.toLong(), staged.sumOf(File::length), available = true)
             return

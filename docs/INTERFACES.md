@@ -244,3 +244,15 @@ interface ColdBackupPort {
     suspend fun archiveDay(dateIso: String): Result<Unit>
 }
 ```
+
+### V2-01 audio envelope
+
+New publications append `.enc` to the V1 filename. Legacy `.opus` remains readable.
+CE uses big-endian EVC/01, u32 chunk size 65536, u64 plaintext length and 16 random bytes.
+Each chunk stores a random 12-byte nonce, AES-256-GCM ciphertext and 16-byte tag.
+AAD is the full 32-byte header plus the zero-based u32 chunk index.
+Seek authenticates the requested chunk. The caller owns the RandomAccessFile.
+DE prepends EVD/01, u32 SPKI length, ephemeral P-256 SPKI and 32-byte salt.
+HKDF-SHA256 derives the segment key from ECDH with info `EchoDebug-DE-v1` followed by SPKI.
+Migration authenticates all chunks, atomically publishes fresh CE ciphertext, indexes CE byte length
+and removes the DE source after success. Interrupted retries compare authenticated contents.

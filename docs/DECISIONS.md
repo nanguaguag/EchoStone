@@ -66,3 +66,11 @@
 * **Context**: User mandated the latest Material 3 as the global UI standard across all screens and diagnostic surfaces.
 * **Decision**: Use Jetpack Compose BOM `2025.12.00` (shipping Material 3 `1.4.x`, the latest M3 line compatible with `compileSdk 36` and `AGP 8.13.0`), `dynamicDarkColorScheme`/`dynamicLightColorScheme` on Android 12+ with cohesive tonal fallback palettes, Material 3 surface containers, and explicit `material-icons-extended`. Zero Material 2 (`androidx.compose.material`) dependencies allowed.
 * **Consequences**: Consistent modern Material 3 visual language from V1 debug console through V2/V3 timeline and health radar UIs.
+
+## ADR-011 — V2 local sealing
+
+V2-01 uses a hardware Android Keystore AES key with unlocked-device requirement.
+It wraps the random audio DEK and P-256 keypair in CE `vault/keys.v1`. Only the public key is
+copied to DE `config/sealing.pub`. The app caches unwrapped keys in process after unlock for
+screen-off operation. The optional user authentication setting defaults off. Capture preparation
+fails closed when required keys are unavailable. Existing key bundles are never silently reset.

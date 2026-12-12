@@ -38,7 +38,7 @@
 
 | ID | Task | Dependencies | Deliverables | Verification Criteria |
 | :--- | :--- | :--- | :--- | :--- |
-| **`V2-01`** | Hot Vault `AES-256-GCM` chunk crypto & Direct Boot DE asymmetric sealing (`TODO`) | `V1-12` | `ChunkedAesGcmCipher.kt`, `HotVaultKeyManager.kt`, `DeSealingEnvelope.kt` | Unit tests verify chunk-seek decryption, tag/AAD tamper rejection, DE public-key seal without private key, and CE re-seal on unlock. |
+| **`V2-01`** | Hot Vault `AES-256-GCM` chunk crypto & Direct Boot DE asymmetric sealing (`DONE`) | `V1-12` | `ChunkedAesGcmCipher.kt`, `HotVaultKeyManager.kt`, `DeSealingEnvelope.kt` | Unit tests verify chunk-seek decryption, tag/AAD tamper rejection, DE public-key seal without private key, and CE re-seal on unlock. |
 | **`V2-02`** | `SQLCipher` encrypted DB migration & `FTS5` transcript/search store (`TODO`) | `V2-01` | `VaultDatabaseKeyProvider.kt`, `SqlcipherSegmentStore.kt`, `TranscriptStore.kt`, `segment_schema.sql` | Verified Maven coords in `libs.versions.toml`; `llvm-readelf -lW` `0x4000` on `libsqlcipher.so`; V1->V2 row preservation & `FTS5` tests pass. |
 | **`V2-03`** | `L3 Silero VAD` adapter & pure-C++20 DSP hot-path isolation (`TODO`) | `V1-12` | `SileroVadVerifier.kt`, `IVadDetector` adapter, optional `libfvad` eval | `echovault_dsp` stays pure C++20; zero hot-path allocations verified via host `ctest`; fallback to `EnergyZcrVad` tested when locked/missing weights. |
 | **`V2-04`** | 15-minute physical shredder ("后悔药") & Vol-Down RAM flashback (`TODO`) | `V2-01`, `V2-02` | `RecentAudioShredder.kt`, `nativeShredRecent`, `DoubleTapKeyDetector.kt`, `ISystemBridge.aidl` | Host C++ shred test passes; 15-min file/DB purge & Vol-Down double-tap tests pass; `dexdump` confirms R8 keeps hook callbacks. |

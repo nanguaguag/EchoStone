@@ -63,7 +63,7 @@ internal class NativeCaptureSink private constructor(
             peer: PeerMetadata? = null
         ): NativeCaptureSink? {
             if (!NativeAudioEngine.ensureLoaded()) return null
-            publisher.prepare()
+            if (!publisher.prepare()) return null
             val handle = NativeAudioEngine.nativeCreate(
                 sampleRateHz = sampleRateHz,
                 channels = channels,

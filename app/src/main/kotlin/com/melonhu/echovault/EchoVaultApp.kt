@@ -10,6 +10,7 @@ import androidx.core.content.ContextCompat
 import com.melonhu.echovault.boot.DirectBootReceiver
 import com.melonhu.echovault.storage.RetentionCleanerScheduler
 import com.melonhu.echovault.storage.StorageTierManager
+import com.melonhu.echovault.storage.StorageTier
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -26,7 +27,11 @@ class EchoVaultApp : Application() {
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
         CoroutineScope(Dispatchers.IO).launch {
-            RetentionCleanerScheduler.scheduleDaily(this@EchoVaultApp, StorageTierManager.create(this@EchoVaultApp))
+            val storage = StorageTierManager.create(this@EchoVaultApp)
+            if (storage.currentTier() == StorageTier.CE_HOT_VAULT) {
+                runCatching { storage.prepareKeys(StorageTier.CE_HOT_VAULT) }
+            }
+            RetentionCleanerScheduler.scheduleDaily(this@EchoVaultApp, storage)
         }
     }
 

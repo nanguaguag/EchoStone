@@ -154,7 +154,7 @@ internal class SqliteSegmentStore(context: Context, private val storage: Storage
     companion object {
         private const val TABLE = "audio_segments"
         private const val EXPIRED_FILTER = "start_epoch_ms < ? AND storage_tier = ? AND (flags & ?) = 0"
-        private val CE_PATH = Regex("""\d{4}-\d{2}-\d{2}/[a-z0-9_]+\.opus""")
+        private val CE_PATH = Regex("""\d{4}-\d{2}-\d{2}/[a-z0-9_]+\.opus(?:\.enc)?""")
 
         private fun expiryArgs(cutoff: Long): Array<String> = arrayOf(
             cutoff.toString(), StorageTier.CE_HOT_VAULT.storageKey, SegmentRecord.RETENTION_PROTECTED.toString()
