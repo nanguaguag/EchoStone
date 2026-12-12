@@ -26,6 +26,7 @@ open class MainActivity : ComponentActivity() {
     private var handledAutoPermissionPrompt = false
     private var awaitingArmPermission = false
 
+    private val timeline: TimelineViewModel by viewModels()
     private val viewModel: DiagnosticsViewModel by viewModels()
 
     private val permissionLauncher = registerForActivityResult(
@@ -40,6 +41,7 @@ open class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         handledArmRequest = savedInstanceState?.getBoolean("handledArmRequest") ?: false
         handledAutoPermissionPrompt = savedInstanceState?.getBoolean("handledAutoPermissionPrompt") ?: false
         awaitingArmPermission = savedInstanceState?.getBoolean("awaitingArmPermission") ?: false
@@ -55,20 +57,22 @@ open class MainActivity : ComponentActivity() {
                         startActivity(Intent(this@MainActivity, SosActivity::class.java))
                     }
                 }
-                DebugConsoleScreen(
-                    onReview = { startActivity(Intent(this, SosActivity::class.java)) },
-                    state = state,
-                    onToggleGuardian = ::handleGuardianToggle,
-                    onToggleSpeakerAntiPollution = viewModel::setSpeakerAntiPollution,
-                    onRunNativeSmoke = viewModel::runNativeSmokeCheck,
-                    onRunRamFreeze = viewModel::runRamFreezeCheck,
-                    onRequestPermissions = ::requestRequiredPermissions,
-                    onOpenUsageAccess = { startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) },
-                    onDashcam = viewModel::setDashcam,
-                    onFreeze = viewModel::freeze,
-                    onShred = viewModel::shred,
-                    onRefresh = viewModel::refreshDiagnostics
-                )
+                MemoryScreen(timeline, { startActivity(Intent(this, SosActivity::class.java)) }) { confirmDeletion ->
+                    DebugConsoleScreen(
+                        onReview = { startActivity(Intent(this, SosActivity::class.java)) },
+                        state = state,
+                        onToggleGuardian = ::handleGuardianToggle,
+                        onToggleSpeakerAntiPollution = viewModel::setSpeakerAntiPollution,
+                        onRunNativeSmoke = viewModel::runNativeSmokeCheck,
+                        onRunRamFreeze = viewModel::runRamFreezeCheck,
+                        onRequestPermissions = ::requestRequiredPermissions,
+                        onOpenUsageAccess = { startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) },
+                        onDashcam = viewModel::setDashcam,
+                        onFreeze = viewModel::freeze,
+                        onShred = confirmDeletion,
+                        onRefresh = viewModel::refreshDiagnostics
+                    )
+                }
             }
         }
     }
@@ -91,6 +95,7 @@ open class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         SosCoordinator.foreground.value = false
+        timeline.pause()
         super.onPause()
     }
 

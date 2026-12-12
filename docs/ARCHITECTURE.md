@@ -248,3 +248,10 @@ or the last 50 transcript code points. An offline SMS draft requires explicit se
 and a trusted recipient. Android handles the final send. A local export requires active
 ambient capture. Loss of capture or leaving review stops additional audio. No webhook
 or unattended network transport is configured.
+
+### V2-09 memory interface
+
+Timeline, local models and diagnostics share the Material 3 shell. Query changes debounce
+for 70 ms. I/O, model verification and decoding use background dispatchers. Pause cancels
+playback, releases the track and retains the position. The review page continues to follow
+ADR-017. The destructive recent deletion action in the UI asks for confirmation.

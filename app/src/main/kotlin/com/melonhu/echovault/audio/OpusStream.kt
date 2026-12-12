@@ -6,7 +6,7 @@ import java.io.InputStream
 
 /** EchoVault muxer profile: complete 20 ms packets, one logical stream, mono or stereo. */
 internal object OpusStream {
-    fun decode(source: InputStream, consume: (FloatArray, Int) -> Unit) {
+    fun decode(source: InputStream, skipPackets: Long = 0, consume: (FloatArray, Int) -> Unit) {
         check(NativeAudioEngine.ensureLoaded())
         val input = DataInputStream(source.buffered())
         val header = ByteArray(27)
@@ -15,6 +15,7 @@ internal object OpusStream {
         val decoded = FloatArray(640)
         val mono = FloatArray(320)
         var index = 0
+        var discard = skipPackets
         var channels = 0
         var skip = 0
         var handle = 0L
@@ -42,6 +43,11 @@ internal object OpusStream {
                         }
                         1 -> require(size >= 8 && packet.decodeToString(0, 8) == "OpusTags")
                         else -> {
+                            if (discard > 0) {
+                                discard--
+                                size = 0
+                                continue
+                            }
                             check(NativeAudioEngine.nativeDecodePacket(handle, packet, size, decoded) == 320)
                             val offset = minOf(skip, 320)
                             skip -= offset

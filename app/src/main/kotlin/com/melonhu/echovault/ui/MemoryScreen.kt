@@ -1,0 +1,221 @@
+package com.melonhu.echovault.ui
+
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.melonhu.echovault.core.ai.ModelManager
+import com.melonhu.echovault.storage.SegmentRecord
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+private val date = DateTimeFormatter.ofPattern("MM 月 dd 日  HH:mm").withZone(ZoneId.systemDefault())
+private fun time(ms: Long) = "%02d:%02d".format(ms / 60000, ms / 1000 % 60)
+private fun source(tag: String) = when (tag) {
+    "amb" -> "环境音"
+    "call" -> "通话"
+    "sos" -> "求助"
+    else -> tag
+}
+
+@Composable
+internal fun MemoryScreen(
+    vm: TimelineViewModel, review: () -> Unit, diagnostics: @Composable (() -> Unit) -> Unit
+) {
+    val state by vm.state.collectAsStateWithLifecycle()
+    var tab by remember { mutableIntStateOf(0) }
+    var confirm by remember { mutableStateOf(false) }
+    val row = state.selected
+    if (confirm) {
+        AlertDialog(onDismissRequest = { confirm = false }, title = { Text("删除最近 15 分钟？") },
+            text = { Text("与这段时间重叠的整条录音、收藏和转写会被删除，全部内存回溯也会清空。无法撤销。") },
+            confirmButton = {
+                TextButton({ confirm = false; vm.shred() }) { Text("永久删除", color = MaterialTheme.colorScheme.error) }
+            }, dismissButton = { TextButton({ confirm = false }) { Text("取消") } })
+    }
+    if (row != null) {
+        BackHandler { vm.back() }
+        Conversation(state, row, vm, { confirm = true })
+        return
+    }
+    Scaffold(bottomBar = {
+        NavigationBar {
+            listOf("时间线" to Icons.Outlined.GraphicEq, "模型" to Icons.Outlined.Memory,
+                "控制台" to Icons.Outlined.Tune).forEachIndexed { i, item ->
+                NavigationBarItem(tab == i, { tab = i }, { Icon(item.second, null) }, label = { Text(item.first) })
+            }
+        }
+    }) { padding ->
+        Box(Modifier.padding(padding).consumeWindowInsets(padding)) {
+            when (tab) {
+                0 -> Timeline(state, vm, review)
+                1 -> Models(state, vm)
+                else -> diagnostics { confirm = true }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Timeline(state: TimelineState, vm: TimelineViewModel, review: () -> Unit) {
+    val f = state.filters
+    LaunchedEffect(Unit) { vm.refresh() }
+    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
+        Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("EchoDebug", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+                Text("回响时间线", style = MaterialTheme.typography.headlineMedium)
+            }
+            IconButton({ vm.refresh() }) { Icon(Icons.Outlined.Refresh, "刷新") }
+            FilledTonalButton(review) { Text("SOS") }
+        }
+        OutlinedTextField(f.term, { vm.filters(f.copy(term = it)) }, Modifier.fillMaxWidth(),
+            singleLine = true, placeholder = { Text("搜字听音") },
+            leadingIcon = { Icon(Icons.Outlined.Search, null) }, shape = MaterialTheme.shapes.large,
+            trailingIcon = {
+                if (f.term.isNotBlank()) IconButton({ vm.filters(f.copy(term = "")) }) { Icon(Icons.Outlined.Close, "清空") }
+            })
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(f == SearchFilters(), { vm.filters(SearchFilters()) }, { Text("全部") })
+            for (tag in listOf("amb", "call", "sos")) {
+                FilterChip(f.source == tag, { vm.filters(f.copy(source = tag.takeUnless { it == f.source })) },
+                    { Text(source(tag)) })
+            }
+            for ((tag, label) in listOf("HAPPY" to "开心", "SAD" to "悲伤", "ANGRY" to "生气", "NEUTRAL" to "平静")) {
+                FilterChip(f.emotion == tag, { vm.filters(f.copy(emotion = tag.takeUnless { it == f.emotion })) },
+                    { Text(label) })
+            }
+            for (anchor in state.anchors) {
+                FilterChip(f.anchor == anchor, { vm.filters(f.copy(anchor = anchor.takeUnless { it == f.anchor })) },
+                    { Text(anchor) })
+            }
+        }
+        if (state.status.startsWith("暂时")) Text(state.status, style = MaterialTheme.typography.bodySmall)
+        if (state.hits.isEmpty()) {
+            Column(Modifier.fillMaxSize(), Arrangement.Center, Alignment.CenterHorizontally) {
+                Icon(Icons.Outlined.GraphicEq, null, Modifier.size(58.dp), tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.height(12.dp))
+                Text(if (f == SearchFilters()) "还没有录音" else "没有匹配的片段", style = MaterialTheme.typography.titleLarge)
+                Text(if (f == SearchFilters()) "可在控制台查看采集状态和权限" else "试试更短的词，或清除筛选条件",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(state.hits) { (row, text, offset) ->
+                Card(onClick = { vm.open(row, offset) }, modifier = Modifier.fillMaxWidth()) {
+                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(date.format(Instant.ofEpochMilli(row.startEpochMs)) + "  ·  " + source(row.sourceType),
+                                style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                            Text(text.ifBlank { if (row.asrStatus == 0) "等待离线转写" else "暂无文字" },
+                                maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(time(offset) + " / " + time(row.durationMs), style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (row.flags and 2 != 0) Icon(Icons.Outlined.Star, "已收藏")
+                        Icon(Icons.Outlined.PlayCircle, "播放", Modifier.size(36.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Conversation(state: TimelineState, row: SegmentRecord, vm: TimelineViewModel, shred: () -> Unit) {
+    var dragging by remember { mutableStateOf<Float?>(null) }
+    val position = dragging?.toLong() ?: state.positionMs
+    Surface(Modifier.fillMaxSize()) {
+        Column(Modifier.systemBarsPadding().padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(vm::back) { Text("返回") }
+                Text(source(row.sourceType), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                TextButton(vm::pin) { Text(if (row.flags and 2 != 0) "取消收藏" else "收藏") }
+                TextButton(shred) { Text("删除近 15 分钟") }
+            }
+            Text(date.format(Instant.ofEpochMilli(row.startEpochMs)), style = MaterialTheme.typography.labelLarge)
+            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(vertical = 18.dp)) {
+                if (state.turns.isEmpty()) item { Text("暂无转写，可以直接收听。") }
+                items(state.turns, key = { it.index }) { turn ->
+                    val active = position in turn.startMs until turn.endMs
+                    val right = row.sourceType == "call" && turn.index % 2 == 1
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = if (right) Arrangement.End else Arrangement.Start) {
+                        Surface(onClick = { vm.seekTo(turn.startMs) }, modifier = Modifier.fillMaxWidth(.87f),
+                            shape = MaterialTheme.shapes.large, color = if (active) MaterialTheme.colorScheme.primaryContainer
+                                else MaterialTheme.colorScheme.surfaceContainerHigh) {
+                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(listOfNotNull(time(turn.startMs), turn.emotion, turn.events).filter { it.isNotBlank() }
+                                    .joinToString(" · "), style = MaterialTheme.typography.labelMedium)
+                                Text(turn.text)
+                            }
+                        }
+                    }
+                }
+            }
+            if (state.status.isNotBlank()) Text(state.status)
+            Slider(position.toFloat(), { dragging = it }, valueRange = 0f..row.durationMs.toFloat(),
+                onValueChangeFinished = { vm.seekTo(position); dragging = null })
+            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                Text(time(position))
+                Button({ if (state.playing) vm.pause() else vm.seekTo(position) }) {
+                    Text(if (state.playing) "暂停" else "播放")
+                }
+                Text(time(row.durationMs))
+            }
+        }
+    }
+}
+
+@Composable
+private fun Models(state: TimelineState, vm: TimelineViewModel) {
+    val context = LocalContext.current
+    LaunchedEffect(Unit) { vm.models() }
+    LazyColumn(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            Text("离线模型", Modifier.padding(top = 18.dp), style = MaterialTheme.typography.headlineMedium)
+            Text("从官方来源下载后导入文件。校验通过才会替换旧版本。自动转写仅在充电、熄屏空闲和非计费 Wi-Fi 下运行。")
+        }
+        items(ModelManager.assets, key = { it.name }) { asset ->
+            val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+                if (uri != null) vm.models(asset, uri)
+            }
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp)) {
+                    Text(asset.name, style = MaterialTheme.typography.titleMedium)
+                    Text(if (state.models[asset.name] == true) "已验证" else "未安装或不匹配")
+                    Row {
+                        TextButton({
+                            val url = if (asset == ModelManager.silero) {
+                                "https://raw.githubusercontent.com/snakers4/silero-vad/master/src/silero_vad/data/silero_vad.onnx"
+                            } else {
+                                "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/" +
+                                    "resolve/main/${asset.name}"
+                            }
+                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                        }) { Text("官方源") }
+                        TextButton({ picker.launch(arrayOf("*/*")) }) { Text("导入") }
+                        TextButton({ vm.models(asset, delete = true) }) { Text("删除") }
+                    }
+                }
+            }
+        }
+        item { Text(state.status) }
+    }
+}

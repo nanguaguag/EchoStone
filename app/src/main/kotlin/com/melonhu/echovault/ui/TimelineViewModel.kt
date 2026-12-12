@@ -1,0 +1,161 @@
+package com.melonhu.echovault.ui
+
+import android.app.Application
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.melonhu.echovault.core.ai.ModelAsset
+import com.melonhu.echovault.core.ai.ModelManager
+import com.melonhu.echovault.playback.EncryptedOpusPlayer
+import com.melonhu.echovault.storage.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import java.io.File
+
+internal data class SearchFilters(
+    val term: String = "", val source: String? = null, val emotion: String? = null, val anchor: String? = null
+)
+
+internal data class TimelineState(
+    val filters: SearchFilters = SearchFilters(),
+    val hits: List<Triple<SegmentRecord, String, Long>> = emptyList(),
+    val anchors: List<String> = emptyList(),
+    val selected: SegmentRecord? = null,
+    val turns: List<Utterance> = emptyList(),
+    val playing: Boolean = false,
+    val positionMs: Long = 0,
+    val status: String = "",
+    val models: Map<String, Boolean> = emptyMap()
+) {
+    fun withFlags(id: Long, flags: Int) =
+        if (selected?.id == id) copy(selected = selected.copy(flags = flags)) else this
+
+    fun clearedSelection() = copy(selected = null, turns = emptyList(), positionMs = 0, playing = false)
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+internal fun Flow<SearchFilters>.debouncedSearch() = mapLatest { delay(70); it }
+
+internal class TimelineViewModel(private val app: Application) : AndroidViewModel(app) {
+    private val mutable = MutableStateFlow(TimelineState())
+    val state = mutable.asStateFlow()
+    private val storage by lazy { StorageTierManager.create(app) }
+    private var playback: Job? = null
+    private var detail: Job? = null
+    private val audioLock = kotlinx.coroutines.sync.Mutex()
+    private val store by lazy { SqlcipherSegmentStore(app, storage) }
+
+    init {
+        viewModelScope.launch(Dispatchers.IO) {
+            state.map { it.filters }.distinctUntilChanged().debouncedSearch().collectLatest { load(it) }
+        }
+    }
+
+    fun filters(value: SearchFilters) = mutable.update { it.copy(filters = value) }
+
+    private fun load(filter: SearchFilters) {
+        try {
+            val results = store.timeline(filter.term.trim(), filter.source, filter.emotion, filter.anchor)
+            val anchors = store.anchors()
+            mutable.update { if (it.filters == filter) it.copy(hits = results, anchors = anchors) else it }
+        } catch (_: Exception) {
+            mutable.update { it.copy(status = "暂时无法读取加密索引") }
+        }
+    }
+
+    fun refresh() {
+        viewModelScope.launch(Dispatchers.IO) { load(state.value.filters) }
+    }
+
+    fun open(row: SegmentRecord, offset: Long) {
+        detail?.cancel()
+        pause()
+        mutable.update { it.copy(selected = row, positionMs = offset, turns = emptyList(), status = "") }
+        detail = viewModelScope.launch(Dispatchers.IO) {
+            val turns = runCatching { store.transcripts.utterancesForSegment(row.segmentUuid) }.getOrDefault(emptyList())
+            ensureActive()
+            mutable.update { if (it.selected?.id == row.id) it.copy(turns = turns) else it }
+        }
+        seekTo(offset)
+    }
+
+    fun pause() {
+        playback?.cancel()
+        mutable.update { it.copy(playing = false) }
+    }
+
+    fun back() {
+        pause()
+        detail?.cancel()
+        mutable.update { it.clearedSelection() }
+        refresh()
+    }
+
+    fun seekTo(offset: Long) {
+        val row = state.value.selected ?: return
+        pause()
+        val start = offset.coerceIn(0, row.durationMs)
+        mutable.update { it.copy(positionMs = start, playing = true, status = "") }
+        playback = viewModelScope.launch(Dispatchers.IO) {
+            audioLock.lock()
+            try {
+                EncryptedOpusPlayer.play(storage, row, start) { ms ->
+                    if (isActive) mutable.update { it.copy(positionMs = ms.coerceAtMost(row.durationMs)) }
+                }
+                ensureActive()
+                mutable.update { it.copy(playing = false, positionMs = 0) }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                if (isActive) mutable.update { it.copy(playing = false, status = "无法解密或播放此片段") }
+            } finally {
+                audioLock.unlock()
+            }
+        }
+    }
+
+    fun pin() {
+        val row = state.value.selected ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                StorageTierManager.withPublicationLock {
+                    val current = store.findById(row.id) ?: return@withPublicationLock
+                    val flags = current.flags xor SegmentRecord.FLAG_PINNED
+                    check(store.setFlags(row.id, flags))
+                    mutable.update { it.withFlags(row.id, flags) }
+                }
+            }.onFailure { mutable.update { it.copy(status = "无法更新收藏") } }
+        }
+    }
+
+    fun shred() {
+        pause()
+        viewModelScope.launch(Dispatchers.IO) {
+            RecentAudioShredder.run(app)
+            withContext(Dispatchers.Main) { back() }
+        }
+    }
+
+    fun models(asset: ModelAsset? = null, uri: Uri? = null, delete: Boolean = false) {
+        viewModelScope.launch(Dispatchers.IO) {
+            mutable.update { it.copy(status = "正在校验本地模型…") }
+            try {
+                val manager = ModelManager(storage)
+                if (asset != null && uri != null) {
+                    manager.install(asset) { requireNotNull(app.contentResolver.openInputStream(uri)) }
+                } else if (asset != null && delete) {
+                    java.nio.file.Files.deleteIfExists(File(storage.ceModelsDir(), asset.name).toPath())
+                }
+                val models = ModelManager.assets.associate { it.name to runCatching { manager.verified(it) }.isSuccess }
+                mutable.update { it.copy(models = models, status = "校验完成") }
+            } catch (_: Exception) {
+                mutable.update { it.copy(status = "操作失败，请检查文件版本、完整性和可用空间") }
+            }
+        }
+    }
+
+    override fun onCleared() {
+        playback?.cancel()
+        CoroutineScope(Dispatchers.IO).launch { runCatching { store.close() } }
+    }
+}

@@ -108,6 +108,56 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
                 cursor.getLong(0)
             }
 
+    fun timeline(
+        term: String, source: String?, emotion: String?, anchor: String?
+    ): List<Triple<SegmentRecord, String, Long>> {
+        val args = mutableListOf<String>()
+        val fts = term.codePointCount(0, term.length) >= 3
+        val sql = buildString {
+            append("SELECT a.*,t.text,t.start_offset_ms FROM audio_segments a ")
+            if (term.isBlank() && emotion == null) {
+                append("LEFT JOIN transcript_segments t ON t.segment_uuid=a.segment_uuid AND t.utterance_index=0 ")
+            } else {
+                append("JOIN transcript_segments t ON t.segment_uuid=a.segment_uuid ")
+            }
+            if (fts) append("JOIN transcript_fts ON transcript_fts.rowid=t.id ")
+            append("WHERE a.storage_tier='CE_HOT' AND (a.flags & 4)=0 ")
+            if (term.isNotBlank()) {
+                append(if (fts) "AND transcript_fts MATCH ? " else "AND instr(lower(t.text),lower(?))>0 ")
+                args.add(if (fts) TranscriptStore.quotePhrase(term) else term)
+            }
+            if (source != null) {
+                append("AND a.source_type=? ")
+                args.add(source)
+            }
+            if (emotion != null) {
+                append("AND t.emotion_tag=? ")
+                args.add(emotion)
+            }
+            if (anchor != null) {
+                append("AND (a.foreground_app_pkg=? OR a.bt_device_name=?) ")
+                args.add(anchor)
+                args.add(anchor)
+            }
+            append("ORDER BY ")
+            if (fts) append("bm25(transcript_fts),")
+            append("a.start_epoch_ms DESC,t.utterance_index LIMIT 100")
+        }
+        return readable().rawQuery(sql, args.toTypedArray()).use { c ->
+            val text = c.getColumnIndexOrThrow("text")
+            val start = c.getColumnIndexOrThrow("start_offset_ms")
+            buildList {
+                while (c.moveToNext()) add(Triple(c.toRecord(), c.getString(text).orEmpty(), c.getLong(start)))
+            }
+        }
+    }
+
+    fun anchors(): List<String> = readable().rawQuery(
+        "SELECT foreground_app_pkg FROM audio_segments WHERE foreground_app_pkg IS NOT NULL " +
+            "UNION SELECT bt_device_name FROM audio_segments WHERE bt_device_name IS NOT NULL LIMIT 30",
+        emptyArray<String>()
+    ).use { cursor -> buildList { while (cursor.moveToNext()) add(cursor.getString(0)) } }
+
     fun pendingAsr() = query(
         "storage_tier='CE_HOT' AND asr_status=0 AND (flags & 5)=0",
         null, "start_epoch_ms ASC, id ASC", "32"

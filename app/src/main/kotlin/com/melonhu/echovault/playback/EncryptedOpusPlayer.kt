@@ -1,0 +1,74 @@
+package com.melonhu.echovault.playback
+
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
+import com.melonhu.echovault.audio.OpusStream
+import com.melonhu.echovault.crypto.ChunkedAesGcmCipher
+import com.melonhu.echovault.storage.SegmentRecord
+import com.melonhu.echovault.storage.StorageTierManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.InputStream
+import java.io.RandomAccessFile
+
+internal object EncryptedOpusPlayer {
+    fun samples(ms: Long, duration: Long) = ms.coerceIn(0, duration) * 16
+
+    // Retain four 20 ms packets of decoder warm-up before the requested sample.
+    fun skipPackets(samples: Long) = (samples / 320 - 4).coerceAtLeast(0)
+
+    fun stream(file: File, cipher: () -> ChunkedAesGcmCipher, consume: (InputStream) -> Unit) {
+        if (file.name.endsWith(".opus.enc")) {
+            RandomAccessFile(file, "r").use { fd -> cipher().open(fd).use(consume) }
+        } else {
+            require(file.name.endsWith(".opus"))
+            file.inputStream().use(consume)
+        }
+    }
+
+    suspend fun play(storage: StorageTierManager, row: SegmentRecord, offsetMs: Long, position: (Long) -> Unit) =
+        withContext(Dispatchers.IO) {
+            val root = storage.ceAudioRoot().canonicalFile
+            val file = File(root, row.relativePath).canonicalFile
+            require(file.parentFile?.parentFile == root)
+            val context = currentCoroutineContext()
+            val format = AudioFormat.Builder().setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                .setEncoding(AudioFormat.ENCODING_PCM_FLOAT).setSampleRate(16000).build()
+            val track = AudioTrack.Builder().setAudioFormat(format)
+                .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                .setBufferSizeInBytes(16000).setTransferMode(AudioTrack.MODE_STREAM).build()
+            try {
+                var skip = samples(offsetMs, row.durationMs)
+                val fastForward = skipPackets(skip)
+                skip -= fastForward * 320
+                var written = 0L
+                track.play()
+                stream(file, { storage.keys().audio }) { audio ->
+                    OpusStream.decode(audio, fastForward) { frame, count ->
+                        context.ensureActive()
+                        var start = minOf(skip, count.toLong()).toInt()
+                        skip -= start
+                        while (start < count) {
+                            val n = track.write(frame, start, count - start, AudioTrack.WRITE_BLOCKING)
+                            check(n > 0)
+                            written += n
+                            start += n
+                        }
+                        if (written > 0) position(offsetMs + track.playbackHeadPosition / 16L)
+                    }
+                }
+                repeat(50) {
+                    if (track.playbackHeadPosition < written) delay(10)
+                }
+            } finally {
+                runCatching { track.pause(); track.flush() }
+                track.release()
+            }
+        }
+}

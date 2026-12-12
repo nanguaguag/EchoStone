@@ -5,7 +5,7 @@
 ## Current Status
 
 * V2 branch from main a5c49bf. Ordinary EchoDebug installs only. V1 soak remains independent on main.
-* Next focus is V2-09. Privileged V2 checks are PENDING_PRIV_DEVICE.
+* Next focus is V2-10. Privileged V2 checks are PENDING_PRIV_DEVICE.
 
 ### V2 verification command
 
@@ -237,4 +237,14 @@ JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10 ./gradlew :xposed-module:compi
   No sends, live recording or location capture. Live export timing remains PENDING_DEVICE.
 * V2 Gradle command BUILD SUCCESSFUL in 16s. App 41/41, Xposed 5/5, lint 0 errors / 22 warnings.
   R8 metadata warnings persist. APK bytes arm64 17681432, x86_64 19494090. Both passed zipalign,
+  0x4000 ELF and dexdump hook/client checks. Xposed runtime stdlib and annotations only.
+
+### V2-09 (2026-12-12)
+
+* M3 memory UI and playback. Device install -r returned Success, am start -W Status ok
+  (launch state UNKNOWN), process alive, both packages listed and microphone denied.
+  No visible frame, real audio playback or model import verified. Seeking scans authenticated
+  pages but skips decoding before the warm-up. Call sides are visual turns only.
+* V2 Gradle command BUILD SUCCESSFUL in 68s. App 44/44, Xposed 5/5, lint 0 errors / 23 warnings.
+  R8 metadata warnings persist. APK bytes arm64 17930232, x86_64 19742890. Both passed zipalign,
   0x4000 ELF and dexdump hook/client checks. Xposed runtime stdlib and annotations only.

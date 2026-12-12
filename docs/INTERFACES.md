@@ -330,3 +330,12 @@ by up to nine 20-second encrypted exports. The queue references vault paths only
 Stopping drops a partial slice. The user can share text alone or explicitly include
 the listed audio files. The non-exported provider streams Ogg through random URI grants
 valid for five minutes. No plaintext playback or share files are created.
+
+### V2-09 search and playback
+
+The timeline shows the first 100 ranked matches or latest CE segments, with SQL-bound
+source, emotion and app/Bluetooth filters. Starts use millisecond offsets. Player seek
+scans authenticated pages, skips complete 20 ms packets before an 80 ms warm-up, then
+discards samples at 16 per ms. The mono float AudioTrack streams without plaintext files.
+Call bubbles alternate by turn, without speaker identification. Model links open the
+official source externally. Local file selection routes through the pinned import verifier.
