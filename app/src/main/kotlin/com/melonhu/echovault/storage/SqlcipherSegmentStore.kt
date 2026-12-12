@@ -35,11 +35,13 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
         }
     }
 
-    override fun markTierMigrated(segmentUuid: String, relativePath: String): Boolean {
+    override fun markTierMigrated(segmentUuid: String, relativePath: String, sizeBytes: Long?): Boolean {
         require(CE_PATH.matches(relativePath))
+        require(sizeBytes == null || sizeBytes > 0)
         val values = ContentValues().apply {
             put("storage_tier", StorageTier.CE_HOT_VAULT.storageKey)
             put("relative_path", relativePath)
+            if (sizeBytes != null) put("size_bytes", sizeBytes)
         }
         return writable().update(TABLE, values, "segment_uuid = ?", arrayOf(segmentUuid)) == 1
     }

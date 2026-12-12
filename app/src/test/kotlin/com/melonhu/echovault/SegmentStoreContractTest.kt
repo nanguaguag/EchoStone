@@ -133,9 +133,13 @@ internal class InMemorySegmentStore : SegmentStore {
         return records.getOrPut(record.segmentUuid) { record.copy(id = ++sequence) }.id
     }
 
-    override fun markTierMigrated(segmentUuid: String, relativePath: String): Boolean {
+    override fun markTierMigrated(segmentUuid: String, relativePath: String, sizeBytes: Long?): Boolean {
         val record = records[segmentUuid] ?: return false
-        records[segmentUuid] = record.copy(relativePath = relativePath, storageTier = StorageTier.CE_HOT_VAULT)
+        records[segmentUuid] = record.copy(
+            relativePath = relativePath,
+            storageTier = StorageTier.CE_HOT_VAULT,
+            sizeBytes = sizeBytes ?: record.sizeBytes
+        )
         return true
     }
 

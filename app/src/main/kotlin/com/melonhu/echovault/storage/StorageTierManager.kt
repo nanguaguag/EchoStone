@@ -147,8 +147,15 @@ internal class StorageTierManager(
                             while (true) {
                                 val n = left.read(a)
                                 if (n < 0) break
-                                if (right.read(b) != n || !a.contentEquals(b)) return null
+                                var read = 0
+                                while (read < n) {
+                                    val count = right.read(b, read, n - read)
+                                    if (count < 0) return null
+                                    read += count
+                                }
+                                if ((0 until n).any { a[it] != b[it] }) return null
                             }
+                            if (right.read() != -1) return null
                         }
                     }
                 }

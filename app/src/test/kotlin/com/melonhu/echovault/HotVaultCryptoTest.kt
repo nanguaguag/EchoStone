@@ -87,4 +87,40 @@ class HotVaultCryptoTest {
         assertArrayEquals(bytes, read(target))
         assertEquals(target.length(), store.recentSegments(2).single().sizeBytes)
     }
+
+    @Test
+    fun retryMigrationMatchesExistingCeFileAndUpdatesSizeBytes() {
+        var unlocked = false
+        val pair = DeSealingEnvelope.newPair()
+        val ce = temp.newFolder()
+        val storage = StorageTierManager(temp.newFolder(), { check(unlocked); ce }, { unlocked })
+        storage.keys = { check(unlocked); HotVaultKeyManager.Keys(cipher, pair.private) }
+        val paths = storage.ensureActiveTierDirectories()
+        val pub = File(paths.configDir, "sealing.pub").apply { writeBytes(pair.public.encoded) }
+        val store = InMemorySegmentStore()
+        val index = SegmentIndex(storage, store)
+        val publisher = SegmentPublisher(storage, paths, index, "amb")
+        assertTrue(publisher.prepare())
+
+        val plain = File(publisher.captureDir, "20261212_123457_002_amb_0002.opus").apply { writeBytes(bytes) }
+        val event = NativeCompletedSegment(plain.path, "amb", 200, 1000, plain.length(), 16000, 1, 0)
+        assertTrue(publisher.publish(event, CaptureContext(), null))
+        val staged = File(paths.audioOutputDir, plain.name + ".enc")
+        val sidecar = com.melonhu.echovault.storage.SegmentSidecar.read(staged)!!
+        assertEquals(staged.length(), sidecar.sizeBytes)
+
+        unlocked = true
+        // Simulate a DE row already recorded in store with DE sizeBytes and an existing CE file from an interrupted move.
+        store.insert(sidecar)
+        val ceTarget = File(storage.ceAudioRoot(), "2026-12-12/123457_002_amb_0002.opus.enc")
+        DeSealingEnvelope(pub).unsealToCeEncrypted(staged, ceTarget, pair.private, cipher)
+        assertTrue(ceTarget.length() < staged.length())
+
+        val migrated = index.migrateStaging().single()
+        assertEquals(ceTarget, migrated)
+        assertFalse(staged.exists())
+        val updated = store.recentSegments(1).single()
+        assertEquals(com.melonhu.echovault.storage.StorageTier.CE_HOT_VAULT, updated.storageTier)
+        assertEquals(ceTarget.length(), updated.sizeBytes)
+    }
 }

@@ -11,6 +11,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
@@ -120,7 +121,10 @@ private fun Timeline(state: TimelineState, vm: TimelineViewModel, review: () -> 
             }
         }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(state.hits) { (row, text, offset) ->
+            itemsIndexed(
+                state.hits,
+                key = { index, (row, _, offset) -> "${row.segmentUuid}:$offset:$index" }
+            ) { _, (row, text, offset) ->
                 Card(onClick = { vm.open(row, offset) }, modifier = Modifier.fillMaxWidth()) {
                     Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -172,8 +176,14 @@ private fun Conversation(state: TimelineState, row: SegmentRecord, vm: TimelineV
                 }
             }
             if (state.status.isNotBlank()) Text(state.status)
-            Slider(position.toFloat(), { dragging = it }, valueRange = 0f..row.durationMs.toFloat(),
-                onValueChangeFinished = { vm.seekTo(position); dragging = null })
+            val maxDuration = row.durationMs.coerceAtLeast(1L)
+            Slider(
+                value = position.coerceIn(0L, maxDuration).toFloat(),
+                onValueChange = { dragging = it },
+                valueRange = 0f..maxDuration.toFloat(),
+                enabled = row.durationMs > 0L,
+                onValueChangeFinished = { vm.seekTo(position); dragging = null }
+            )
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                 Text(time(position))
                 Button({ if (state.playing) vm.pause() else vm.seekTo(position) }) {
