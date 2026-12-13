@@ -4,15 +4,36 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.LocalActivity
-import androidx.compose.foundation.layout.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import com.melonhu.echovault.R
 import com.melonhu.echovault.core.ai.ModelManager
+import com.melonhu.echovault.ui.components.BadgeTone
+import com.melonhu.echovault.ui.components.InlineStatusBanner
+import com.melonhu.echovault.ui.components.StatusBadge
+import com.melonhu.echovault.ui.components.TonalSectionCard
+import com.melonhu.echovault.ui.components.VaultDivider
 
 internal enum class SetupTarget { APP, PERMISSION, BATTERY, USAGE, SCOPE, VAULT, MODELS }
 
@@ -35,6 +56,16 @@ internal fun DiagnosticsUiState.readiness(): List<SetupItem> = with(privileges) 
     )
 }
 
+private fun readinessHint(item: SetupItem): String = when {
+    item.label.startsWith("LSPosed · 系统界面") -> "无法由应用自检，需在 LSPosed 手工勾选系统界面作用域"
+    item.label.startsWith("LSPosed · 系统框架") -> "依赖系统框架开机心跳回报，重启后自动刷新"
+    item.label.startsWith("VoIP") -> "仅在白名单 VoIP 通话激活时上报，平时待机显示待核对"
+    item.label.startsWith("系统安装") -> "刷入 Magisk/KSU 特权模块后可获开机直启与通话录制"
+    item.label.startsWith("模型文件") -> "按文件大小快速计数，完整 SHA-256 校验请进入模型页"
+    item.label.startsWith("使用情况") -> "用于区分外放媒体与会议应用（可选授权）"
+    else -> ""
+}
+
 @Composable
 internal fun ReadinessChecklist(
     state: DiagnosticsUiState, permissions: () -> Unit, usage: () -> Unit, navigate: (Int) -> Unit
@@ -44,34 +75,76 @@ internal fun ReadinessChecklist(
     var message by remember { mutableStateOf("") }
     fun open(intent: Intent) {
         activity?.gate?.suppressNextStopLock()
-        runCatching { activity?.startActivity(intent) }.onFailure { message = "此设备没有对应设置页" }
+        runCatching { activity?.startActivity(intent) }.onFailure { message = "此设备未提供对应系统设置页" }
     }
-    Panel(stringResource(R.string.readiness)) {
-        for (item in state.readiness()) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(item.label, Modifier.weight(1f))
-                TextButton({
-                    message = ""
-                    when (item.target) {
-                        SetupTarget.APP -> open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                            Uri.fromParts("package", packageName, null)))
-                        SetupTarget.BATTERY -> open(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-                        SetupTarget.PERMISSION -> permissions()
-                        SetupTarget.USAGE -> usage()
-                        SetupTarget.VAULT -> navigate(2)
-                        SetupTarget.MODELS -> navigate(3)
-                        SetupTarget.SCOPE -> message = "请在 LSPosed 管理器中核对系统框架和系统界面作用域。"
+    val items = state.readiness()
+    val readyCount = items.count { it.ready == true }
+
+    TonalSectionCard(
+        title = stringResource(R.string.readiness),
+        subtitle = "逐项检测权限、保活、Xposed 作用域与本地模型状态。",
+        icon = Icons.Outlined.Tune,
+        badge = {
+            StatusBadge(
+                label = "$readyCount / ${items.size} 已就绪",
+                tone = if (readyCount == items.size) BadgeTone.Success else BadgeTone.Primary
+            )
+        }
+    ) {
+        items.forEachIndexed { index, item ->
+            if (index > 0) VaultDivider()
+            val hint = readinessHint(item)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(item.label, style = MaterialTheme.typography.bodyMedium)
+                    if (hint.isNotEmpty()) {
+                        Text(
+                            hint,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
-                }) {
-                    Text(when (item.ready) {
-                        true -> "已就绪"
-                        false -> "去设置"
-                        null -> "待核对"
-                    })
+                }
+                TextButton(
+                    onClick = {
+                        message = ""
+                        when (item.target) {
+                            SetupTarget.APP -> open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.fromParts("package", packageName, null)))
+                            SetupTarget.BATTERY -> open(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                            SetupTarget.PERMISSION -> permissions()
+                            SetupTarget.USAGE -> usage()
+                            SetupTarget.VAULT -> navigate(2)
+                            SetupTarget.MODELS -> navigate(3)
+                            SetupTarget.SCOPE -> message = "请在 LSPosed 管理器中确认已启用 EchoVault 模块，并勾选「系统框架 (android)」与「系统界面 (com.android.systemui)」作用域后重启。"
+                        }
+                    },
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                ) {
+                    StatusBadge(
+                        label = when (item.ready) {
+                            true -> "已就绪"
+                            false -> "去设置"
+                            null -> "待核对"
+                        },
+                        icon = if (item.ready == true) Icons.Outlined.Check else null,
+                        tone = when (item.ready) {
+                            true -> BadgeTone.Success
+                            false -> BadgeTone.Warning
+                            null -> BadgeTone.Neutral
+                        }
+                    )
                 }
             }
         }
-        Text("模型数量按文件大小统计，完整校验请进入模型页。", style = MaterialTheme.typography.bodySmall)
-        if (message.isNotEmpty()) Text(message, color = MaterialTheme.colorScheme.tertiary)
+        if (message.isNotEmpty()) {
+            InlineStatusBanner(message = message, icon = Icons.Outlined.Info, tone = BadgeTone.Primary)
+        }
     }
 }

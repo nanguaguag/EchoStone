@@ -69,6 +69,7 @@ internal data class DiagnosticsUiState(
     val mic: Boolean = false,
     val voipActive: Boolean = false,
     val ramActive: Boolean = false,
+    val sosEnabled: Boolean = false,
     val sosReviewPending: Boolean = false,
     val dozeExempt: Boolean = false,
     val backgroundRestricted: Boolean = false,
@@ -112,7 +113,7 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
     }.flowOn(Dispatchers.IO).map { snapshot ->
         DiagnosticsUiState(
             pid = snapshot.pid, mic = snapshot.mic, voipActive = snapshot.voipActive, dashcam = snapshot.ramEnabled,
-            ramActive = snapshot.ramActive, sosReviewPending = snapshot.review, serviceRunning = snapshot.running,
+            ramActive = snapshot.ramActive, sosEnabled = snapshot.sosEnabled, sosReviewPending = snapshot.review, serviceRunning = snapshot.running,
             guardianArmed = snapshot.armed, activeMode = snapshot.mode, speakerAntiPollutionEnabled = snapshot.speaker,
             preferHotword = snapshot.preferHotword,
             minimalNotification = snapshot.minimalNotification, stealthMode = snapshot.stealthMode,
