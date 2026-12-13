@@ -51,7 +51,12 @@ internal class SegmentPublisher(
         }
     }
 
-    fun publish(event: NativeCompletedSegment, anchors: CaptureContext, peer: PeerMetadata?): Boolean {
+    fun publish(
+        event: NativeCompletedSegment,
+        anchors: CaptureContext,
+        peer: PeerMetadata?,
+        extraFlags: Int = 0
+    ): Boolean {
         val sealed = File(event.filePath)
         val name = sealed.name
         val day = StorageTierManager.dateBucket(name) ?: return false
@@ -73,7 +78,7 @@ internal class SegmentPublisher(
             btDeviceName = anchors.btDeviceName,
             wifiSsid = anchors.wifiSsid,
             cellId = anchors.cellId,
-            flags = event.flags or (if (sleep) SegmentRecord.FLAG_SLEEP else 0)
+            flags = event.flags or extraFlags or (if (sleep) SegmentRecord.FLAG_SLEEP else 0)
         )
         return handleStorageFailures {
             val encrypted = File(captureDir, "$name.enc")

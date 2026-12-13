@@ -56,19 +56,33 @@ internal class NightlyAiBatchWorker(context: Context, params: WorkerParameters) 
                 }
                 if (models.installed(ModelManager.ced) && models.installed(ModelManager.labels)) {
                     val phrase = context.getSharedPreferences("kws", 0).getString("phrase", "").orEmpty()
-                    for (row in store.pendingHealth()) {
-                        if (!allowed()) return@withContext Result.retry()
-                        val file = File(storage.ceAudioRoot(), row.relativePath)
-                        if (!file.isFile) continue
-                        try {
-                            val sleep = row.flags and com.melonhu.echovault.storage.SegmentRecord.FLAG_SLEEP != 0
-                            val result = engine.health(file, sleep, phrase)
+                    var healthPasses = 0
+                    while (allowed() && healthPasses < 16) {
+                        val batch = store.pendingHealth()
+                        if (batch.isEmpty()) break
+                        healthPasses++
+                        for (row in batch) {
                             if (!allowed()) return@withContext Result.retry()
-                            store.health.commit(row.segmentUuid, result)
-                        } catch (cancel: CancellationException) {
-                            throw cancel
-                        } catch (_: Exception) {
-                            // Keep failed analysis pending independently of ASR.
+                            val file = File(storage.ceAudioRoot(), row.relativePath)
+                            if (!file.isFile || file.length() != row.sizeBytes) {
+                                store.health.skipCorrupt(row.segmentUuid)
+                                continue
+                            }
+                            try {
+                                val hour = java.time.Instant.ofEpochMilli(row.startEpochMs)
+                                    .atZone(java.time.ZoneId.systemDefault()).hour
+                                val sleep = (row.flags and com.melonhu.echovault.storage.SegmentRecord.FLAG_SLEEP != 0) ||
+                                    hour >= 22 || hour < 7
+                                val result = engine.health(file, sleep, phrase)
+                                if (!allowed()) return@withContext Result.retry()
+                                store.health.commit(row.segmentUuid, result)
+                            } catch (cancel: CancellationException) {
+                                throw cancel
+                            } catch (_: CorruptAudioException) {
+                                if (allowed()) store.health.skipCorrupt(row.segmentUuid)
+                            } catch (_: Exception) {
+                                // Keep transient failures pending independently of ASR.
+                            }
                         }
                     }
                 }

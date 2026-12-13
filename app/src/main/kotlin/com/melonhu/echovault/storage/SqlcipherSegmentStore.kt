@@ -417,7 +417,7 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
                         val schema = context.assets.open("segment_schema.sql").bufferedReader().use { it.readText() }
                         schemaStatements(schema).forEach { db.execSQL(it) }
                         if (legacy.exists()) importRows(legacy, db)
-                        db.version = 9
+                        db.version = 10
                         db.setTransactionSuccessful()
                     } finally {
                         db.endTransaction()
@@ -428,18 +428,36 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
             }
             val db = connect(target, key)
             try {
-                if (db.version in 2..8) {
+                if (db.version in 2..9) {
                     db.beginTransaction()
                     try {
                         val schema = context.assets.open("segment_schema.sql").bufferedReader().use { it.readText() }
                         schemaStatements(schema).forEach { db.execSQL(it) }
-                        db.version = 9
+                        val hasBruxism = db.rawQuery("PRAGMA table_info(health_events)", emptyArray<String>()).use { c ->
+                            var found = false
+                            while (c.moveToNext()) {
+                                if (c.getString(1) == "bruxism") found = true
+                            }
+                            found
+                        }
+                        if (!hasBruxism) {
+                            db.execSQL("ALTER TABLE health_events ADD COLUMN bruxism INTEGER NOT NULL DEFAULT 0")
+                        }
+                        db.execSQL("DROP VIEW IF EXISTS daily_health_metrics")
+                        db.execSQL(
+                            "CREATE VIEW daily_health_metrics AS " +
+                                "SELECT substr(relative_path,1,10) AS day, sum(snore) AS snore, sum(cough) AS cough, " +
+                                "sum(sneeze) AS sneeze, sum(gaps) AS gaps, sum(bruxism) AS bruxism, " +
+                                "coalesce(sum(exposure_ms), 0) AS exposure_ms " +
+                                "FROM health_events JOIN audio_segments USING(segment_uuid) GROUP BY day"
+                        )
+                        db.version = 10
                         db.setTransactionSuccessful()
                     } finally {
                         db.endTransaction()
                     }
                 }
-                if (db.version != 9) throw IOException("Unsupported encrypted schema")
+                if (db.version != 10) throw IOException("Unsupported encrypted schema")
                 if (legacy.exists() && !LegacyDatabase.deleteDatabase(legacy)) {
                     throw IOException("Legacy database cleanup failed")
                 }

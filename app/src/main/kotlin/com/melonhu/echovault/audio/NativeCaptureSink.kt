@@ -16,6 +16,7 @@ internal class NativeCaptureSink private constructor(
     private val peer: PeerMetadata?
 ) : PcmCaptureSink, AutoCloseable {
     var sos: SosBuffer? = null
+    var kws: KwsTriggerDetector? = null
     private val pendingScene = java.util.concurrent.atomic.AtomicReference<Scene?>()
     private var firstBurst = true
     private var lastStats = LongArray(5)
@@ -35,6 +36,7 @@ internal class NativeCaptureSink private constructor(
             NativeAudioEngine.nativeSetMode(handle, sourceTag, updated.bitrate)
         }
         sos?.feed(buffer, length, timestampMs)
+        kws?.feedPcm16(buffer, length)
         val result = NativeAudioEngine.nativeProcessPcmDirect(handle, buffer, length, timestampMs)
         if (controls.consumeFreeze()) {
             NativeAudioEngine.nativeFreezeRamFlashback(handle, publisher.captureDir.path, System.currentTimeMillis())
@@ -52,6 +54,7 @@ internal class NativeCaptureSink private constructor(
         val response = controls.request.getAndSet(null) ?: return false
         controls.consumeFreeze()
         sos?.clear()
+        kws?.reset()
         response.complete(NativeAudioEngine.nativeShredRecent(handle) == 0)
         return true
     }
@@ -74,13 +77,16 @@ internal class NativeCaptureSink private constructor(
     private fun pollCompletions() {
         while (true) {
             val segment = NativeAudioEngine.nativePollCompletedSegment(handle) ?: return
-            val stored = publisher.publish(segment, contextAnchors.snapshot(), peer)
+            val extraFlags = kws?.consumeFlags() ?: 0
+            val stored = publisher.publish(segment, contextAnchors.snapshot(), peer, extraFlags)
             EchoRuntimeCoordinator.recordEvent("Storage", if (stored) "Segment stored" else "Segment publication pending")
             Log.i("EchoVaultCapture", "Opus completed durationMs=${segment.durationMs} indexed=$stored")
         }
     }
 
     override fun close() {
+        kws?.close()
+        kws = null
         sos?.close()
         controls.close()
         handleShred()

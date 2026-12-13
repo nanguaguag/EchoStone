@@ -35,7 +35,7 @@ private val sourceLink = Regex("""^- \[ ] (.+) \[回听]\(echo://segment/([a-fA-
 internal fun Briefing(vm: TimelineViewModel) {
     val context = LocalContext.current.applicationContext
     var digest by remember { mutableStateOf("") }
-    var metrics by remember { mutableStateOf(emptyList<List<String>>()) }
+    var metrics by remember { mutableStateOf(emptyList<com.melonhu.echovault.storage.DailyHealthMetric>()) }
     var message by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val checked = remember(digest) { mutableStateMapOf<Int, Boolean>() }
@@ -89,10 +89,11 @@ internal fun Briefing(vm: TimelineViewModel) {
             Panel("声音趋势 · 最近 14 个记录日") {
                 Text("记录模型识别到的声音次数。间隔仅指呼吸声检测间隔，不能用于诊断。")
                 if (metrics.isEmpty()) Text("暂无数据，请检查声音分类模型。")
-                metrics.forEach { (day, snore, cough, sneeze, gaps) ->
+                metrics.forEach { metric ->
                     HorizontalDivider()
-                    Text(day, style = MaterialTheme.typography.titleMedium)
-                    Text("鼾声 $snore · 咳嗽 $cough · 喷嚏 $sneeze · 间隔 $gaps")
+                    Text(metric.day, style = MaterialTheme.typography.titleMedium)
+                    val exposureMin = metric.exposureMs / 60000L
+                    Text("鼾声 ${metric.snore} · 磨牙 ${metric.bruxism} · 咳嗽 ${metric.cough} · 喷嚏 ${metric.sneeze} · 间隔 ${metric.gaps} · >85dB ${exposureMin}分")
                 }
             }
         }

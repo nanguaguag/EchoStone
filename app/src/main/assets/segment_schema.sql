@@ -88,13 +88,22 @@ CREATE TABLE IF NOT EXISTS enrollment_queue (
 
 CREATE TABLE IF NOT EXISTS health_events (
     segment_uuid TEXT PRIMARY KEY NOT NULL REFERENCES audio_segments(segment_uuid) ON DELETE CASCADE,
-    snore INTEGER NOT NULL, cough INTEGER NOT NULL, sneeze INTEGER NOT NULL,
-    gaps INTEGER NOT NULL, exposure_ms INTEGER
+    snore INTEGER NOT NULL,
+    cough INTEGER NOT NULL,
+    sneeze INTEGER NOT NULL,
+    gaps INTEGER NOT NULL,
+    bruxism INTEGER NOT NULL DEFAULT 0,
+    exposure_ms INTEGER
 );
 
 CREATE VIEW IF NOT EXISTS daily_health_metrics AS
-SELECT substr(relative_path,1,10) AS day, sum(snore) AS snore, sum(cough) AS cough, sum(sneeze) AS sneeze,
-       sum(gaps) AS gaps, sum(exposure_ms) AS exposure_ms
+SELECT substr(relative_path,1,10) AS day,
+       sum(snore) AS snore,
+       sum(cough) AS cough,
+       sum(sneeze) AS sneeze,
+       sum(gaps) AS gaps,
+       sum(bruxism) AS bruxism,
+       coalesce(sum(exposure_ms), 0) AS exposure_ms
 FROM health_events JOIN audio_segments USING(segment_uuid) GROUP BY day;
 
 CREATE TABLE IF NOT EXISTS utterance_vec (
@@ -119,3 +128,30 @@ CREATE TRIGGER IF NOT EXISTS invalidate_digest BEFORE DELETE ON transcript_segme
 BEGIN
     DELETE FROM daily_digest WHERE day IN (SELECT day FROM digest_source WHERE utterance=OLD.id);
 END;
+
+CREATE TABLE IF NOT EXISTS digest_action_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    day TEXT NOT NULL REFERENCES daily_digest(day) ON DELETE CASCADE,
+    segment_uuid TEXT NOT NULL REFERENCES audio_segments(segment_uuid) ON DELETE CASCADE,
+    start_offset_ms INTEGER NOT NULL CHECK(start_offset_ms >= 0),
+    description TEXT NOT NULL,
+    completed INTEGER NOT NULL DEFAULT 0 CHECK(completed IN (0,1))
+);
+
+CREATE TABLE IF NOT EXISTS communication_coach_metrics (
+    segment_uuid TEXT PRIMARY KEY NOT NULL REFERENCES audio_segments(segment_uuid) ON DELETE CASCADE,
+    day TEXT NOT NULL,
+    filler_count INTEGER NOT NULL DEFAULT 0,
+    speech_rate_cpm INTEGER NOT NULL DEFAULT 0,
+    interruptions INTEGER NOT NULL DEFAULT 0,
+    coaching_note TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS classroom_notes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_epoch_ms INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    transcript TEXT NOT NULL,
+    outline_markdown TEXT NOT NULL DEFAULT '',
+    quiz_markdown TEXT NOT NULL DEFAULT ''
+);

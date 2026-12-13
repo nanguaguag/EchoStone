@@ -224,6 +224,16 @@ class EchoKeepAliveService : Service() {
                                 ) {
                                     it.sos = SosBuffer.open(SegmentPublisher(storage, paths, index, "sos"))
                                 }
+                                if (paths.tier == StorageTier.CE_HOT_VAULT) {
+                                    val livePhrase = createDeviceProtectedStorageContext()
+                                        .getSharedPreferences("live_kws", 0).getString("phrase", "").orEmpty().trim()
+                                    if (livePhrase.isNotEmpty()) {
+                                        val backend = com.melonhu.echovault.audio.SherpaLiveKwsBackend.tryOpen(storage)
+                                        if (backend != null) {
+                                            it.kws = com.melonhu.echovault.audio.KwsTriggerDetector(livePhrase, backend)
+                                        }
+                                    }
+                                }
                                 loop.capture(
                                     microphone, it,
                                     shouldCapture = {

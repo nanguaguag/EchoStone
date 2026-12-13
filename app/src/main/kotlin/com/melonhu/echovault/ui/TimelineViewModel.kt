@@ -221,7 +221,11 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
 
     fun keyword(phrase: String) {
         viewModelScope.launch(Dispatchers.IO) {
-            val ok = app.getSharedPreferences("kws", 0).edit().putString("phrase", phrase).commit()
+            val clean = phrase.trim()
+            val ok = app.getSharedPreferences("kws", 0).edit().putString("phrase", clean).commit()
+            runCatching {
+                com.melonhu.echovault.ipc.GuardianControlClient(app).call { it.setLiveKwsPhrase(clean) }
+            }
             mutable.update { it.copy(status = if (ok) "灵感关键词已更新" else "无法保存设置") }
         }
     }
