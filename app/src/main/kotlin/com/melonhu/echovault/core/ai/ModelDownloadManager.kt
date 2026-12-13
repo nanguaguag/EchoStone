@@ -19,9 +19,13 @@ internal object ModelDownloadManager {
     private const val KWS = "sherpa-onnx-kws-zipformer-wenetspeech-3.3M-2024-01-01"
     private val archive = ModelAsset("kws.tar.bz2", 32654866,
         "b2f7c89690dc8ce4c6ed6afeab7cd800c36ad1421fb6b6302b4a4b194cf7f35f")
-    private val hosts = setOf("github.com", "raw.githubusercontent.com", "release-assets.githubusercontent.com",
+    private val hosts = setOf(
+        "github.com", "raw.githubusercontent.com", "release-assets.githubusercontent.com",
         "objects.githubusercontent.com", "huggingface.co", "cdn-lfs.huggingface.co", "cdn-lfs.hf.co",
-        "cdn-lfs-us-1.hf.co", "cas-bridge.xethub.hf.co", "us.aws.cdn.hf.co", "eu.aws.cdn.hf.co")
+        "cdn-lfs-us-1.hf.co", "cdn-lfs-eu-1.hf.co", "cas-bridge.xethub.hf.co",
+        "cas-server.xethub.hf.co", "transfer.xethub.hf.co",
+        "us.aws.cdn.hf.co", "eu.aws.cdn.hf.co", "us.gcp.cdn.hf.co", "eu.gcp.cdn.hf.co"
+    )
 
     fun trusted(url: URL) = url.protocol == "https" && url.host in hosts && url.userInfo == null &&
         (url.port == -1 || url.port == 443)

@@ -32,7 +32,7 @@ internal class CalendarTodoSync(private val context: Context) {
         return checkNotNull(resolver.query(C.CONTENT_URI, arrayOf(C._ID, C.CALENDAR_DISPLAY_NAME),
             "${C.ACCOUNT_TYPE}=? AND ${C.CALENDAR_ACCESS_LEVEL}>=? AND ${C.VISIBLE}=1",
             arrayOf(CalendarContract.ACCOUNT_TYPE_LOCAL, C.CAL_ACCESS_CONTRIBUTOR.toString()), null)).use { c ->
-            buildList { while (c.moveToNext()) add(c.getLong(0) to c.getString(1)) }
+            buildList { while (c.moveToNext()) add(c.getLong(0) to (c.getString(1) ?: "本地日历")) }
         }
     }
 

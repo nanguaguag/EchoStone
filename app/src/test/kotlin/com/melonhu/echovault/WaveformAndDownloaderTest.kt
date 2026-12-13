@@ -38,7 +38,11 @@ class WaveformAndDownloaderTest {
         for (asset in ModelManager.assets) {
             assertTrue(ModelDownloadManager.trusted(URL(ModelDownloadManager.source(asset))))
         }
+        for (cdn in listOf("us.gcp.cdn.hf.co", "eu.gcp.cdn.hf.co", "cas-server.xethub.hf.co")) {
+            assertTrue(ModelDownloadManager.trusted(URL("https://$cdn/model.bin")))
+        }
         assertFalse(ModelDownloadManager.trusted(URL("https://github.com.example.org/")))
+        assertFalse(ModelDownloadManager.trusted(URL("https://us.gcp.cdn.hf.co.example.org/")))
         assertFalse(ModelDownloadManager.trusted(URL("http://github.com")))
         assertFalse(ModelDownloadManager.trusted(URL("https://example.org@github.com")))
     }

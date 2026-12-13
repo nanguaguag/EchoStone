@@ -1,6 +1,8 @@
 package com.melonhu.echovault.ui
 
 import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.LocalActivity
 import com.melonhu.echovault.audio.WeeklyClass
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -26,6 +28,7 @@ internal fun SceneSettings() {
     IconButton({ visible = true }) { Icon(Icons.Outlined.Settings, "录音场景") }
     if (!visible) return
     val context = LocalContext.current.applicationContext
+    val gate = (LocalActivity.current as? MainActivity)?.gate
     val engine = remember { SceneAutomationEngine(context) }
     val scope = rememberCoroutineScope()
     var rules by remember { mutableStateOf<SceneRules?>(null) }
@@ -70,9 +73,22 @@ internal fun SceneSettings() {
                     OutlinedTextField(privacy, { privacy = it }, label = { Text("隐私 Wi-Fi") }, singleLine = true)
                     OutlinedTextField(classroom, { classroom = it }, label = { Text("课堂 Wi-Fi") }, singleLine = true)
                     OutlinedTextField(accessory, { accessory = it }, label = { Text("课堂蓝牙设备") }, singleLine = true)
-                    TextButton({ grant.launch(arrayOf(
-                        Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION
-                    )) }) { Text("授权系统识别 Wi-Fi") }
+                    TextButton({
+                        gate?.suppressNextStopLock()
+                        val hasFg = context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) ==
+                            PackageManager.PERMISSION_GRANTED &&
+                            context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ==
+                            PackageManager.PERMISSION_GRANTED
+                        val toRequest = if (hasFg) {
+                            arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                        } else {
+                            arrayOf(
+                                Manifest.permission.ACCESS_COARSE_LOCATION,
+                                Manifest.permission.ACCESS_FINE_LOCATION
+                            )
+                        }
+                        grant.launch(toRequest)
+                    }) { Text("授权系统识别 Wi-Fi 与基站") }
                     if (current.privateWifi != null || current.classroomWifi != null || current.classroomDevice != null) {
                         TextButton({
                             rules = current.copy(privateWifi = null, classroomWifi = null, classroomDevice = null)

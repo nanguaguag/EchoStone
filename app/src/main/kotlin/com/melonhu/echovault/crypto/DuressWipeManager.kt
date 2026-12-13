@@ -145,7 +145,7 @@ internal class DuressWipeManager(
                     }
                     for (name in listOf(
                         "db.key", "vault.db", "vault.db-journal", "vault.db-wal", "vault.db-shm",
-                        "vault.import", "echovault.db", "echovault.db-journal"
+                        "vault.import", "echovault.db", "echovault.db-journal", "privacy.pending"
                     )) {
                         wipeFileIfPresent(File(dbDir, name))
                     }

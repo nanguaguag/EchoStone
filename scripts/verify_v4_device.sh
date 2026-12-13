@@ -5,7 +5,7 @@ export JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10
 export PATH="$JAVA_HOME/bin:$PATH"
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
 pkg=com.melonhu.echovault
-module=app/build/outputs/magisk/EchoVault-magisk-0.3.0-v3.zip
+module=app/build/outputs/magisk/EchoVault-magisk-0.4.0-v4.zip
 
 inspect_device() {
     adb devices >/dev/null

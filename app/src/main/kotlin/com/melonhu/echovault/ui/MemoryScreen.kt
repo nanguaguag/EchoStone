@@ -279,24 +279,33 @@ private fun Timeline(state: TimelineState, vm: TimelineViewModel, review: () -> 
 internal fun waveformBars(bins: FloatArray?) = bins ?: FloatArray(64) { .12f }
 
 @Composable
-private fun WaveformBar(bins: FloatArray?, progress: Float, preview: (Float?) -> Unit, seek: (Float) -> Unit) {
+private fun WaveformBar(
+    bins: FloatArray?, progress: Float, enabled: Boolean, preview: (Float?) -> Unit, seek: (Float) -> Unit
+) {
     val activeColor = MaterialTheme.colorScheme.primary
     val inactiveColor = MaterialTheme.colorScheme.surfaceContainerHighest
     val bars = remember(bins) { waveformBars(bins) }
     val onSeek by rememberUpdatedState(seek)
     val onPreview by rememberUpdatedState(preview)
-    Canvas(Modifier.fillMaxWidth().height(44.dp).pointerInput(Unit) {
-        detectTapGestures { onSeek((it.x / size.width).coerceIn(0f, 1f)) }
-    }.pointerInput(Unit) {
-        var fraction = 0f
-        detectHorizontalDragGestures(
-            onDragEnd = { onSeek(fraction) },
-            onDragCancel = { onPreview(null) }
-        ) { change, _ ->
-            fraction = (change.position.x / size.width).coerceIn(0f, 1f)
-            onPreview(fraction)
+    val gestureModifier = if (enabled) {
+        Modifier.pointerInput(Unit) {
+            detectTapGestures { onSeek((it.x / size.width).coerceIn(0f, 1f)) }
+        }.pointerInput(Unit) {
+            var fraction = 0f
+            detectHorizontalDragGestures(
+                onDragStart = { offset ->
+                    fraction = (offset.x / size.width).coerceIn(0f, 1f)
+                    onPreview(fraction)
+                },
+                onDragEnd = { onSeek(fraction) },
+                onDragCancel = { onPreview(null) }
+            ) { change, _ ->
+                fraction = (change.position.x / size.width).coerceIn(0f, 1f)
+                onPreview(fraction)
+            }
         }
-    }) {
+    } else Modifier
+    Canvas(Modifier.fillMaxWidth().height(44.dp).then(gestureModifier)) {
         val step = size.width / bars.size
         val barWidth = (step * 0.58f).coerceAtLeast(2f)
         val clamped = progress.coerceIn(0f, 1f)
@@ -451,7 +460,7 @@ private fun Conversation(state: TimelineState, row: SegmentRecord, vm: TimelineV
             if (state.selectedNeedsColdUnlock && !state.playing) RecoveryButton(vm)
             if (state.status.isNotBlank()) Text(state.status, style = MaterialTheme.typography.bodySmall)
             val maxDuration = row.durationMs.coerceAtLeast(1L)
-            WaveformBar(state.bins, position.toFloat() / maxDuration,
+            WaveformBar(state.bins, position.toFloat() / maxDuration, row.durationMs > 0L,
                 { dragging = it?.times(maxDuration) },
                 { vm.seekTo((it * maxDuration).toLong()); dragging = null })
             Slider(
@@ -519,7 +528,8 @@ private fun Models(state: TimelineState, vm: TimelineViewModel) {
                     Text(if (state.models[asset.name] == true) "已验证" else "未安装或不匹配")
                     val transfer = state.downloads[asset.name]
                     if (transfer != null) {
-                        LinearProgressIndicator(progress = { transfer.bytes.toFloat() / transfer.total })
+                        val fraction = (transfer.bytes.toFloat() / transfer.total.coerceAtLeast(1L)).coerceIn(0f, 1f)
+                        LinearProgressIndicator(progress = { fraction })
                         Text("${transfer.label} · ${transfer.bytes} / ${transfer.total} B",
                             style = MaterialTheme.typography.bodySmall)
                     }

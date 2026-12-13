@@ -63,6 +63,7 @@ internal fun BriefingSync(items: List<ActionItem>, beforePicker: () -> Unit) {
     }
     Panel("本地同步") {
         if (items.isNotEmpty()) TextButton({
+            status = ""
             beforePicker()
             permission.launch(arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR))
         }, enabled = !busy) { Text("选择待办并写入系统日历") }
@@ -72,7 +73,7 @@ internal fun BriefingSync(items: List<ActionItem>, beforePicker: () -> Unit) {
             TextButton({ execute { MarkdownVaultSync(app).select(null); "已停止同步，已导出的文件保留" } },
                 enabled = !busy) { Text("停止文件夹同步") }
         } else {
-            TextButton({ beforePicker(); picker.launch(null) }, enabled = !busy) { Text("选择本地 Obsidian 文件夹") }
+            TextButton({ status = ""; beforePicker(); picker.launch(null) }, enabled = !busy) { Text("选择本地 Obsidian 文件夹") }
         }
         if (status.isNotBlank()) Text(status)
     }

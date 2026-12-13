@@ -4,6 +4,41 @@
 
 ## Current Status
 
+### V4 Audit, Bugfixes & `v0.4.0-v4` Install · 2026-12-14
+
+Independent review of `V4-01`..`V4-07` found and fixed bugs before bumping version and updating the device:
+
+1. **HuggingFace CDN redirect failure in `ModelDownloadManager`**: Live `HEAD`/`Range` checks showed HF LFS weights (`sense`, `qwen`, `bge`, `ced`) `302`-redirect to `us.gcp.cdn.hf.co`, which was missing from `hosts`; added `us.gcp.cdn.hf.co`, `eu.gcp.cdn.hf.co`, `cdn-lfs-eu-1.hf.co`, `cas-server.xethub.hf.co`, and `transfer.xethub.hf.co` plus unit tests in `WaveformAndDownloaderTest`.
+2. **Stale download state & `.part` cleanup (`TimelineViewModel.models`)**: Deleting/importing a model asset now clears matching download transfer state (all KWS entries when removing KWS assets) and deletes leftover `.part` files.
+3. **Waveform seek & progress edge cases (`MemoryScreen`)**: Disabled scrub gesture on zero-duration rows (`enabled = row.durationMs > 0L`), initialized drag `fraction` in `onDragStart` so tiny drags do not jump to `0`, and guarded zero-denominator progress with `coerceAtLeast(1L)`.
+4. **Scene permission UX & App Lock (`SceneSettings`)**: Suppressed App Lock before launching location permission prompts (`gate?.suppressNextStopLock()`) and requested `ACCESS_BACKGROUND_LOCATION` once foreground location permissions are already granted.
+5. **Defensive UI & wipe fixes (`ReadinessChecklist`, `ExobrainRagSheet`, `BriefingSync`, `CalendarTodoSync`, `DuressWipeManager`)**: Used non-null `LocalContext.current.packageName`, omitted trailing `" · "` when `ref.speaker` is blank, cleared stale `BriefingSync` status before re-prompting, defaulted nullable `CALENDAR_DISPLAY_NAME` to `"本地日历"`, and included `privacy.pending` in CE duress DB wipe targets.
+6. **Version bump & verification**: Updated `versionCode = 4`, `versionName = "0.4.0-v4"` across `app/build.gradle.kts`, `magisk-module/module.prop`, and `scripts/verify_v4_device.sh`.
+
+```bash
+export JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10; export PATH="$JAVA_HOME/bin:$PATH"
+export ANDROID_HOME=/Users/huzongyao/Library/Android/sdk
+bash -n scripts/verify_v4_device.sh
+bash scripts/verify_v4_device.sh
+python3 -c "import pathlib, scripts.verify_v2_apks as v; v.audit('x86_64', pathlib.Path('app/build/outputs/apk/debug/app-x86_64-debug.apk'), 'com.melonhu.echovault')"
+bash scripts/verify_v4_device.sh --inspect 192.168.31.180:5554
+```
+```text
+app [99, 0, 0, 0]
+xposed-module [14, 0, 0, 0]
+0 errors, 47 warnings
+PASS Xposed runtime
+PASS arm64-v8a 18543048 bytes, 8 libraries, signature, identity, ZIP and Xposed
+PASS x86_64 19890608 bytes, 8 libraries, signature, identity, ZIP and Xposed
+PASS EchoVault-magisk-0.4.0-v4.zip 18192953 bytes (SHA-256 0cf15c3927dc4958d112dfe9062eceae41b5ab8e87c5cd0158d0597b44e8fbe0)
+PASS EchoVault.apk arm64-v8a 18543048 bytes (SHA-256 30ac620b30e3ef1c1fc4f4db2bd838f18e893c770c56cf85b0f16c6d21dc9872)
+Device 192.168.31.180:5554: UPDATED_SYSTEM_APP versionCode=4 versionName=0.4.0-v4, KSU module staged in /data/adb/modules_update/echovault, verify_v4_device.sh --inspect PASS, :guardian capture/indexing (durationMs=5680 indexed=true) & MainActivity launch observed
+```
+
+`PENDING_DEVICE` / `PENDING_PRIV_DEVICE` — Core installation, `:guardian` capture/SQLCipher/indexing, and UI launch succeeded on `192.168.31.180:5554`; remaining V4 interactive workflows and post-reboot `/system/priv-app` + LSPosed hooks still require live acceptance per [V4 verification](V4_DEVICE_VERIFICATION.md).
+
+Next focus — reboot `192.168.31.180:5554` to activate the staged `v0.4.0-v4` KSU module under `/system/priv-app` and run remaining `PENDING_DEVICE` / `PENDING_PRIV_DEVICE` checks.
+
 ### V4-07 · 2026-12-14
 
 Guardian controls, setup checks and RAM flashback stay on the Console. Developer diagnostics

@@ -90,7 +90,8 @@ internal fun ExobrainRagSheet(filters: SearchFilters, vm: TimelineViewModel) {
                                 vm.jump(ref.segmentUuid, ref.startOffsetMs)
                             }, {
                                 val date = DateFormat.getDateTimeInstance().format(Date(ref.timestampEpochMs))
-                                Text("[原文#${ref.index}] $date · ${ref.speaker.orEmpty()}")
+                                val speakerSuffix = ref.speaker?.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
+                                Text("[原文#${ref.index}] $date$speakerSuffix")
                             })
                             Text(ref.excerpt, style = MaterialTheme.typography.bodySmall)
                         }

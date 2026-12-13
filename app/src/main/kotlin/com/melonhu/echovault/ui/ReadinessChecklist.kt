@@ -9,6 +9,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import com.melonhu.echovault.R
 import com.melonhu.echovault.core.ai.ModelManager
@@ -39,6 +40,7 @@ internal fun ReadinessChecklist(
     state: DiagnosticsUiState, permissions: () -> Unit, usage: () -> Unit, navigate: (Int) -> Unit
 ) {
     val activity = LocalActivity.current as? MainActivity
+    val packageName = LocalContext.current.packageName
     var message by remember { mutableStateOf("") }
     fun open(intent: Intent) {
         activity?.gate?.suppressNextStopLock()
@@ -52,7 +54,7 @@ internal fun ReadinessChecklist(
                     message = ""
                     when (item.target) {
                         SetupTarget.APP -> open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                            Uri.fromParts("package", activity?.packageName, null)))
+                            Uri.fromParts("package", packageName, null)))
                         SetupTarget.BATTERY -> open(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
                         SetupTarget.PERMISSION -> permissions()
                         SetupTarget.USAGE -> usage()

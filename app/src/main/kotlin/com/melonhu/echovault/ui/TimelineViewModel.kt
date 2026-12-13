@@ -343,9 +343,20 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
                     manager.install(asset) { requireNotNull(app.contentResolver.openInputStream(uri)) }
                 } else if (asset != null && delete) {
                     java.nio.file.Files.deleteIfExists(File(storage.ceModelsDir(), asset.name).toPath())
+                    java.nio.file.Files.deleteIfExists(
+                        File(storage.ceModelsDir(), Downloads.payload(asset).name + ".part").toPath()
+                    )
                 }
                 val models = ModelManager.assets.associate { it.name to runCatching { manager.verified(it) }.isSuccess }
-                mutable.update { it.copy(models = models, status = "校验完成") }
+                mutable.update { current ->
+                    val clearedDownloads = when {
+                        asset == null -> current.downloads
+                        asset in ModelManager.kws && delete ->
+                            current.downloads - ModelManager.kws.map { it.name }.toSet()
+                        else -> current.downloads - asset.name
+                    }
+                    current.copy(models = models, downloads = clearedDownloads, status = "校验完成")
+                }
             } catch (_: Exception) {
                 mutable.update { it.copy(status = "操作失败，请检查文件版本、完整性和可用空间") }
             }

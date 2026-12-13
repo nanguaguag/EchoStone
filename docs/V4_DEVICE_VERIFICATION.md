@@ -32,22 +32,34 @@ decorative. The shared theme supports dynamic light and dark palettes. Static so
 cover the console's separation from blocking operations. Runtime frame timing, contrast and
 screen-reader behavior require device checks.
 
-The build retains versionCode 3 and versionName 0.3.0-v3. Compare digests before attributing results.
+The build now uses `versionCode = 4` and `versionName = "0.4.0-v4"`. Compare digests before attributing results.
 
-* Production arm64 APK SHA-256 `a2c982153cdb93df373af21f18a05c56541ada5cb37b992e31faae007688c9a8`
-* ZIP SHA-256 `17d32789dcffc3c7e9e97032517f1244dc71892daa05e49c0d2405fea494513c`
+* Production `arm64-v8a` APK SHA-256 `30ac620b30e3ef1c1fc4f4db2bd838f18e893c770c56cf85b0f16c6d21dc9872` (`18,543,048` bytes)
+* Production Magisk/KSU ZIP (`EchoVault-magisk-0.4.0-v4.zip`) SHA-256 `0cf15c3927dc4958d112dfe9062eceae41b5ab8e87c5cd0158d0597b44e8fbe0` (`18,192,953` bytes)
 
-## Read-only inspection
+## Device installation & inspection (`192.168.31.180:5554`)
 
 Run `adb devices`, then `bash scripts/verify_v4_device.sh --inspect SERIAL` for a selected device.
 The inspection compares the installed APK digest with the module and reports system-package,
 guardian, Doze and AppOps observations. It does not collect private logs, inspect user audio,
 change grants, start components or install packages.
 
-The connected device had the earlier V3 APK SHA-256
-`d3ef0e73d42ddcd0a6df82a994e4a03e0caebbe95a3fe233b17891ceec0aaea1`.
-Observed system package, guardian process, Doze exemption and both background AppOps allowed.
-These observations apply only to that earlier build. No V4 device functionality has been verified.
+After applying V4 review bugfixes and bumping to `0.4.0-v4`, the updated Magisk/KSU module was
+staged via `ksud module install` (`/data/adb/modules_update/echovault` for next reboot) and the
+updated `arm64-v8a` APK was installed via `adb install -r` (`UPDATED_SYSTEM_APP`, `versionCode=4`,
+`versionName=0.4.0-v4`). On `192.168.31.180:5554`:
+
+* `verify_v4_device.sh --inspect` reported `PASS installed APK matches audited module`,
+  `Observed system package`, `Observed guardian process`, `Observed Doze exemption`,
+  `Observed RUN_IN_BACKGROUND allow`, and `Observed RUN_ANY_IN_BACKGROUND allow`.
+* `:guardian` (`EchoKeepAliveService`) recorded real `AudioRecord` PCM through the C++ `AudioPipeline`
+  / `libopus` path (`PCM burst bytes=16000 nativeFrames=25`) and sealed an indexed segment
+  (`Opus completed durationMs=5680 indexed=true`) with `SQLCipher` keying returning `0`.
+* `LauncherDefaultAlias` (`MainActivity`) launched cleanly without app crashes.
+* Feature-level V4 checks (model downloads, Exobrain RAG/voice playback on device, scene automation,
+  background location/calendar/Bluetooth grants, screen-reader announcements, and LSPosed call/VoIP
+  hooks after rebooting into the updated `/system/priv-app` module) remain `PENDING_DEVICE` /
+  `PENDING_PRIV_DEVICE`.
 
 ## Outstanding acceptance
 

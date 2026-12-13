@@ -1,8 +1,8 @@
 # EchoVault Autonomous Execution Work Orders (`workorders/`)
 
 > **Audience**: Coding Agent (Codex) executing work orders sequentially in focused sessions.
-> **Current `main` Baseline**: `v0.3.0-v3` (`versionCode = 3`, unified V1 + V2 + V3 + `V2-11` P0 `:guardian` anti-kill/stealth).
-> **Completed on host**: **Phase 4 (`V4-01` – `V4-07`)** — Context anchors, L2 `WebRTC VAD`/AGC, Exobrain RAG, audio privacy redaction, calendar/analytics, real waveform/model downloader, and product console polish.
+> **Current `main` Baseline**: `v0.4.0-v4` (`versionCode = 4`, unified V1 + V2 + V3 + V4 after independent review fixes and KernelSU/ADB device install).
+> **Completed on host**: **Phase 4 (`V4-01` – `V4-07`)** — Context anchors, L2 `WebRTC VAD`/AGC, Exobrain RAG, audio privacy redaction, calendar/analytics, real waveform/model downloader, product console polish, and V4 review bugfixes.
 
 ---
 
