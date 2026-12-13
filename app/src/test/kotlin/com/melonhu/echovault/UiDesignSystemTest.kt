@@ -3,6 +3,9 @@ package com.melonhu.echovault
 import androidx.compose.ui.text.TextStyle
 import com.melonhu.echovault.audio.SceneRules
 import com.melonhu.echovault.audio.WeeklyClass
+import com.melonhu.echovault.core.ai.ModelManager
+import com.melonhu.echovault.ui.TimelineState
+import com.melonhu.echovault.ui.modelCapabilityGroups
 import com.melonhu.echovault.ui.sceneRulesSummary
 import com.melonhu.echovault.ui.theme.tabular
 import org.junit.Assert.assertEquals
@@ -16,6 +19,17 @@ class UiDesignSystemTest {
     fun tabularAddsTnumFeatureSetting() {
         val style = TextStyle().tabular()
         assertEquals("tnum", style.fontFeatureSettings)
+    }
+
+    @Test
+    fun modelCapabilityGroupsCoverAllAssetsWithoutDuplicates() {
+        assertEquals(7, modelCapabilityGroups.size)
+        val grouped = modelCapabilityGroups.flatMap { it.assets }
+        assertEquals(ModelManager.assets.size, grouped.size)
+        assertEquals(ModelManager.assets.toSet(), grouped.toSet())
+        val state = TimelineState()
+        assertEquals("", state.kwsPhrase)
+        assertTrue(state.wifiOnlyDownload)
     }
 
     @Test

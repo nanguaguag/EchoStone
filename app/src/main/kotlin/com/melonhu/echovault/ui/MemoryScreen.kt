@@ -2,6 +2,7 @@ package com.melonhu.echovault.ui
 
 import android.content.Intent
 import android.net.Uri
+import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -40,11 +41,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.melonhu.echovault.R
 import com.melonhu.echovault.audio.SceneAutomationEngine
 import com.melonhu.echovault.audio.SceneRules
+import com.melonhu.echovault.core.ai.ModelAsset
 import com.melonhu.echovault.core.ai.ModelManager
 import com.melonhu.echovault.storage.SegmentRecord
 import com.melonhu.echovault.ui.components.BadgeTone
 import com.melonhu.echovault.ui.components.EmptyStateCard
 import com.melonhu.echovault.ui.components.InlineStatusBanner
+import com.melonhu.echovault.ui.components.SettingSwitchRow
 import com.melonhu.echovault.ui.components.StatusBadge
 import com.melonhu.echovault.ui.components.TonalSectionCard
 import com.melonhu.echovault.ui.components.VaultDivider
@@ -979,102 +982,429 @@ private fun Conversation(state: TimelineState, row: SegmentRecord, vm: TimelineV
     }
 }
 
+internal data class ModelCapabilityGroup(
+    val id: String,
+    val title: String,
+    val description: String,
+    val constraintHint: String,
+    val assets: List<ModelAsset>
+)
+
+internal val modelCapabilityGroups: List<ModelCapabilityGroup> = listOf(
+    ModelCapabilityGroup(
+        id = "asr",
+        title = "语音转写与情绪 · SenseVoice",
+        description = "多语种离线语音转写、情绪雷达标签与课堂实时字幕引擎。",
+        constraintHint = "夜间充电+熄屏+Wi-Fi 自动批处理，或课堂模式前台按需启动",
+        assets = listOf(ModelManager.sense, ModelManager.tokens)
+    ),
+    ModelCapabilityGroup(
+        id = "rag",
+        title = "中文语义向量 · BGE-small-zh",
+        description = "本地语义检索（Hybrid RRF）与外挂大脑跨记录向量召回。",
+        constraintHint = "夜间生成向量索引，前台查询实时执行单句编码",
+        assets = listOf(ModelManager.bge, ModelManager.vocab)
+    ),
+    ModelCapabilityGroup(
+        id = "llm",
+        title = "本地 3B 大模型 · Qwen2.5-3B (GGUF)",
+        description = "每日简报总结、口头待办提取、课堂提纲与外挂大脑离线问答。",
+        constraintHint = "需 >= 8 GB 内存且温控正常；夜间仅在充电+熄屏+Wi-Fi 下运行",
+        assets = listOf(ModelManager.qwen)
+    ),
+    ModelCapabilityGroup(
+        id = "health",
+        title = "声学健康雷达 · CED AudioSet 527",
+        description = "夜间识别鼾声、磨牙、咳嗽、喷嚏与呼吸间隔，辅助健康趋势统计。",
+        constraintHint = "夜间低功耗批处理，仅作趋势参考，不构成临床诊断",
+        assets = listOf(ModelManager.ced, ModelManager.labels)
+    ),
+    ModelCapabilityGroup(
+        id = "speaker",
+        title = "声纹识别与路人脱敏 · CAM++",
+        description = "授权声纹聚类区分本人/他人气泡，并支持夜间自动抹除未登记路人原声。",
+        constraintHint = "在收藏片段中登记单人授权样本后于夜间执行提取与匹配",
+        assets = listOf(ModelManager.camp)
+    ),
+    ModelCapabilityGroup(
+        id = "vad",
+        title = "人声端点检测 · Silero VAD (L3)",
+        description = "在环境音/蓝牙单声道采集热路径过滤静默与噪音，减少无效存储与转写耗电。",
+        constraintHint = "未安装时自动回退 L1/L2 能量+ZCR+WebRTC VAD 过滤",
+        assets = listOf(ModelManager.silero)
+    ),
+    ModelCapabilityGroup(
+        id = "kws",
+        title = "灵感唤醒词 · WenetSpeech KWS (5 件套)",
+        description = "零额外麦克风占用的离线关键词唤醒，自动为命中片段打标「灵感」并收藏。",
+        constraintHint = "5 个文件共用一个 32.7 MB 官方压缩包，下载任一项即一次性安装全部 5 件套",
+        assets = ModelManager.kws
+    )
+)
+
+private fun officialModelUrl(asset: ModelAsset): String = when {
+    asset == ModelManager.qwen ->
+        "https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/tree/7dabda4d13d513e3e842b20f0d435c732f172cbe"
+    asset == ModelManager.bge || asset == ModelManager.vocab ->
+        "https://huggingface.co/Xenova/bge-small-zh-v1.5/tree/75c43b069aac4d136ba6bc1122f995fedcfd2781"
+    asset in ModelManager.kws ->
+        "https://github.com/k2-fsa/sherpa-onnx/releases/tag/kws-models"
+    asset == ModelManager.ced || asset == ModelManager.labels ->
+        "https://github.com/k2-fsa/sherpa-onnx/releases/tag/audio-tagging-models"
+    asset == ModelManager.camp ->
+        "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/${asset.name}"
+    asset == ModelManager.silero ->
+        "https://raw.githubusercontent.com/snakers4/silero-vad/master/src/silero_vad/data/silero_vad.onnx"
+    else ->
+        "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/${asset.name}"
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Models(state: TimelineState, vm: TimelineViewModel) {
     val context = LocalContext.current
     val gate = (LocalActivity.current as? MainActivity)?.gate
-    var wifi by remember { mutableStateOf(true) }
+    val wifi = state.wifiOnlyDownload
     val busy = state.downloads.values.any { it.running }
-    var customPhrase by remember { mutableStateOf("") }
+    val presets = listOf("", "小爱同学", "你好问问", "小艺小艺", "小米小米")
+    var customPhrase by remember(state.kwsPhrase) {
+        mutableStateOf(if (state.kwsPhrase in presets) "" else state.kwsPhrase)
+    }
+    var expandedGroups by remember { mutableStateOf(setOf("asr")) }
     LaunchedEffect(Unit) { vm.models() }
-    LazyColumn(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+
+    val totalAssets = ModelManager.assets.size
+    val verifiedAssets = ModelManager.assets.count { state.models[it.name] == true }
+    val readyGroups = modelCapabilityGroups.count { g -> g.assets.all { state.models[it.name] == true } }
+    val kwsReady = ModelManager.kws.all { state.models[it.name] == true }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = VaultDimens.ScreenHorizontal),
+        verticalArrangement = Arrangement.spacedBy(VaultDimens.SectionGap),
+        contentPadding = PaddingValues(top = 12.dp, bottom = VaultDimens.BottomNavClearance)
+    ) {
         item {
-            Text(stringResource(R.string.models_title), Modifier.padding(top = 18.dp), style = MaterialTheme.typography.headlineMedium)
-            Text("只从官方来源下载，校验通过后安装。KWS 五个组件共用一个 32.7 MB 压缩包。")
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("仅在非计费 Wi-Fi 下下载", Modifier.weight(1f))
-                Switch(wifi, { wifi = it }, enabled = !busy)
-            }
-        }
-        if (ModelManager.kws.all { state.models[it.name] == true }) item {
-            Panel("灵感胶囊唤醒词（离线 KWS）") {
-                Text("启用后在实时录音与夜间批处理中自动为命中片段打标「灵感」并收藏。")
-                Row(Modifier.horizontalScroll(rememberScrollState())) {
-                    for (word in listOf("", "小爱同学", "你好问问", "小艺小艺", "小米小米")) {
-                        TextButton({ vm.keyword(word) }) { Text(word.ifEmpty { "关闭" }) }
-                    }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = customPhrase,
-                        onValueChange = { customPhrase = it.take(24) },
-                        label = { Text("自定义唤醒词") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(stringResource(R.string.models_title), style = MaterialTheme.typography.headlineMedium)
+                    Text(
+                        "仅从官方源下载并逐字节校验 SHA-256，全部权重隔离存放于 CE 私有目录。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    FilledTonalButton({ vm.keyword(customPhrase) }, enabled = customPhrase.isNotBlank()) { Text("保存") }
+                }
+                IconButton(onClick = { vm.models() }, enabled = !busy) {
+                    Icon(Icons.Outlined.Refresh, contentDescription = "重新校验全部模型")
                 }
             }
         }
-        items(ModelManager.assets, key = { it.name }) { asset ->
-            val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-                if (uri != null) vm.models(asset, uri)
+
+        item {
+            TonalSectionCard(
+                title = "离线 AI 能力总览",
+                icon = Icons.Outlined.Memory,
+                tone = VaultSurfaceTone.Primary,
+                badge = {
+                    StatusBadge(
+                        label = "$readyGroups / ${modelCapabilityGroups.size} 能力就绪",
+                        tone = if (readyGroups == modelCapabilityGroups.size) BadgeTone.Success else BadgeTone.Neutral
+                    )
+                }
+            ) {
+                LinearProgressIndicator(
+                    progress = { verifiedAssets.toFloat() / totalAssets.coerceAtLeast(1) },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        "已校验资产：$verifiedAssets / $totalAssets 文件",
+                        style = MaterialTheme.typography.labelMedium.tabular(),
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                    Text(
+                        "电量策略：充电+熄屏+Wi-Fi",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f)
+                    )
+                }
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    SettingSwitchRow(
+                        title = "仅在非计费 Wi-Fi 下下载",
+                        subtitle = "切换后自动持久化，避免消耗蜂窝流量；断点续传自动校验 Range",
+                        blockerReason = if (busy) "当前存在进行中的下载任务，暂停或完成后可切换" else null,
+                        checked = wifi,
+                        onCheckedChange = vm::setWifiOnlyDownload,
+                        switchContentDescription = "仅在非计费 Wi-Fi 下下载",
+                        enabled = !busy,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                    )
+                }
             }
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp)) {
-                    Text(asset.name, style = MaterialTheme.typography.titleMedium)
-                    Text(if (state.models[asset.name] == true) "已验证" else "未安装或不匹配")
-                    val transfer = state.downloads[asset.name]
-                    if (transfer != null) {
-                        val fraction = (transfer.bytes.toFloat() / transfer.total.coerceAtLeast(1L)).coerceIn(0f, 1f)
-                        LinearProgressIndicator(progress = { fraction })
-                        Text("${transfer.label} · ${transfer.bytes} / ${transfer.total} B",
-                            style = MaterialTheme.typography.bodySmall)
-                    }
-                    Row {
-                        if (transfer?.running == true) {
-                            TextButton(vm::pauseDownload) { Text("暂停") }
-                        } else {
-                            TextButton({ vm.download(asset, wifi) }, enabled = !busy) {
-                                Text(if (transfer != null && transfer.bytes < transfer.total) "继续下载" else "下载")
-                            }
+        }
+
+        if (state.status.isNotBlank()) {
+            item {
+                InlineStatusBanner(
+                    message = state.status,
+                    icon = if ("失败" in state.status || "无法" in state.status) Icons.Outlined.Info else Icons.Outlined.Check,
+                    tone = if ("失败" in state.status || "无法" in state.status) BadgeTone.Error else BadgeTone.Success
+                )
+            }
+        }
+
+        item {
+            TonalSectionCard(
+                title = "灵感胶囊唤醒词（离线 KWS）",
+                subtitle = "启用后在实时录音与夜间批处理中自动为命中片段打标「灵感」并收藏。",
+                icon = Icons.Outlined.Lightbulb,
+                badge = {
+                    StatusBadge(
+                        label = when {
+                            !kwsReady -> "需先安装 KWS 5 件套"
+                            state.kwsPhrase.isBlank() -> "当前已关闭"
+                            else -> "已激活：${state.kwsPhrase}"
+                        },
+                        tone = when {
+                            !kwsReady -> BadgeTone.Warning
+                            state.kwsPhrase.isBlank() -> BadgeTone.Neutral
+                            else -> BadgeTone.Highlight
                         }
-                        if (transfer != null && transfer.label != "已验证") {
-                            TextButton({ vm.cancelDownload(asset) }, enabled = transfer.running || !busy) { Text("取消") }
+                    )
+                }
+            ) {
+                if (!kwsReady) {
+                    InlineStatusBanner(
+                        message = "请先在下方「灵感唤醒词 · WenetSpeech KWS」分组中下载或导入全部 5 个校验文件，完成后即可配置激活词。",
+                        icon = Icons.Outlined.Info,
+                        tone = BadgeTone.Warning
+                    )
+                } else {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        for (word in presets) {
+                            val selected = state.kwsPhrase == word
+                            FilterChip(
+                                selected = selected,
+                                onClick = { vm.keyword(word) },
+                                label = { Text(word.ifEmpty { "关闭唤醒" }) },
+                                leadingIcon = if (selected) {
+                                    { Icon(Icons.Outlined.Check, null, Modifier.size(16.dp)) }
+                                } else null
+                            )
                         }
                     }
-                    Row {
-                        TextButton({
-                            val url = if (asset == ModelManager.qwen) {
-                                "https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/tree/" +
-                                    "7dabda4d13d513e3e842b20f0d435c732f172cbe"
-                            } else if (asset == ModelManager.bge || asset == ModelManager.vocab) {
-                                "https://huggingface.co/Xenova/bge-small-zh-v1.5/tree/" +
-                                    "75c43b069aac4d136ba6bc1122f995fedcfd2781"
-                            } else if (asset in ModelManager.kws) {
-                                "https://github.com/k2-fsa/sherpa-onnx/releases/tag/kws-models"
-                            } else if (asset == ModelManager.ced || asset == ModelManager.labels) {
-                                "https://github.com/k2-fsa/sherpa-onnx/releases/tag/audio-tagging-models"
-                            } else if (asset == ModelManager.camp) {
-                                "https://github.com/k2-fsa/sherpa-onnx/releases/download/" +
-                                    "speaker-recongition-models/${asset.name}"
-                            } else if (asset == ModelManager.silero) {
-                                "https://raw.githubusercontent.com/snakers4/silero-vad/master/src/silero_vad/data/silero_vad.onnx"
-                            } else {
-                                "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/" +
-                                    "resolve/main/${asset.name}"
-                            }
-                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
-                        }) { Text("官方源") }
-                        TextButton({
-                            gate?.suppressNextStopLock()
-                            picker.launch(arrayOf("*/*"))
-                        }, enabled = !busy) { Text("导入") }
-                        TextButton({ vm.models(asset, delete = true) }, enabled = !busy) { Text("删除") }
+                    Row(
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = customPhrase,
+                            onValueChange = { customPhrase = it.take(24) },
+                            label = { Text("自定义唤醒词") },
+                            supportingText = {
+                                Text(
+                                    if (state.kwsPhrase.isNotBlank() && state.kwsPhrase !in presets)
+                                        "当前生效自定义词：${state.kwsPhrase}"
+                                    else "支持最多 24 字中文短语"
+                                )
+                            },
+                            singleLine = true,
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        FilledTonalButton(
+                            onClick = { vm.keyword(customPhrase) },
+                            enabled = customPhrase.isNotBlank() && customPhrase.trim() != state.kwsPhrase,
+                            modifier = Modifier.padding(top = 8.dp)
+                        ) { Text("保存") }
                     }
                 }
             }
         }
-        item { Text(state.status) }
+
+        items(modelCapabilityGroups, key = { it.id }) { group ->
+            val groupVerified = group.assets.count { state.models[it.name] == true }
+            val groupComplete = groupVerified == group.assets.size
+            val groupDownloading = group.assets.any { state.downloads[it.name]?.running == true }
+            val expanded = group.id in expandedGroups || groupDownloading
+            val totalSizeLabel = Formatter.formatShortFileSize(context, group.assets.sumOf { it.size })
+
+            TonalSectionCard(
+                title = group.title,
+                subtitle = group.description,
+                badge = {
+                    StatusBadge(
+                        label = if (groupComplete) "已就绪" else "$groupVerified / ${group.assets.size} 文件",
+                        icon = if (groupComplete) Icons.Outlined.Check else null,
+                        tone = when {
+                            groupComplete -> BadgeTone.Success
+                            groupDownloading -> BadgeTone.Primary
+                            else -> BadgeTone.Neutral
+                        }
+                    )
+                },
+                action = {
+                    TextButton(
+                        onClick = {
+                            expandedGroups = if (expanded) expandedGroups - group.id else expandedGroups + group.id
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Text(if (expanded) "收起" else "展开 ($totalSizeLabel)", style = MaterialTheme.typography.labelMedium.tabular())
+                    }
+                }
+            ) {
+                Text(
+                    group.constraintHint,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (expanded) {
+                    group.assets.forEachIndexed { idx, asset ->
+                        if (idx > 0) VaultDivider()
+                        ModelAssetItem(
+                            asset = asset,
+                            verified = state.models[asset.name] == true,
+                            transfer = state.downloads[asset.name],
+                            busy = busy,
+                            wifiOnly = wifi,
+                            onDownload = { vm.download(asset, wifi) },
+                            onPause = vm::pauseDownload,
+                            onCancel = { vm.cancelDownload(asset) },
+                            onOpenSource = {
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(officialModelUrl(asset))))
+                                }
+                            },
+                            onImport = { uri -> vm.models(asset, uri) },
+                            onDelete = { vm.models(asset, delete = true) },
+                            beforePicker = { gate?.suppressNextStopLock() }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ModelAssetItem(
+    asset: ModelAsset,
+    verified: Boolean,
+    transfer: com.melonhu.echovault.core.ai.DownloadState?,
+    busy: Boolean,
+    wifiOnly: Boolean,
+    onDownload: () -> Unit,
+    onPause: () -> Unit,
+    onCancel: () -> Unit,
+    onOpenSource: () -> Unit,
+    onImport: (Uri) -> Unit,
+    onDelete: () -> Unit,
+    beforePicker: () -> Unit
+) {
+    val context = LocalContext.current
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) onImport(uri)
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = asset.name,
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "校验大小：${Formatter.formatFileSize(context, asset.size)} · SHA-256 ${asset.sha256.take(10)}…",
+                    style = MaterialTheme.typography.bodySmall.tabular(),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            StatusBadge(
+                label = if (verified) "已验证" else "未就绪",
+                icon = if (verified) Icons.Outlined.Check else null,
+                tone = if (verified) BadgeTone.Success else BadgeTone.Warning
+            )
+        }
+        if (transfer != null) {
+            val fraction = (transfer.bytes.toFloat() / transfer.total.coerceAtLeast(1L)).coerceIn(0f, 1f)
+            LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+            Text(
+                "${transfer.label} · ${Formatter.formatFileSize(context, transfer.bytes)} / ${Formatter.formatFileSize(context, transfer.total)} (${(fraction * 100).toInt()}%)",
+                style = MaterialTheme.typography.labelSmall.tabular(),
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            if (transfer?.running == true) {
+                FilledTonalButton(
+                    onClick = onPause,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                ) { Text("暂停") }
+            } else {
+                FilledTonalButton(
+                    onClick = onDownload,
+                    enabled = !busy,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        when {
+                            transfer != null && transfer.bytes < transfer.total -> "继续下载"
+                            verified -> "重新下载"
+                            wifiOnly -> "Wi-Fi 下载"
+                            else -> "下载"
+                        }
+                    )
+                }
+            }
+            if (transfer != null && transfer.label != "已验证") {
+                OutlinedButton(
+                    onClick = onCancel,
+                    enabled = transfer.running || !busy,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                ) { Text("取消") }
+            }
+            TextButton(
+                onClick = onOpenSource,
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+            ) { Text("官方源") }
+            TextButton(
+                onClick = {
+                    beforePicker()
+                    picker.launch(arrayOf("*/*"))
+                },
+                enabled = !busy,
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+            ) { Text("本地导入") }
+            TextButton(
+                onClick = onDelete,
+                enabled = !busy,
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+            ) { Text("删除", color = MaterialTheme.colorScheme.error) }
+        }
     }
 }

@@ -44,7 +44,9 @@ internal data class TimelineState(
     val positionMs: Long = 0,
     val status: String = "",
     val downloads: Map<String, DownloadState> = emptyMap(),
-    val models: Map<String, Boolean> = emptyMap()
+    val models: Map<String, Boolean> = emptyMap(),
+    val kwsPhrase: String = "",
+    val wifiOnlyDownload: Boolean = true
 ) {
     fun withFlags(id: Long, flags: Int) =
         if (selected?.id == id) copy(selected = selected.copy(flags = flags)) else this
@@ -264,6 +266,16 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
         }
     }
 
+    fun setWifiOnlyDownload(enabled: Boolean) {
+        mutable.update { it.copy(wifiOnlyDownload = enabled) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val ok = app.getSharedPreferences("model_prefs", 0).edit().putBoolean("wifi_only", enabled).commit()
+            if (!ok) {
+                mutable.update { it.copy(status = "无法保存网络下载偏好") }
+            }
+        }
+    }
+
     fun keyword(phrase: String) {
         viewModelScope.launch(Dispatchers.IO) {
             val clean = phrase.trim()
@@ -271,7 +283,16 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
             runCatching {
                 com.melonhu.echovault.ipc.GuardianControlClient(app).call { it.setLiveKwsPhrase(clean) }
             }
-            mutable.update { it.copy(status = if (ok) "灵感关键词已更新" else "无法保存设置") }
+            mutable.update {
+                it.copy(
+                    kwsPhrase = if (ok) clean else it.kwsPhrase,
+                    status = when {
+                        !ok -> "无法保存设置"
+                        clean.isEmpty() -> "已关闭灵感唤醒词"
+                        else -> "已启用灵感唤醒词：$clean"
+                    }
+                )
+            }
         }
     }
 
@@ -348,6 +369,12 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
                     )
                 }
                 val models = ModelManager.assets.associate { it.name to runCatching { manager.verified(it) }.isSuccess }
+                val savedKws = runCatching {
+                    app.getSharedPreferences("kws", 0).getString("phrase", "").orEmpty()
+                }.getOrDefault("")
+                val savedWifiOnly = runCatching {
+                    app.getSharedPreferences("model_prefs", 0).getBoolean("wifi_only", true)
+                }.getOrDefault(true)
                 mutable.update { current ->
                     val clearedDownloads = when {
                         asset == null -> current.downloads
@@ -355,7 +382,13 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
                             current.downloads - ModelManager.kws.map { it.name }.toSet()
                         else -> current.downloads - asset.name
                     }
-                    current.copy(models = models, downloads = clearedDownloads, status = "校验完成")
+                    current.copy(
+                        models = models,
+                        downloads = clearedDownloads,
+                        kwsPhrase = savedKws,
+                        wifiOnlyDownload = savedWifiOnly,
+                        status = "校验完成"
+                    )
                 }
             } catch (_: Exception) {
                 mutable.update { it.copy(status = "操作失败，请检查文件版本、完整性和可用空间") }
