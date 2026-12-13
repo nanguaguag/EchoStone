@@ -4,6 +4,42 @@
 
 ## Current Status
 
+### V4-05 · 2026-12-13
+
+Briefing supports explicit local calendar selection, opt-in local SAF Markdown sync and
+7/14-day M3 history. Initial x86_64 packaging failed at 20020706 bytes. Retain default, zh and en
+resources to fit both ABIs. Other library translations fall back to defaults.
+
+Host checks passed. CTest 1/1, Magisk sh -n, both Gradle builds, debugRuntimeClasspath
+(kotlin-stdlib 2.3.0 and annotations 13.0 only), every ELF LOAD 0x4000 and dexdump callbacks.
+R8 Kotlin metadata warnings remain. JVM columns are tests, failures, errors, skipped.
+
+```bash
+export JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10; export PATH="$JAVA_HOME/bin:$PATH"
+export ANDROID_HOME=/Users/huzongyao/Library/Android/sdk
+cmake -S native-audio-engine -B build-host -G Ninja
+cmake --build build-host
+ctest --test-dir build-host --output-on-failure --verbose
+for f in magisk-module/*.sh; do sh -n "$f"; done
+./gradlew :xposed-module:compileDebugKotlin :app:compileDebugKotlin :xposed-module:testDebugUnitTest --rerun :app:testDebugUnitTest --rerun :app:lintDebug :app:assembleDebug :xposed-module:dependencies --configuration debugRuntimeClasspath --no-daemon
+python3 scripts/verify_v2_apks.py
+./gradlew -PechoInstallId=com.melonhu.echovault :app:packageMagiskModule --no-daemon
+python3 scripts/verify_v2_apks.py --module app/build/outputs/magisk/EchoVault-magisk-0.3.0-v3.zip
+```
+```text
+app [91, 0, 0, 0]
+xposed-module [14, 0, 0, 0]
+0 errors, 45 warnings
+PASS arm64-v8a 19920018 bytes, 8 libraries, signature, identity, ZIP and Xposed
+PASS x86_64 19688930 bytes, 8 libraries, signature, identity, ZIP and Xposed
+PASS arm64-v8a 19920166 bytes, 8 libraries, signature, identity, ZIP and Xposed
+PASS module 19577492 bytes
+```
+
+PENDING_DEVICE / PENDING_PRIV_DEVICE — Calendar provider updates, SAF persistence and chart rendering.
+
+Next focus — V4-06.
+
 ### V4-04 · 2026-12-13
 
 Opt-in nightly CAM++ redaction uses four-second classification in :ai and a separate

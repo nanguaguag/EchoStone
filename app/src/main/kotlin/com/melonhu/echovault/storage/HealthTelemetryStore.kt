@@ -69,6 +69,23 @@ internal class HealthTelemetryStore(private val connection: () -> SQLiteDatabase
         )
     }
 
+    fun analytics(today: java.time.LocalDate): AcousticHistory {
+        val history = AcousticHistory(today)
+        val start = today.minusDays(14).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val db = connection()
+        db.rawQuery(
+            "SELECT start_epoch_ms,snore+bruxism+cough+sneeze+gaps FROM health_events " +
+                "JOIN audio_segments USING(segment_uuid) WHERE start_epoch_ms>=? AND (flags & 4)=0",
+            arrayOf(start.toString())
+        ).use { c -> while (c.moveToNext()) history.sleep(c.getLong(0), c.getInt(1)) }
+        db.rawQuery(
+            "SELECT start_epoch_ms+start_offset_ms,emotion_tag FROM transcript_segments " +
+                "JOIN audio_segments USING(segment_uuid) WHERE start_epoch_ms>=? AND (flags & 4)=0 " +
+                "AND emotion_tag IS NOT NULL", arrayOf(start.toString())
+        ).use { c -> while (c.moveToNext()) history.emotion(c.getLong(0), c.getString(1)) }
+        return history
+    }
+
     fun recent(): List<DailyHealthMetric> = connection().rawQuery(
         "SELECT day,snore,cough,sneeze,gaps,bruxism,exposure_ms FROM daily_health_metrics ORDER BY day DESC LIMIT 14",
         emptyArray<String>()
@@ -88,5 +105,30 @@ internal class HealthTelemetryStore(private val connection: () -> SQLiteDatabase
                 )
             }
         }
+    }
+}
+
+internal class AcousticHistory(val today: java.time.LocalDate) {
+    private val zone = java.time.ZoneId.systemDefault()
+    val nights = List(14) { IntArray(9) }
+    val emotions = List(14) { IntArray(4) }
+    private fun index(day: java.time.LocalDate) = (13 + day.toEpochDay() - today.toEpochDay()).toInt()
+    fun sleep(ms: Long, count: Int) {
+        val time = java.time.Instant.ofEpochMilli(ms).atZone(zone)
+        val hour = (time.hour + 2) % 24
+        val night = index(time.toLocalDate().plusDays(if (time.hour >= 22) 1 else 0))
+        if (hour < 9 && night in nights.indices) nights[night][hour] += count
+    }
+
+    fun emotion(ms: Long, emotion: String) {
+        val day = index(java.time.Instant.ofEpochMilli(ms).atZone(zone).toLocalDate())
+        val tag = when (emotion) {
+            "ANGRY" -> 0
+            "HAPPY" -> 1
+            "SAD" -> 2
+            "NEUTRAL" -> 3
+            else -> return
+        }
+        if (day in emotions.indices) emotions[day][tag]++
     }
 }

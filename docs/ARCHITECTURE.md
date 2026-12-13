@@ -436,3 +436,9 @@ Opt-in nightly CAM++ redaction uses four-second classification in :ai and a sepa
 single-owner Opus encoder with memory Ogg output on the batch worker. No plaintext temp audio.
 Unrecognized windows become silence, including short unclassified tails. Overlapping voices can
 be misclassified. Existing text and remote copies are unchanged.
+
+### V4-05
+
+Briefing supports explicit local calendar selection, opt-in local SAF Markdown sync and
+7/14-day M3 history. Initial x86_64 packaging failed at 20020706 bytes. Retain default, zh and en
+resources to fit both ABIs. Other library translations fall back to defaults.

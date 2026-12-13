@@ -1,6 +1,6 @@
 # Work Order `V4-05`: System Calendar Todo Sync, Obsidian Vault Export & Health Analytics Charts
 
-* **Status**: `TODO`
+* **Status**: `DONE` (host, PENDING_DEVICE / PENDING_PRIV_DEVICE)
 * **Modules**: `:app` (`core/ai/`, `storage/`, `ui/`, `AndroidManifest.xml`), `docs/`
 * **Depends On**: `V3-07`, `V3-09`, `V3-10`
 

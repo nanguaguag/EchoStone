@@ -16,6 +16,8 @@ android {
     defaultConfig {
         applicationId = providers.gradleProperty("echoInstallId").get()
         resValue("string", "app_name", if (applicationId == "com.melonhu.echovault") "EchoVault" else "EchoDebug")
+        // Keep the default resources and Chinese/English dependency translations within the APK budget.
+        resourceConfigurations += listOf("zh", "en")
         minSdk = 29
         targetSdk = 35
         versionCode = 3

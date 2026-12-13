@@ -123,6 +123,7 @@ internal class NightlyAiBatchWorker(context: Context, params: WorkerParameters) 
                                 DailyDigestWorker(context, engine, store.digests).summarizeDay(yesterday)
                             }
                         }
+                        if (allowed()) runCatching { MarkdownVaultSync(context).sync(store) }
                         if (processedMs > 0) {
                             VerificationMetrics.record(
                                 context, "asr_audio_ms", processedMs, "asr_wall_ms" to (VerificationMetrics.now() - start)

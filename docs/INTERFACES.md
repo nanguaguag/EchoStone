@@ -569,3 +569,13 @@ Seal to synced CE temp. Under publication lock update path, flags, size and mono
 in SQLCipher, atomically rename the new ciphertext before commit, then remove the superseded file.
 A CE privacy.pending marker lets the next redaction pass discard the unindexed version after a crash.
 Host SQLite and filesystem tests simulate rollback and both commit points.
+
+### V4-05
+
+Only a user tap requests calendar permissions. Write selected summaries as all-day events on
+the briefing date in a writable LOCAL calendar. Use CUSTOM_APP_URI echovault-todo-UUID-offset
+and package/calendar for upsert, with echo://segment/UUID/offset note. Persist local external
+storage tree grants for latest-day Markdown on demand and at nightly digest completion. Require
+EchoVault frontmatter before overwrite. Stopping leaves existing plaintext files intact.
+Heatmap uses segment start hour from 22 to 06 grouped by wake date, not individual event times.
+Three or more angry tags in one day receive a visual marker.

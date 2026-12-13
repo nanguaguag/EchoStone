@@ -51,6 +51,7 @@ internal fun Briefing(vm: TimelineViewModel) {
     var digestDay by remember { mutableStateOf(LocalDate.now().minusDays(1).toString()) }
     var actionItems by remember { mutableStateOf(emptyList<ActionItem>()) }
     var coachMetrics by remember { mutableStateOf(emptyList<CoachMetric>()) }
+    var history by remember { mutableStateOf<com.melonhu.echovault.storage.AcousticHistory?>(null) }
     var metrics by remember { mutableStateOf(emptyList<DailyHealthMetric>()) }
     var message by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
@@ -66,7 +67,7 @@ internal fun Briefing(vm: TimelineViewModel) {
                         val items = store.digests.actionItems(day)
                         val coach = store.digests.recentCoachMetrics(5)
                         val health = store.health.recent()
-                        listOf(latest, day, items, coach, health)
+                        listOf(latest, day, items, coach, health, store.health.analytics(LocalDate.now()))
                     }
                 }
                 digest = data[0] as String
@@ -77,6 +78,7 @@ internal fun Briefing(vm: TimelineViewModel) {
                 coachMetrics = data[3] as List<CoachMetric>
                 @Suppress("UNCHECKED_CAST")
                 metrics = data[4] as List<DailyHealthMetric>
+                history = data[5] as com.melonhu.echovault.storage.AcousticHistory
             }.onFailure { message = "无法读取加密记录" }
         }
     }
@@ -137,6 +139,8 @@ internal fun Briefing(vm: TimelineViewModel) {
                 if (message.isNotEmpty()) Text(message, style = MaterialTheme.typography.bodySmall)
             }
         }
+        item { BriefingSync(actionItems) { gate?.suppressNextStopLock() } }
+        item { history?.let { HealthAnalyticsCharts(metrics, it) } }
         itemsIndexed(lines) { _, line ->
             Text(line.removePrefix("# "), style = MaterialTheme.typography.bodyMedium)
         }
