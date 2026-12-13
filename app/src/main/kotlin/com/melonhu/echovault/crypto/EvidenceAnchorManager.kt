@@ -6,7 +6,6 @@ import com.melonhu.echovault.storage.SegmentRecord
 import com.melonhu.echovault.storage.SqlcipherSegmentStore
 import com.melonhu.echovault.storage.StorageTierManager
 import org.bouncycastle.cms.jcajce.JcaSimpleSignerInfoVerifierBuilder
-import org.bouncycastle.jce.provider.BouncyCastleProvider
 import org.bouncycastle.tsp.TSPAlgorithms
 import org.bouncycastle.tsp.TimeStampRequest
 import org.bouncycastle.tsp.TimeStampRequestGenerator
@@ -25,8 +24,6 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 internal object EvidenceToken {
-    private val bcProvider by lazy { BouncyCastleProvider() }
-
     fun request(imprint: ByteArray): ByteArray {
         require(imprint.size == 32)
         val nonce = BigInteger(160, SecureRandom()).setBit(159)
@@ -47,12 +44,7 @@ internal object EvidenceToken {
         val info = token.timeStampInfo
         require(info.nonce == req.nonce && MessageDigest.isEqual(info.messageImprintDigest, imprint))
         trusted.checkValidity(info.genTime)
-        val verifier = try {
-            JcaSimpleSignerInfoVerifierBuilder().setProvider(bcProvider).build(trusted)
-        } catch (_: Exception) {
-            JcaSimpleSignerInfoVerifierBuilder().build(trusted)
-        }
-        token.validate(verifier)
+        token.validate(JcaSimpleSignerInfoVerifierBuilder().build(trusted))
         return info.genTime.time
     }
 }

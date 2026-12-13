@@ -316,34 +316,33 @@ Both processes apply AiBatchPolicy. Main monitors every 250 ms and the child che
 between chunks. Screen-on and power disconnect reuse batch abort. User-selected playback
 reads on the existing I/O dispatcher. No background capture service is started.
 
-### V3-03 foreground access and pinned evidence
+### V3-03 foreground access, disguise, duress wipe & pinned evidence
 
-The main UI defers its content and foreground reconciliation until the CE preference
-is read and any required system biometric prompt succeeds. With locking enabled, pause
-invalidates outstanding authentication and removes vault content. FLAG_SECURE remains
-set. The lock is a foreground UI boundary. It does not revoke background worker keys or
-replace the separate SOS review. The visible launcher identity remains unchanged.
+MainActivity hosts an opaque M3 lock overlay driven by androidx.biometric.BiometricPrompt and
+optional salted Argon2id normal/duress PINs (DuressWipeManager), locking on background stop
+without unmounting in-app SAF document pickers. LauncherDisguiseManager switches between
+LauncherDefaultAlias and LauncherDisguiseAlias (系统诊断). Duress PIN entry runs a 3-process
+teardown (cancelling WorkManager, calling IGuardianControl.stopAndWipeForDuress(), closing
+SQLCipher, wiping CE/DE keys & audio, deleting Keystore aliases) and enters a clean decoy UI.
+EvidenceAnchorManager supports offline TSQ/TSR and explicit user-initiated HTTPS RFC 3161 submission.
 
-Only a caller-initiated request for a locally available pinned segment can create an
-evidence record. The I/O caller supplies a TSA certificate from an independent trusted
-source and transports the request. No automatic network submission or destructive PIN.
+### V3-04 VoIP bypass & communication backoff
 
-### V3-04 communication backoff
-
-The guardian observes AudioManager communication mode. Android 12+ uses the mode
-listener, Android 10–11 samples once a second alongside existing recording callbacks.
-A communication claim suspends ambient capture. Telecom retains priority. OEM mode
-reporting and actual release latency require a separate device.
+CommunicationBackoff observes AudioManager communication mode and yields ambient capture via
+EXTERNAL_APP_BACKOFF (communicationModeActive). For opted-in whitelisted VoIP apps, VoipAudioHook
+(:xposed-module, kotlin-stdlib + annotations only) acquires a UID+package-verified IVoipStreamSink
+from EchoBridgeProvider, streams PCM non-blockingly over a ParcelFileDescriptor pipe into
+VoipCaptureReceiver (:guardian), and preempts ambient capture via VOIP_BYPASS (priority #2) with
+Binder linkToDeath cleanup.
 
 ### V3-05 ambient route and scenes
 
-The guardian waits for an initial scene decision. Input device callbacks and a 15-second
-policy refresh drive route changes. Only the ambient AudioRecord requests a preferred
-input. The system communication device and call routes remain untouched. Unsupported
-SCO routing falls back to platform default after a failed open. A changed plan interrupts
-the read, closes the source and flushes the old publisher before starting a new handle.
-As with other owner restarts, unsaved RAM flashback history does not span this boundary.
-Device changes, scene refresh and HAL release can introduce gaps.
+The guardian waits for an initial scene decision under a supervisorScope. Input device callbacks
+and a 15-second policy refresh drive route changes. Scene-only updates (bitrate/sleep) apply in
+place via nativeSetMode() without tearing down RAM flashback or SOS rings; only input device or
+privacy-mute transitions reopen AudioRecord. AndroidMicCaptureSource waits briefly for async BT
+SCO routing settle and falls back to platform default on failure. Silero VAD runs for both amb
+and bt mono 16 kHz capture.
 
 ### V3-06 speaker attribution
 
@@ -354,30 +353,32 @@ recording is requested. A segment owns one extractor, each inference owns a stre
 When absent the optional model leaves the original ASR window intact with no guessed
 speaker identity. Similarity scores are heuristics and must never authenticate a user.
 
-### V3-07 acoustic events
+### V3-07 acoustic events & live KWS
 
-The unattended charging/idle rule takes priority over always-on keyword recognition.
-The constrained worker requests a separate bounded telemetry pass over authenticated
-Ogg in :ai. No second microphone or live keyword inference runs. A stream has one
-segment lifetime. In-flight results cannot recreate a shredded parent under SQL foreign
-keys. A CED installation is required for this pass. Keyword recognition is opt-in.
+NightlyAiBatchWorker paginates pendingHealth() in :ai under charging/screen-off/Wi-Fi gates,
+computing AudioSet 527 snore/bruxism/cough/sneeze/breathing-gap counts plus nominal >85 dB SPL
+exposure_ms in SQLCipher v10. Optional live KWS (KwsTriggerDetector + SherpaLiveKwsBackend) runs
+with a pre-allocated float scratch buffer on already-captured NativeCaptureSink PCM bursts (no
+second microphone), resets cleanly on shred_recent/close, and sets FLAG_INSPIRATION|FLAG_PINNED.
 
-V3-08 keeps WordPiece and BGE inference behind the :ai power gate. Ineligible interactive
-search uses the first indexed lexical hit as a similarity seed when available. No lexical
-match means no seed. SQLCipher owns the index in the main process per ADR-021.
+### V3-08 hybrid search
 
-V3-09 uses the existing nightly worker for yesterday's digest after indexing. Main owns
-SQLCipher. Only a resumed, explicitly started classroom session captures temporary 3 s
-windows for SenseVoice via private IPC. No service or persisted recording is created
-for captions. If recognition falls behind, the bounded queue drops new windows.
+Batch utterance vectorization runs behind the :ai power gate; interactive single-query embedding
+uses foreground-only IAiInference.embedQuery(text) (UID + screen-on + thermal gated) with RRF k=60
+fusion over SQLCipher + sqlite-vec. libonnxruntime.so is loaded once with RTLD_NODELETE.
+
+### V3-09 local LLM, coaching & classroom
+
+Unattended daily digests run in :ai under charging + screen-off + unlocked + unmetered Wi-Fi +
+>=7.5 GB RAM + !lowMemory with a session-cached llama.cpp model and repetition penalty, persisting
+digest_action_items (with .ics/.md export) and deterministic CommunicationCoach metrics. Foreground
+Classroom mode yields :guardian via IGuardianControl.setClassroomMicActive(true/false), captures
+live SenseVoice captions, persists classroom_notes, and generates post-class outlines/quizzes via
+explicit user-triggered generateForeground().
 
 ### V3-10 application surface
 
-One top-level Material 3 scaffold switches between timeline, review, vault, models and
-diagnostics. Conversation details replace the shell. Keep the ADR-002 baseline and
-Material 3 1.4.0. The official 1.5.0 Android AAR requires compileSdk 37 and AGP 9.1.0
-according to its aar-metadata.properties (SHA-256
-dd17540643810cd13007f64c85091fd98c6f7e7619437d2fd18e0c2e41155ee1, inspected only).
-No Material 2 controls. Forms use non-saveable state for secrets. Main owns CE storage,
-Android Keystore and document picker I/O. Digest markdown is a deliberate plaintext
-export to the document selected by the user. Evidence export contains sealed audio.
+One adaptive Material 3 scaffold (NavigationBar / NavigationRail) switches between timeline,
+briefing/health, vault/security, models, and diagnostics. Keeps ADR-002 baseline and Material 3
+1.4.0 with zero Material 2 controls, pure-Kotlin BIP-39 QR code, Conflict Radar, voiceprint
+avatars, waveform bar, dosimeter gauge, security/disguise/VoIP controls, and MIUI keep-alive audit.

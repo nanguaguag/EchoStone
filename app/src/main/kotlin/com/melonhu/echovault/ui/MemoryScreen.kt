@@ -3,16 +3,17 @@ package com.melonhu.echovault.ui
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.ui.res.stringResource
-import com.melonhu.echovault.R
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Article
 import androidx.compose.material.icons.outlined.*
@@ -20,24 +21,39 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.melonhu.echovault.R
 import com.melonhu.echovault.core.ai.ModelManager
 import com.melonhu.echovault.storage.SegmentRecord
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import kotlin.math.abs
 
 private val date = DateTimeFormatter.ofPattern("MM 月 dd 日  HH:mm").withZone(ZoneId.systemDefault())
 private fun time(ms: Long) = "%02d:%02d".format(ms / 60000, ms / 1000 % 60)
-private fun source(tag: String) = when (tag) {
+internal fun sourceDisplayLabel(tag: String) = when (tag) {
     "bt" -> "蓝牙"
     "amb" -> "环境音"
-    "call" -> "通话"
+    "call" -> "蜂窝通话"
+    "voip" -> "网络通话"
     "sos" -> "求助"
     else -> tag
+}
+
+internal fun emotionDisplayLabel(tag: String?) = when (tag?.uppercase()) {
+    "HAPPY" -> "开心"
+    "SAD" -> "悲伤"
+    "ANGRY" -> "冲突/生气"
+    "NEUTRAL" -> "平静"
+    else -> tag.orEmpty()
 }
 
 @Composable
@@ -49,38 +65,69 @@ internal fun MemoryScreen(
     var confirm by remember { mutableStateOf(false) }
     val row = state.selected
     if (confirm) {
-        AlertDialog(onDismissRequest = { confirm = false }, title = { Text("删除最近 15 分钟？") },
+        AlertDialog(
+            onDismissRequest = { confirm = false },
+            title = { Text("删除最近 15 分钟？") },
             text = { Text("与这段时间重叠的整条录音、收藏和转写会被删除，全部内存回溯也会清空。无法撤销。") },
             confirmButton = {
                 TextButton({ confirm = false; vm.shred() }) { Text("永久删除", color = MaterialTheme.colorScheme.error) }
-            }, dismissButton = { TextButton({ confirm = false }) { Text("取消") } })
+            },
+            dismissButton = { TextButton({ confirm = false }) { Text("取消") } }
+        )
     }
     if (row != null) {
         BackHandler { vm.back() }
-        Conversation(state, row, vm, { confirm = true })
+        Conversation(state, row, vm) { confirm = true }
         return
     }
-    Scaffold(bottomBar = {
-        NavigationBar {
-            listOf(
-                stringResource(R.string.timeline) to Icons.Outlined.GraphicEq,
-                stringResource(R.string.briefing) to Icons.AutoMirrored.Outlined.Article,
-                stringResource(R.string.vault) to Icons.Outlined.Lock,
-                stringResource(R.string.models) to Icons.Outlined.Memory,
-                stringResource(R.string.console) to Icons.Outlined.Tune
-            ).forEachIndexed { i, item ->
-                NavigationBarItem(tab == i, { tab = i }, { Icon(item.second, null) }, label = { Text(item.first) })
+    val navItems = listOf(
+        stringResource(R.string.timeline) to Icons.Outlined.GraphicEq,
+        stringResource(R.string.briefing) to Icons.AutoMirrored.Outlined.Article,
+        stringResource(R.string.vault) to Icons.Outlined.Lock,
+        stringResource(R.string.models) to Icons.Outlined.Memory,
+        stringResource(R.string.console) to Icons.Outlined.Tune
+    )
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val wide = maxWidth >= 600.dp
+        Scaffold(
+            bottomBar = {
+                if (!wide) {
+                    NavigationBar {
+                        navItems.forEachIndexed { i, item ->
+                            NavigationBarItem(
+                                selected = tab == i,
+                                onClick = { tab = i },
+                                icon = { Icon(item.second, null) },
+                                label = { Text(item.first) }
+                            )
+                        }
+                    }
+                }
             }
-        }
-    }) { padding ->
-        Box(Modifier.padding(padding).consumeWindowInsets(padding)) {
-            androidx.compose.animation.Crossfade(tab, label = "页面切换") { page ->
-                when (page) {
-                    0 -> Timeline(state, vm, review)
-                    1 -> Briefing(vm)
-                    2 -> VaultSettings()
-                    3 -> Models(state, vm)
-                    else -> diagnostics { confirm = true }
+        ) { padding ->
+            Row(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
+                if (wide) {
+                    NavigationRail {
+                        navItems.forEachIndexed { i, item ->
+                            NavigationRailItem(
+                                selected = tab == i,
+                                onClick = { tab = i },
+                                icon = { Icon(item.second, null) },
+                                label = { Text(item.first) }
+                            )
+                        }
+                    }
+                }
+                Box(Modifier.weight(1f).fillMaxHeight()) {
+                    androidx.compose.animation.Crossfade(tab, label = "页面切换") { page ->
+                        when (page) {
+                            0 -> Timeline(state, vm, review)
+                            1 -> Briefing(vm)
+                            2 -> VaultSettings()
+                            3 -> Models(state, vm)
+                            else -> diagnostics { confirm = true }
+                        }
+                    }
                 }
             }
         }
@@ -90,65 +137,96 @@ internal fun MemoryScreen(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Timeline(state: TimelineState, vm: TimelineViewModel, review: () -> Unit) {
-    val gate = (androidx.activity.compose.LocalActivity.current as? MainActivity)?.gate
+    val gate = (LocalActivity.current as? MainActivity)?.gate
     val f = state.filters
     LaunchedEffect(Unit) { vm.refresh() }
     Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
         Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(stringResource(R.string.app_name), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
-                Text("回响时间线", style = MaterialTheme.typography.headlineMedium)
+                Text(stringResource(R.string.timeline_title), style = MaterialTheme.typography.headlineMedium)
             }
             SceneSettings()
             if (gate != null) {
                 IconButton({ gate.authenticate(true) }) {
-                    Icon(if (gate.enabled) Icons.Outlined.Lock else Icons.Outlined.LockOpen,
-                        if (gate.enabled) "关闭应用锁" else "开启应用锁")
+                    Icon(
+                        if (gate.enabled) Icons.Outlined.Lock else Icons.Outlined.LockOpen,
+                        if (gate.enabled) "关闭应用锁" else "开启应用锁"
+                    )
                 }
             }
             IconButton({ vm.refresh() }) { Icon(Icons.Outlined.Refresh, "刷新") }
             FilledTonalButton(review) { Text("SOS") }
         }
-        if (gate != null && gate.message.isNotEmpty()) Text(gate.message)
-        OutlinedTextField(f.term, { vm.filters(f.copy(term = it)) }, Modifier.fillMaxWidth(),
-            singleLine = true, placeholder = { Text("搜字听音") },
-            leadingIcon = { Icon(Icons.Outlined.Search, null) }, shape = MaterialTheme.shapes.large,
+        if (gate != null && gate.message.isNotEmpty()) Text(gate.message, color = MaterialTheme.colorScheme.error)
+        OutlinedTextField(
+            value = f.term,
+            onValueChange = { vm.filters(f.copy(term = it)) },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            placeholder = { Text(stringResource(R.string.search_placeholder)) },
+            leadingIcon = { Icon(Icons.Outlined.Search, null) },
+            shape = MaterialTheme.shapes.large,
             trailingIcon = {
-                if (f.term.isNotBlank()) IconButton({ vm.filters(f.copy(term = "")) }) { Icon(Icons.Outlined.Close, "清空") }
-            })
+                if (f.term.isNotBlank()) {
+                    IconButton({ vm.filters(f.copy(term = "")) }) { Icon(Icons.Outlined.Close, "清空") }
+                }
+            }
+        )
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(f == SearchFilters(), { vm.filters(SearchFilters()) }, { Text("全部") })
-            for (tag in listOf("amb", "call", "bt", "sos")) {
-                FilterChip(f.source == tag, { vm.filters(f.copy(source = tag.takeUnless { it == f.source })) },
-                    { Text(source(tag)) })
+            FilterChip(f.hybrid, { vm.filters(f.copy(hybrid = !f.hybrid)) }, { Text("语义关联") })
+            FilterChip(f.inspirationOnly, { vm.filters(f.copy(inspirationOnly = !f.inspirationOnly)) }, { Text("💡 灵感") })
+            for (tag in listOf("amb", "call", "voip", "bt", "sos")) {
+                FilterChip(
+                    selected = f.source == tag,
+                    onClick = { vm.filters(f.copy(source = tag.takeUnless { it == f.source })) },
+                    label = { Text(sourceDisplayLabel(tag)) }
+                )
             }
-            for ((tag, label) in listOf("HAPPY" to "开心", "SAD" to "悲伤", "ANGRY" to "生气", "NEUTRAL" to "平静")) {
-                FilterChip(f.emotion == tag, { vm.filters(f.copy(emotion = tag.takeUnless { it == f.emotion })) },
-                    { Text(label) })
+            for ((tag, label) in listOf("ANGRY" to "🔥 冲突", "HAPPY" to "开心", "SAD" to "悲伤", "NEUTRAL" to "平静")) {
+                FilterChip(
+                    selected = f.emotion == tag,
+                    onClick = { vm.filters(f.copy(emotion = tag.takeUnless { it == f.emotion })) },
+                    label = { Text(label) }
+                )
             }
-            FilterChip(f.hybrid, { vm.filters(f.copy(hybrid = !f.hybrid)) }, { Text("无筛选时关联检索") })
             for (name in state.speakers) {
-                FilterChip(f.speaker == name, { vm.filters(f.copy(speaker = name.takeUnless { it == f.speaker })) },
-                    { Text(name) })
+                FilterChip(
+                    selected = f.speaker == name,
+                    onClick = { vm.filters(f.copy(speaker = name.takeUnless { it == f.speaker })) },
+                    label = { Text(name) }
+                )
             }
             for ((index, cell) in state.cells.withIndex()) {
-                FilterChip(f.cell == cell, { vm.filters(f.copy(cell = cell.takeUnless { it == f.cell })) },
-                    { Text("区域 ${index + 1}") })
+                FilterChip(
+                    selected = f.cell == cell,
+                    onClick = { vm.filters(f.copy(cell = cell.takeUnless { it == f.cell })) },
+                    label = { Text("声纹地图 · 区域 ${index + 1}") }
+                )
             }
             for (anchor in state.anchors) {
-                FilterChip(f.anchor == anchor, { vm.filters(f.copy(anchor = anchor.takeUnless { it == f.anchor })) },
-                    { Text(anchor) })
+                FilterChip(
+                    selected = f.anchor == anchor,
+                    onClick = { vm.filters(f.copy(anchor = anchor.takeUnless { it == f.anchor })) },
+                    label = { Text(anchor) }
+                )
             }
         }
-        if (state.status.startsWith("暂时")) Text(state.status, style = MaterialTheme.typography.bodySmall)
+        if (state.status.startsWith("暂时")) {
+            Text(state.status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        }
         androidx.compose.material3.pulltorefresh.PullToRefreshBox(state.refreshing, vm::refresh) {
             if (state.hits.isEmpty()) {
                 Column(Modifier.fillMaxSize(), Arrangement.Center, Alignment.CenterHorizontally) {
                     Icon(Icons.Outlined.GraphicEq, null, Modifier.size(58.dp), tint = MaterialTheme.colorScheme.primary)
                     Spacer(Modifier.height(12.dp))
                     Text(if (f == SearchFilters()) "还没有录音" else "没有匹配的片段", style = MaterialTheme.typography.titleLarge)
-                    Text(if (f == SearchFilters()) "可在控制台查看采集状态和权限" else "试试更短的词，或清除筛选条件",
-                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        if (f == SearchFilters()) "可在控制台查看采集状态和权限" else "试试更短的词，或清除筛选条件",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
             LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -156,23 +234,76 @@ private fun Timeline(state: TimelineState, vm: TimelineViewModel, review: () -> 
                     state.hits,
                     key = { index, (row, _, offset) -> "${row.segmentUuid}:$offset:$index" }
                 ) { _, (row, text, offset) ->
+                    val hasConflict = row.segmentUuid in state.conflicts
+                    val isInspiration = row.flags and SegmentRecord.FLAG_INSPIRATION != 0
                     Card(onClick = { vm.open(row, offset) }, modifier = Modifier.fillMaxWidth()) {
                         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(date.format(Instant.ofEpochMilli(row.startEpochMs)) + "  ·  " + source(row.sourceType),
-                                    style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                                Text(text.ifBlank { if (row.asrStatus == 0) "等待离线转写" else "暂无文字" },
-                                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        date.format(Instant.ofEpochMilli(row.startEpochMs)) + "  ·  " + sourceDisplayLabel(row.sourceType),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    if (hasConflict) Text("🔥", style = MaterialTheme.typography.labelLarge)
+                                    if (isInspiration) {
+                                        Surface(
+                                            shape = MaterialTheme.shapes.small,
+                                            color = MaterialTheme.colorScheme.tertiaryContainer
+                                        ) {
+                                            Text(
+                                                "💡 灵感",
+                                                Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onTertiaryContainer
+                                            )
+                                        }
+                                    }
+                                }
+                                Text(
+                                    text.ifBlank { if (row.asrStatus == 0) "等待离线转写" else "暂无文字" },
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                                 Text(time(offset) + " / " + time(row.durationMs), style = MaterialTheme.typography.bodySmall)
                             }
                             if (row.coldArchiveKey != null) Icon(Icons.Outlined.CloudDone, "有冷备索引")
-                            if (row.flags and SegmentRecord.FLAG_INSPIRATION != 0) Text("灵感")
-                            if (row.flags and 2 != 0) Icon(Icons.Outlined.Star, "已收藏")
+                            if (row.flags and SegmentRecord.FLAG_PINNED != 0) Icon(Icons.Outlined.Star, "已收藏")
                             Icon(Icons.Outlined.PlayCircle, "播放", Modifier.size(36.dp))
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun WaveformBar(seed: String, progress: Float, modifier: Modifier = Modifier) {
+    val activeColor = MaterialTheme.colorScheme.primary
+    val inactiveColor = MaterialTheme.colorScheme.surfaceContainerHighest
+    val bars = remember(seed) {
+        val h = seed.hashCode()
+        FloatArray(48) { i ->
+            val v = abs((h * 31 + i * 97) % 100) / 100f
+            0.22f + v * 0.78f
+        }
+    }
+    Canvas(modifier.fillMaxWidth().height(34.dp)) {
+        val step = size.width / bars.size
+        val barWidth = (step * 0.58f).coerceAtLeast(2f)
+        val clamped = progress.coerceIn(0f, 1f)
+        for (i in bars.indices) {
+            val h = size.height * bars[i]
+            val top = (size.height - h) / 2f
+            val x = i * step + (step - barWidth) / 2f
+            val color = if (i.toFloat() / bars.size <= clamped) activeColor else inactiveColor
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(x, top),
+                size = Size(barWidth, h),
+                cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
+            )
         }
     }
 }
@@ -185,8 +316,8 @@ private fun Conversation(state: TimelineState, row: SegmentRecord, vm: TimelineV
         Column(Modifier.systemBarsPadding().padding(16.dp)) {
             Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(vm::back) { Text("返回") }
-                Text(source(row.sourceType), Modifier.padding(horizontal = 6.dp), style = MaterialTheme.typography.titleLarge)
-                TextButton(vm::pin) { Text(if (row.flags and 2 != 0) "取消收藏" else "收藏") }
+                Text(sourceDisplayLabel(row.sourceType), Modifier.padding(horizontal = 6.dp), style = MaterialTheme.typography.titleLarge)
+                TextButton(vm::pin) { Text(if (row.flags and SegmentRecord.FLAG_PINNED != 0) "取消收藏" else "收藏") }
                 TextButton(shred) { Text("删除近 15 分钟") }
             }
             Text(date.format(Instant.ofEpochMilli(row.startEpochMs)), style = MaterialTheme.typography.labelLarge)
@@ -199,7 +330,9 @@ private fun Conversation(state: TimelineState, row: SegmentRecord, vm: TimelineV
                 if (show) {
                     var name by remember { mutableStateOf("") }
                     var self by remember { mutableStateOf(false) }
-                    AlertDialog(onDismissRequest = { show = false }, title = { Text("确认已获得本人授权") },
+                    AlertDialog(
+                        onDismissRequest = { show = false },
+                        title = { Text("确认已获得本人授权") },
                         text = {
                             Column {
                                 Text("请确保开头 4 秒只有该人说话。夜间使用 CAM++ 处理，同名声纹将合并。")
@@ -209,35 +342,109 @@ private fun Conversation(state: TimelineState, row: SegmentRecord, vm: TimelineV
                                     Text("这是我的声音")
                                 }
                             }
-                        }, confirmButton = {
+                        },
+                        confirmButton = {
                             TextButton({ vm.enroll(name, self); show = false }, enabled = name.isNotBlank()) {
                                 Text("已获授权，登记")
                             }
-                        }, dismissButton = { TextButton({ show = false }) { Text("取消") } })
+                        },
+                        dismissButton = { TextButton({ show = false }) { Text("取消") } }
+                    )
                 }
             }
-            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp),
-                contentPadding = PaddingValues(vertical = 18.dp)) {
+            LazyColumn(
+                Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(vertical = 18.dp)
+            ) {
                 if (state.turns.isEmpty()) item { Text("暂无转写，可以直接收听。") }
                 items(state.turns, key = { it.index }) { turn ->
                     val active = position in turn.startMs until turn.endMs
                     val right = selfBubble(turn.speaker)
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = if (right) Arrangement.End else Arrangement.Start) {
-                        Surface(onClick = { vm.seekTo(turn.startMs) }, modifier = Modifier.fillMaxWidth(.87f),
-                            shape = MaterialTheme.shapes.large, color = if (active) MaterialTheme.colorScheme.primaryContainer
-                                else MaterialTheme.colorScheme.surfaceContainerHigh) {
+                    val speakerLabel = turn.speaker?.takeIf { it.isNotBlank() } ?: "未识别"
+                    val avatarChar = speakerLabel.removePrefix("本人 · ").firstOrNull()?.uppercaseChar()?.toString() ?: "?"
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = if (right) Arrangement.End else Arrangement.Start,
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        if (!right) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(avatarChar, style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        Surface(
+                            onClick = { vm.seekTo(turn.startMs) },
+                            modifier = Modifier.fillMaxWidth(.82f),
+                            shape = MaterialTheme.shapes.large,
+                            color = when {
+                                active -> MaterialTheme.colorScheme.primaryContainer
+                                right -> MaterialTheme.colorScheme.secondaryContainer
+                                else -> MaterialTheme.colorScheme.surfaceContainerHigh
+                            }
+                        ) {
                             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(listOfNotNull(time(turn.startMs), turn.speaker ?: "未识别", turn.emotion, turn.events).filter { it.isNotBlank() }
-                                    .joinToString(" · "), style = MaterialTheme.typography.labelMedium)
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("${time(turn.startMs)} · $speakerLabel", style = MaterialTheme.typography.labelMedium)
+                                    val mood = emotionDisplayLabel(turn.emotion)
+                                    if (mood.isNotEmpty()) {
+                                        Surface(
+                                            shape = MaterialTheme.shapes.small,
+                                            color = if (turn.emotion == "ANGRY") MaterialTheme.colorScheme.errorContainer
+                                                else MaterialTheme.colorScheme.surfaceContainerHighest
+                                        ) {
+                                            Text(
+                                                if (turn.emotion == "ANGRY") "🔥 $mood" else mood,
+                                                Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                style = MaterialTheme.typography.labelSmall
+                                            )
+                                        }
+                                    }
+                                    if (!turn.events.isNullOrBlank()) {
+                                        Surface(
+                                            shape = MaterialTheme.shapes.small,
+                                            color = MaterialTheme.colorScheme.tertiaryContainer
+                                        ) {
+                                            Text(
+                                                turn.events,
+                                                Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                style = MaterialTheme.typography.labelSmall
+                                            )
+                                        }
+                                    }
+                                }
                                 Text(turn.text)
+                            }
+                        }
+                        if (right) {
+                            Spacer(Modifier.width(8.dp))
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(avatarChar, style = MaterialTheme.typography.labelMedium)
+                                }
                             }
                         }
                     }
                 }
             }
-            if (row.coldArchiveKey != null && !state.playing) RecoveryButton(vm)
-            if (state.status.isNotBlank()) Text(state.status)
+            if (state.selectedNeedsColdUnlock && !state.playing) RecoveryButton(vm)
+            if (state.status.isNotBlank()) Text(state.status, style = MaterialTheme.typography.bodySmall)
             val maxDuration = row.durationMs.coerceAtLeast(1L)
+            WaveformBar(row.segmentUuid, position.toFloat() / maxDuration.toFloat())
             Slider(
                 value = position.coerceIn(0L, maxDuration).toFloat(),
                 onValueChange = { dragging = it },
@@ -259,19 +466,31 @@ private fun Conversation(state: TimelineState, row: SegmentRecord, vm: TimelineV
 @Composable
 private fun Models(state: TimelineState, vm: TimelineViewModel) {
     val context = LocalContext.current
+    val gate = (LocalActivity.current as? MainActivity)?.gate
+    var customPhrase by remember { mutableStateOf("") }
     LaunchedEffect(Unit) { vm.models() }
     LazyColumn(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
-            Text("离线模型", Modifier.padding(top = 18.dp), style = MaterialTheme.typography.headlineMedium)
+            Text(stringResource(R.string.models_title), Modifier.padding(top = 18.dp), style = MaterialTheme.typography.headlineMedium)
             Text("从官方来源下载后导入文件。校验通过才会替换旧版本。自动转写仅在充电、熄屏空闲和非计费 Wi-Fi 下运行。")
         }
-        if (ModelManager.kws.all { state.models[it.name] == true } &&
-            state.models[ModelManager.ced.name] == true && state.models[ModelManager.labels.name] == true
-        ) item {
-            Text("夜间识别灵感关键词，匹配后收藏原片段")
-            Row(Modifier.horizontalScroll(rememberScrollState())) {
-                for (word in listOf("", "小爱同学", "你好问问", "小艺小艺", "小米小米")) {
-                    TextButton({ vm.keyword(word) }) { Text(word.ifEmpty { "关闭" }) }
+        if (ModelManager.kws.all { state.models[it.name] == true }) item {
+            Panel("灵感胶囊唤醒词（离线 KWS）") {
+                Text("启用后在实时录音与夜间批处理中自动为命中片段打标 💡灵感 并收藏。")
+                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    for (word in listOf("", "小爱同学", "你好问问", "小艺小艺", "小米小米")) {
+                        TextButton({ vm.keyword(word) }) { Text(word.ifEmpty { "关闭" }) }
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = customPhrase,
+                        onValueChange = { customPhrase = it.take(24) },
+                        label = { Text("自定义唤醒词") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    FilledTonalButton({ vm.keyword(customPhrase) }, enabled = customPhrase.isNotBlank()) { Text("保存") }
                 }
             }
         }
@@ -306,7 +525,10 @@ private fun Models(state: TimelineState, vm: TimelineViewModel) {
                             }
                             runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
                         }) { Text("官方源") }
-                        TextButton({ picker.launch(arrayOf("*/*")) }) { Text("导入") }
+                        TextButton({
+                            gate?.suppressNextStopLock()
+                            picker.launch(arrayOf("*/*"))
+                        }) { Text("导入") }
                         TextButton({ vm.models(asset, delete = true) }) { Text("删除") }
                     }
                 }

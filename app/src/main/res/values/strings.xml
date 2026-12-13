@@ -14,6 +14,7 @@
     <string name="boot_prompt_text">点按以在重启后恢复环境录音</string>
     <string name="guardian_notification_title">录音守护已开启</string>
     <string name="guardian_notification_text">环境录音跟随当前音源</string>
+    <string name="guardian_notification_shred">删除近 15 分钟</string>
     <string name="call_recording_notification">正在录制蜂窝通话</string>
     <string name="disguise_app_name">系统诊断</string>
     <string name="app_lock_title">应用已锁定</string>
@@ -21,4 +22,9 @@
     <string name="app_lock_pin_label">访问口令</string>
     <string name="app_lock_pin_submit">验证口令</string>
     <string name="decoy_empty_message">当前无本地诊断记录</string>
+    <string name="timeline_title">回响时间线</string>
+    <string name="search_placeholder">搜字听音 / 语义检索</string>
+    <string name="briefing_title">回顾与健康雷达</string>
+    <string name="vault_title">保险库与安全</string>
+    <string name="models_title">离线模型管理</string>
 </resources>

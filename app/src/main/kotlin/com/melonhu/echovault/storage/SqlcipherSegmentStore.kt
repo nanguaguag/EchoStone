@@ -305,9 +305,14 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
         ).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
     }
 
+    fun conflictUuids(): Set<String> = readable().rawQuery(
+        "SELECT DISTINCT segment_uuid FROM transcript_segments WHERE emotion_tag='ANGRY' LIMIT 200",
+        emptyArray<String>()
+    ).use { c -> buildSet { while (c.moveToNext()) add(c.getString(0)) } }
+
     fun timeline(
         term: String, source: String?, emotion: String?, anchor: String?,
-        speaker: String? = null, cell: String? = null
+        speaker: String? = null, cell: String? = null, inspirationOnly: Boolean = false
     ): List<Triple<SegmentRecord, String, Long>> {
         val args = mutableListOf<String>()
         val fts = term.codePointCount(0, term.length) >= 3
@@ -320,6 +325,9 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
             }
             if (fts) append("JOIN transcript_fts ON transcript_fts.rowid=t.id ")
             append("WHERE a.storage_tier='CE_HOT' AND (a.flags & 4)=0 ")
+            if (inspirationOnly) {
+                append("AND (a.flags & ${SegmentRecord.FLAG_INSPIRATION})!=0 ")
+            }
             if (term.isNotBlank()) {
                 append(if (fts) "AND transcript_fts MATCH ? " else "AND instr(lower(t.text),lower(?))>0 ")
                 args.add(if (fts) TranscriptStore.quotePhrase(term) else term)

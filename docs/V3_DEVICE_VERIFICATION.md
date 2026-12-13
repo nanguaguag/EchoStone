@@ -1,58 +1,46 @@
 # V3 验收记录与设备检查
 
-本轮仅执行主机校验。测试身份固定为 EchoDebug（com.melonhu.echodebug）。
+本轮仅执行主机校验。测试身份固定为 EchoDebug（`com.melonhu.echodebug`）。
 未连接设备，未安装软件，未启动录音服务。浸泡机不用于以下功能测试。
 
 ## 主机
 
 使用 JDK 21。逐单构建命令、计时、单测数量和包体积见 [PROGRESS.md](PROGRESS.md)。
-在根目录运行以下命令。
+在根目录运行以下命令：
 
 ```bash
 bash -n scripts/verify_v3_device.sh
 bash scripts/verify_v3_device.sh
 ```
 
-默认路径不调用 ADB。脚本检查配置，再审计两份本地 APK。检查项包括包名、签名、
-进程、非导出控制面和推理服务、模型文件后缀、每包严格小于 20,000,000 字节、
-ZIP 对齐、全部 ELF LOAD 为 0x4000、必需的检索及生成库、dexdump 的 Hook 类和系统回调。
-VoipAudioHook 是停用的占位类，类保留无法证明联调成功。
-静态审计无法证明运行时没有隐私泄漏。
+默认路径不调用 ADB。脚本检查 `gradle.properties` 中的 EchoDebug 身份，审计两份本地分包 APK，
+并验证 PC 端 `scripts/read_cold_archive.mjs --public` 派生向量。检查项包括包名、签名、三进程边界、
+非导出控制面和推理服务、零内置模型文件、每包严格小于 `20,000,000` 字节、16KB ZIP 对齐、
+全部 8 个 ELF `LOAD` 为 `0x4000`、以及 `dexdump` 同时保留 `SystemServerHook` 与 `VoipAudioHook` 的
+`beforeHookedMethod` / `afterHookedMethod` 回调。
 
-PC 恢复使用项目的 EVCOLD01 读取器。它不兼容标准 age CLI。仅对合成样本进行验证，
-用独立可信的归档摘要确认对象身份。向标准输入提供测试恢复词和可选第二行口令，
-不要将秘密放在命令参数、终端历史或日志中。标准输出应直接流向哈希计算，
-与原始合成音频的摘要对照。口令模式需要支持 crypto.argon2Sync 的 Node 版本。
+PC 恢复使用项目的 `EVCOLD01` 读取器（向标准输入提供 24 词及可选第二行口令，避免密码进入命令参数/历史）：
 
 ```bash
 set -o pipefail
 node scripts/read_cold_archive.mjs "$archive" "$uuid" <&3 | shasum -a 256
 ```
 
-文件描述符 3 应由测试夹具提供。篡改密文或恢复词后必须失败。
+## 独立测试机 · `PENDING_DEVICE` / `PENDING_PRIV_DEVICE`
 
-## 独立测试机 · PENDING_DEVICE
-
-仅对已授权、已安装 EchoDebug 的独立测试机，可使用以下只读命令检查静止状态。
+仅对已授权、已安装 EchoDebug 的独立测试机，可使用以下只读命令检查静止或运行快照（严禁在浸泡机运行）：
 
 ```bash
 bash scripts/verify_v3_device.sh --inspect-idle "$serial"
+bash scripts/verify_v3_device.sh --inspect-device "$serial"
 ```
 
-该路径只查指定包的安装路径及主进程、守护进程、推理进程 PID。发现进程时返回失败。
-不启动界面，不停止进程，不申请授权，不做全设备日志采集。非录音测试前确认守护关闭，
-结束后在系统应用信息中停止 EchoDebug，再检查静止状态。不要在浸泡机启动界面，
-已有的开关状态可能让应用在回到前台时恢复采集。
-
-| 场景 | 独立设备通过条件 |
-| --- | --- |
-| 数据迁移和隐私 | 合成旧库升级至 v9，删除来源同步清理转写、向量与日报。检查测试包私有缓存及仅限测试 UID 的日志，除已明确导出的文件外，无明文临时音频、转写、查询词、号码、密钥或凭据。只记录命中计数。 |
-| 冷备 | 使用一次性 WebDAV 或 S3 测试桶。验证断网保留热数据，上传验证通过后才允许回收。拖动远端录音仅请求必要密文范围，206 边界正确，篡改块不能播放。 |
-| 安全 | 验证生物识别取消、硬件密钥失效与手动恢复。使用自有测试时间戳响应，错误签名、证书、请求或随机数必须拒绝。验证系统文件选择器与应用锁往返。 |
-| 蓝牙与字幕 | 专用录音机上取得同意后验证实际路由、断连回退、隐私场景暂停、课堂前台主动启动及失焦释放。禁止在浸泡机运行。 |
-| 夜间推理 | 用外置校验模型及合成语料，记录 CAM++、CED、KWS、BGE、3B 各自峰值 PSS、耗时和进程退出情况。3B 需 8 GB 级设备，空闲、解锁、非过热、充电、熄屏和非计费 Wi-Fi 同时成立。亮屏、拔电及内存压力下验证中止，检查无 LMK。 |
-| 检索与界面 | 记录 1 万条 SQLCipher 混合检索 P95，目标小于 150 ms。检查本人气泡、精确跳转、区域筛选、待办导出、深色模式、大字号以及主线程磁盘读写。 |
-| 特权集成 | PENDING_PRIV_DEVICE。仅独立设备验证已有系统心跳、授权、进程隔离和通话期间的录音退避。未实现第三方通话拦截或音频接收端，无对应通过结论。 |
-
-未提供伪装、隐蔽清除、实时常驻唤醒、校准声压测量、临床事件判定、自动课后笔记或
-沟通教练。声音趋势仅汇总模型输出。待办勾选仅在当前页面有效，可显式导出。
+| 场景 | 状态 | 独立设备通过条件 |
+| --- | --- | --- |
+| 数据迁移与隐私 | `PENDING_DEVICE` | 合成旧库升级至 `v10`（含 `bruxism`、`digest_action_items`、`communication_coach_metrics`、`classroom_notes`），删除来源级联清理；检查测试包私有目录与 UID 日志无明文音频/密钥/凭据/转写泄露。 |
+| 冷备与 Range 点播 | `PENDING_DEVICE` | 一次性 S3/WebDAV 测试桶验证断网保留热数据、上传校验后回收、HTTP 206 范围播放、篡改拒播与生物识别托管 (`ColdKeyCustody`)。 |
+| 物理防护与时间戳 | `PENDING_DEVICE` | 验证 `androidx.biometric` + PIN 应用锁（不打断 SAF 选文件）、`LauncherDisguiseAlias` 图标切换、胁迫口令全量清除并进入空白页、在线/离线 RFC 3161 TSA 验签与导出。 |
+| 蓝牙、场景与实时 KWS | `PENDING_DEVICE` | 专用录音机验证 BT SCO/BLE 路由及断连回退、隐私 Wi-Fi 静音、场景热更新不丢失 RAM 回溯、实时 KWS 唤醒打标 `💡灵感` 与近 15 分钟粉碎重置。 |
+| 夜间 AI 与 3B LLM | `PENDING_DEVICE` | 8GB+ 设备外置校验模型验证 `CAM++`、`CED`、`BGE`、`Qwen2.5-3B` 峰值 PSS（无 LMK）、充电熄屏 Wi-Fi 门控、亮屏/拔电中止、缓存模型复用、沟通教练与前台课堂字幕/提纲生成。 |
+| 混合检索与 M3 UI | `PENDING_DEVICE` | 1 万条 SQLCipher 混合检索 P95 `< 150 ms`（含前台 `embedQuery`）、真声纹头像气泡、波形拖动、冲突雷达、持久化待办 `.md`/`.ics` 导出、`>85 dB` 噪声剂量计与 MIUI 保活体检。 |
+| 特权集成与 VoIP | `PENDING_PRIV_DEVICE` | 独立特权机验证 `SystemServerHook` 心跳、蜂窝 `InCallService`、白名单 `VoipAudioHook` + `IVoipStreamSink` UID 校验管道与 `VOIP_BYPASS` 仲裁。 |

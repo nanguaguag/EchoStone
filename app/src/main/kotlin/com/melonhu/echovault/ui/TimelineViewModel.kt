@@ -19,19 +19,22 @@ import java.io.File
 
 internal data class SearchFilters(
     val term: String = "", val source: String? = null, val emotion: String? = null, val anchor: String? = null,
-    val speaker: String? = null, val cell: String? = null, val hybrid: Boolean = true
+    val speaker: String? = null, val cell: String? = null, val hybrid: Boolean = true,
+    val inspirationOnly: Boolean = false
 ) {
-    val related get() = term.isNotBlank() && this == SearchFilters(term = term)
+    val related get() = term.isNotBlank() && hybrid && this == SearchFilters(term = term)
 }
 
 internal data class TimelineState(
     val filters: SearchFilters = SearchFilters(),
     val hits: List<Triple<SegmentRecord, String, Long>> = emptyList(),
+    val conflicts: Set<String> = emptySet(),
     val speakers: List<String> = emptyList(),
     val cells: List<String> = emptyList(),
     val refreshing: Boolean = false,
     val anchors: List<String> = emptyList(),
     val selected: SegmentRecord? = null,
+    val selectedNeedsColdUnlock: Boolean = false,
     val turns: List<Utterance> = emptyList(),
     val playing: Boolean = false,
     val positionMs: Long = 0,
@@ -41,7 +44,9 @@ internal data class TimelineState(
     fun withFlags(id: Long, flags: Int) =
         if (selected?.id == id) copy(selected = selected.copy(flags = flags)) else this
 
-    fun clearedSelection() = copy(selected = null, turns = emptyList(), positionMs = 0, playing = false)
+    fun clearedSelection() = copy(
+        selected = null, selectedNeedsColdUnlock = false, turns = emptyList(), positionMs = 0, playing = false
+    )
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -68,7 +73,9 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
         try {
             val start = VerificationMetrics.now()
             val term = filter.term.trim()
-            val lexical = store.timeline(term, filter.source, filter.emotion, filter.anchor, filter.speaker, filter.cell)
+            val lexical = store.timeline(
+                term, filter.source, filter.emotion, filter.anchor, filter.speaker, filter.cell, filter.inspirationOnly
+            )
             val results = if (filter.related) {
                 val models = ModelManager(storage)
                 val query = if (models.installed(ModelManager.bge) && models.installed(ModelManager.vocab)) {
@@ -86,10 +93,14 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
             val anchors = store.anchors()
             val speakers = store.facets(true)
             val cells = store.facets(false)
+            val conflicts = store.conflictUuids()
             mutable.update {
                 if (it.filters == filter) {
                     val clearedStatus = if (it.status == "暂时无法读取加密索引") "" else it.status
-                    it.copy(hits = results, anchors = anchors, speakers = speakers, cells = cells, status = clearedStatus)
+                    it.copy(
+                        hits = results, conflicts = conflicts, anchors = anchors,
+                        speakers = speakers, cells = cells, status = clearedStatus
+                    )
                 } else it
             }
         } catch (cancel: CancellationException) {
@@ -117,11 +128,16 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
     fun open(row: SegmentRecord, offset: Long) {
         detail?.cancel()
         pause()
-        mutable.update { it.copy(selected = row, positionMs = offset, turns = emptyList(), status = "") }
+        mutable.update {
+            it.copy(selected = row, selectedNeedsColdUnlock = false, positionMs = offset, turns = emptyList(), status = "")
+        }
         detail = viewModelScope.launch(Dispatchers.IO) {
             val turns = runCatching { store.transcripts.utterancesForSegment(row.segmentUuid) }.getOrDefault(emptyList())
+            val needsCold = !File(storage.ceAudioRoot(), row.relativePath).exists() && row.coldArchiveKey != null
             ensureActive()
-            mutable.update { if (it.selected?.id == row.id) it.copy(turns = turns) else it }
+            mutable.update {
+                if (it.selected?.id == row.id) it.copy(turns = turns, selectedNeedsColdUnlock = needsCold) else it
+            }
         }
         seekTo(offset)
     }

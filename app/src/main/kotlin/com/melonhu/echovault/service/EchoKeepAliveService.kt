@@ -281,7 +281,7 @@ class EchoKeepAliveService : Service() {
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentTitle(getString(R.string.guardian_notification_title))
             .setContentText(getString(R.string.guardian_notification_text))
-            .addAction(0, "Delete last 15 min", PendingIntent.getBroadcast(
+            .addAction(0, getString(R.string.guardian_notification_shred), PendingIntent.getBroadcast(
                 this, 1, Intent(this, ShredReceiver::class.java),
                 PendingIntent.FLAG_IMMUTABLE
             ))

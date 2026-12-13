@@ -41,7 +41,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-private val segmentDate = DateTimeFormatter.ofPattern("MMM d, HH:mm").withZone(ZoneId.systemDefault())
+private val segmentDate = DateTimeFormatter.ofPattern("MM 月 dd 日 HH:mm").withZone(ZoneId.systemDefault())
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -215,11 +215,7 @@ private fun StorageSummary(state: DiagnosticsUiState) {
 
 @Composable
 private fun SegmentCard(segment: SegmentRecord) {
-    val source = when (segment.sourceType) {
-        "amb" -> "环境音"
-        "call" -> "蜂窝通话"
-        else -> segment.sourceType
-    }
+    val source = sourceDisplayLabel(segment.sourceType)
     val time = segmentDate.format(Instant.ofEpochMilli(segment.startEpochMs))
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -240,9 +236,11 @@ private fun SegmentCard(segment: SegmentRecord) {
 
 @Composable
 private fun PrivilegeAudit(state: DiagnosticsUiState, requestPermissions: () -> Unit, usageAccess: () -> Unit) {
+    val context = LocalContext.current
+    val gate = (androidx.activity.compose.LocalActivity.current as? MainActivity)?.gate
     val privileges = state.privileges
-    DiagnosticCard("权限与后台运行") {
-        LabelValue("安装类型", if (privileges.systemInstall) "系统应用" else "普通应用")
+    DiagnosticCard("权限与 MIUI / HyperOS 保活体检") {
+        LabelValue("安装类型", if (privileges.systemInstall) "系统特权应用" else "普通应用")
         LabelValue("麦克风", grantLabel(privileges.recordAudioGranted))
         LabelValue("通话音频输出", grantLabel(privileges.captureAudioOutputGranted))
         LabelValue("通话控制", grantLabel(privileges.controlInCallGranted))
@@ -255,15 +253,28 @@ private fun PrivilegeAudit(state: DiagnosticsUiState, requestPermissions: () -> 
         })
         LabelValue("守护进程 PID", state.pid.takeIf { it > 0 }?.toString() ?: "未连接")
         LabelValue("环境麦克风", if (state.mic) "开启" else "关闭")
-        LabelValue("休眠豁免", if (state.dozeExempt) "已授权" else "默认")
-        Text("小米系统请手动核对自启动和最近任务锁定。心跳仅代表连接状态，无法证明进程不会被回收。")
-        LabelValue("系统钩子", state.bridgeApiVersion?.let { "API $it" } ?: "等待心跳")
+        LabelValue("VoIP 音频接入", if (state.voipActive) "通话接入中" else "待机")
+        LabelValue("电池优化豁免", if (state.dozeExempt) "已豁免" else "受限（建议豁免）")
+        LabelValue("后台限制", if (state.backgroundRestricted) "已受限" else "正常")
+        LabelValue("守护进程历史退出", state.lastExitSummary)
+        LabelValue("LSPosed 系统钩子", state.bridgeApiVersion?.let { "API $it 已连接" } ?: "等待心跳")
+        Text(
+            "MIUI / HyperOS 建议在系统设置中开启「自启动」、关闭「省电策略」并在最近任务下拉锁定。",
+            style = MaterialTheme.typography.bodySmall
+        )
         if (!privileges.recordAudioGranted || !privileges.notificationsGranted) {
             TextButton(onClick = requestPermissions) { Text("申请运行权限") }
         }
         if (!privileges.usageAccessGranted) {
             TextButton(onClick = usageAccess) { Text("打开使用情况设置") }
         }
+        TextButton(onClick = {
+            gate?.suppressNextStopLock()
+            val intent = android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = android.net.Uri.fromParts("package", context.packageName, null)
+            }
+            runCatching { context.startActivity(intent) }
+        }) { Text("打开应用详情 / 省电与自启动设置") }
     }
 }
 
@@ -294,9 +305,9 @@ private fun grantLabel(granted: Boolean) = if (granted) "已授权" else "不可
 private fun durationLabel(milliseconds: Long): String {
     val seconds = milliseconds / 1000
     return when {
-        seconds >= 60 -> "${seconds / 60}m ${seconds % 60}s"
-        seconds > 0 -> "${seconds}s"
-        else -> "${milliseconds}ms"
+        seconds >= 60 -> "${seconds / 60} 分 ${seconds % 60} 秒"
+        seconds > 0 -> "${seconds} 秒"
+        else -> "${milliseconds} 毫秒"
     }
 }
 
@@ -313,6 +324,6 @@ private fun modeLabel(mode: CaptureSourceMode): String = when (mode) {
     CaptureSourceMode.AMBIENT_GUARDIAN -> "正在录制环境音"
     CaptureSourceMode.MEDIA_PLAYBACK_SUPPRESSED -> "外放期间已暂停"
     CaptureSourceMode.EXTERNAL_APP_BACKOFF -> "其他应用正在使用麦克风"
-    CaptureSourceMode.VOIP_BYPASS -> "网络通话期间暂停环境录音"
+    CaptureSourceMode.VOIP_BYPASS -> "VoIP 通话接入中（环境麦已退避）"
     CaptureSourceMode.CELLULAR_VOICE_CALL -> "蜂窝通话中"
 }

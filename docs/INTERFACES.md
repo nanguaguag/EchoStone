@@ -429,26 +429,34 @@ once and authenticate each requested block before decoding. Time seek still scan
 pages within that one segment. Timeline recovery and escrow methods accept one playback
 authorization and clear the temporary key on completion. Settings and prompts belong to V3-10.
 
-### V3-03 timestamp API
+### V3-03 timestamp API, App Lock, disguise & duress wipe
 
 SQLCipher v5 adds evidence_proofs with UUID cascade. sha256_hex stores SHA-256 of the
 sealed CE bytes. The RFC 3161 imprint is SHA-256 of the concatenated binary SHA-256
-digests of ciphertext and authenticated Ogg, in that order. prepare returns a DER
-TimeStampReq with random 160-bit nonce. accept requires the original request, response
-and pinned TSA leaf. Check granted status, nonce, algorithm, imprint, certificate
-validity at generation time, timestamping EKU and CMS signature. The caller is
-responsible for trusted certificate distribution and revocation policy.
+digests of ciphertext and authenticated Ogg, in that order. prepare saves and returns a DER
+TimeStampReq with random 160-bit nonce. accept (offline) and submitOnline (explicit user HTTPS
+POST) verify granted status, nonce, algorithm, imprint, certificate validity at generation time,
+timestamping EKU and CMS signature.
 
-Explicit export writes a ZIP containing record.opus.enc, record.tsq, record.tsr and
-audio.sha256 (hex) to the selected stream. It includes no audio keys. The API does not
-issue a timestamp or export automatically. A proof requires an external TSA response.
+Explicit export writes a ZIP containing record.opus.enc, optional record.opus (only on explicit
+user opt-in), record.tsq, record.tsr, audio.sha256, sealed.sha256, imprint.sha256 and manifest.txt.
+LauncherDisguiseManager toggles LauncherDefaultAlias vs LauncherDisguiseAlias (系统诊断).
+DuressWipeManager stores salted Argon2id normal/duress PIN hashes in de_files/config/pin.v1
+(zero plaintext PINs) and executes 3-process CE/DE key, DB, and audio teardown via
+IGuardianControl.stopAndWipeForDuress() before entering an empty decoy UI.
 
-### V3-04 restricted scope
+### V3-04 VoipAudioHook & IVoipStreamSink IPC
 
-VOIP_BYPASS is a legacy enum value for communication backoff only. No PCM or peer
-metadata crosses IPC. EchoBridgeProvider only brokers acquire_system_bridge to a
-nonnegative system app ID. acquire_voip_sink returns null even for the system UID.
-The R8-retained VoipAudioHook.init remains an inert compatibility method.
+IVoipStreamSink.aidl exposes isPackageEnabled, onVoipCallStateChanged, and acquireAudioPipe
+(returning a ParcelFileDescriptor pipe write-end, zero Unix sockets). EchoBridgeProvider.call
+("acquire_voip_sink") verifies caller UID via PackageManager.getPackagesForUid against
+SUPPORTED_VOIP_PACKAGES intersected with user-enabled DE voip_hooks prefs, re-verifying on every
+Binder transaction. VoipAudioHook (:xposed-module, kotlin-stdlib + annotations only) hooks
+AudioAttributes.Builder.setAllowedCapturePolicy, AudioTrack, and AudioRecord inside whitelisted
+packages using NonBlockingPcmRing drained on a background pipe worker. VoipCaptureReceiver in
+:guardian raises VOIP_BYPASS (priority #2, distinct from CommunicationBackoff's
+communicationModeActive -> EXTERNAL_APP_BACKOFF), uses linkToDeath cleanup, and streams PCM into
+NativeCaptureSink("voip").
 
 ### V3-05 scene rules
 
@@ -478,44 +486,38 @@ clusters. Only positive self matches appear on the right. Overlap, short turns a
 similar voices can lead to errors. The optional known-only filter drops unmatched
 windows before ASR. It cannot guarantee removal of overlapping voices or hot audio.
 
-### V3-07 acoustic events
+### V3-07 acoustic events & live KWS
 
-SQLCipher v7 health_events cascades from audio_segments. daily_health_metrics groups
-by original date bucket. One nightly invocation selects up to 32 recent pending rows.
-The child returns [snore, cough, sneeze, gap, flags]. A 5 s top-ten window with score
-at least 0.35 contributes an event on onset. Sleep gaps count 10–60 s between detected
-breathing/snoring windows within a segment. Gaps are classifier observations only.
-No apnea diagnosis, calibrated SPL measurement or direct grinding classifier. Unknown
-exposure is NULL. FLAG_INSPIRATION=32 and pin=2 commit with telemetry.
-
-The CED tiny 2024-04-19 int8 model and label CSV come from
-[Audio tagging](https://github.com/k2-fsa/sherpa-onnx/releases/tag/audio-tagging-models).
-Import model.int8.onnx into the ced.int8.onnx slot. Use the non-mobile 2024-01-01
-[WenetSpeech KWS](https://github.com/k2-fsa/sherpa-onnx/releases/tag/kws-models) epoch
-99 int8 files, keywords.txt and tokens.txt (kws.tokens.txt slot). All digests and sizes
-are pinned in ModelManager. Keyword selection affects future pending analysis only.
+SQLCipher v10 extends health_events with bruxism and updates daily_health_metrics to aggregate
+snore, cough, sneeze, gaps, bruxism, and exposure_ms. NightlyAiBatchWorker paginates pendingHealth,
+skips corrupt segments, and applies a 22:00–07:00 nocturnal fallback alongside FLAG_SLEEP.
+AudioHealthTagger estimates window SPL dB (94 dB nominal 0 dBFS reference) for >85 dB exposure_ms
+and returns a 7-element telemetry array [snore, cough, sneeze, gaps, bruxism, exposureMs, flags].
+Opt-in live KWS (KwsTriggerDetector + SherpaLiveKwsBackend) runs with a pre-allocated float scratch
+buffer on NativeCaptureSink PCM bursts (no second AudioRecord), resets on shred_recent/close, and
+sets FLAG_INSPIRATION|FLAG_PINNED on segment completion.
 
 ### V3-08
 
 Schema 8 utterance_vec stores 512 little-endian floats per transcript row with cascading
-delete. IAiInference.embed accepts up to 32 inputs of up to 2048 code units and returns
-flattened vectors in input order. Fuse up to 100 hits per list with RRF k=60.
-Sound map filters existing cell IDs by time and never requests location.
+delete. IAiInference.embed handles power-gated batching (up to 32 inputs); IAiInference.embedQuery
+handles foreground single-query interactive semantic search (UID + screen-on + thermal gated).
+Fuse up to 100 hits per list with RRF k=60. Sound map filters existing cell IDs by time.
 
 ### V3-09
 
-Schema 9 daily_digest(day,markdown) and digest_source(day,utterance) invalidate a whole
-day on source deletion. IAiInference.generate accepts <=2048 UTF-16 units, tokenizes
-<=1536 tokens and returns up to 512 generated tokens (16 KiB). Empty means failure.
-Action links are derived from source rows using echo://segment/{uuid}/{offsetMs}.
-caption receives 48000 mono 16 kHz floats. finishCaptions releases the recognizer.
+Schema v10 adds digest_action_items (persistent todos with cascade delete),
+communication_coach_metrics (filler count, speech rate CPM, interruptions, coaching note), and
+classroom_notes (persisted transcript, outline, quiz). IAiInference.generate (unattended: charging
++ screen-off + unlocked + unmetered Wi-Fi + >=7.5 GB RAM + !lowMemory) and generateForeground
+(explicit user classroom outline/quiz: interactive + non-severe thermal + >=7.5 GB RAM) share a
+session-cached llama.cpp model with repetition penalty, freed by finishGenerate()/onDestroy().
+Classroom mode yields :guardian mic via IGuardianControl.setClassroomMicActive(true/false).
 
 ### V3-10 UI
 
-Timeline filters bind speaker_label and cell_id as SQL arguments. Region numbers are
-positions in the current sorted facet list, not persistent place names. Additional
-filters disable related results to prevent broadening searches. Playback prompts for
-a new recovery operation after each remote seek. Recovery enrollment rechecks all
-24 words. Empty S3 region selects WebDAV. Saving the first destination fixes its base.
-Day review exports a Markdown snapshot with the current session's check marks.
-The evidence flow exchanges TSQ, a trusted X.509 leaf and TSR via the document picker.
+One adaptive Material 3 scaffold (NavigationBar on phone, NavigationRail on >=600dp) switches
+between timeline, briefing/health, vault/security, models, and console. Includes Conflict Radar,
+inspiration chips, voiceprint avatars, waveform bar, persisted todos with Markdown/ICS export,
+>85 dB dosimeter gauge, pure-Kotlin BIP-39 QR code, App Lock/Disguise/Duress/VoIP controls, and
+MIUI/HyperOS keep-alive & ApplicationExitInfo diagnostics.
