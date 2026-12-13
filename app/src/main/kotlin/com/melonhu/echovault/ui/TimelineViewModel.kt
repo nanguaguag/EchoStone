@@ -69,6 +69,11 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
 
     fun filters(value: SearchFilters) = mutable.update { it.copy(filters = value) }
 
+    suspend fun places(key: String, days: Int) = withContext(Dispatchers.IO) {
+        val until = System.currentTimeMillis() + 1
+        store.soundMap(key, until - days * 86400000L, until)
+    }
+
     private suspend fun load(filter: SearchFilters) {
         try {
             val start = VerificationMetrics.now()
@@ -92,7 +97,7 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
             }
             val anchors = store.anchors()
             val speakers = store.facets(true)
-            val cells = store.facets(false)
+            val cells = store.facets(false) + store.wifiPlaces()
             val conflicts = store.conflictUuids()
             mutable.update {
                 if (it.filters == filter) {

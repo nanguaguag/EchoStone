@@ -13,6 +13,11 @@ import java.nio.file.StandardCopyOption
 import java.io.File
 import java.nio.file.Files
 
+internal fun soundMapWhere(wifi: Boolean): String {
+    val column = if (wifi) "wifi_ssid" else "cell_id"
+    return "$column=? AND start_epoch_ms>=? AND start_epoch_ms<? AND (flags & 4)=0"
+}
+
 internal class SqlcipherSegmentStore(context: Context, private val storage: StorageTierManager) : SegmentStore {
     private val connection = lazy { open(context.applicationContext) }
     val transcripts by lazy { TranscriptStore(::readable) }
@@ -20,7 +25,7 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
     val digests by lazy { DigestStore(::readable) }
 
     fun soundMap(cell: String, fromMs: Long, untilMs: Long) = query(
-        "cell_id=? AND start_epoch_ms>=? AND start_epoch_ms<? AND (flags & 4)=0",
+        soundMapWhere(cell.startsWith("w")),
         arrayOf(cell, fromMs.toString(), untilMs.toString()), "start_epoch_ms DESC", "100"
     )
 
@@ -299,11 +304,17 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
 
     fun facets(speakers: Boolean): List<String> {
         val source = if (speakers) "speaker_label FROM transcript_segments WHERE speaker_label"
-            else "cell_id FROM audio_segments WHERE cell_id"
+            else "cell_id FROM audio_segments WHERE (flags & 4)=0 AND cell_id"
         return readable().rawQuery(
             "SELECT DISTINCT $source IS NOT NULL ORDER BY 1 LIMIT 24", emptyArray<String>()
         ).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
     }
+
+    fun wifiPlaces() = readable().rawQuery(
+        "SELECT DISTINCT wifi_ssid FROM audio_segments WHERE wifi_ssid IS NOT NULL " +
+            "AND (flags & 4)=0 ORDER BY 1 LIMIT 24",
+        emptyArray<String>()
+    ).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
 
     fun conflictUuids(): Set<String> = readable().rawQuery(
         "SELECT DISTINCT segment_uuid FROM transcript_segments WHERE emotion_tag='ANGRY' LIMIT 200",

@@ -198,13 +198,7 @@ private fun Timeline(state: TimelineState, vm: TimelineViewModel, review: () -> 
                     label = { Text(name) }
                 )
             }
-            for ((index, cell) in state.cells.withIndex()) {
-                FilterChip(
-                    selected = f.cell == cell,
-                    onClick = { vm.filters(f.copy(cell = cell.takeUnless { it == f.cell })) },
-                    label = { Text("声纹地图 · 区域 ${index + 1}") }
-                )
-            }
+            SoundMapScreen(state.cells, vm)
             for (anchor in state.anchors) {
                 FilterChip(
                     selected = f.anchor == anchor,

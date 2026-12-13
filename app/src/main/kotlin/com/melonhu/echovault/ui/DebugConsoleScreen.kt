@@ -272,8 +272,8 @@ private fun SegmentCard(segment: SegmentRecord) {
             segment.peerDisplayRedacted?.let { LabelValue("对方", it) }
             segment.foregroundAppPkg?.let { LabelValue("前台应用", it) }
             segment.btDeviceName?.let { LabelValue("蓝牙", it) }
-            segment.wifiSsid?.let { LabelValue("Wi-Fi", it) }
-            segment.cellId?.let { LabelValue("基站", it) }
+            if (segment.wifiSsid != null) LabelValue("Wi-Fi", "已分组")
+            if (segment.cellId != null) LabelValue("基站", "已分组")
         }
     }
 }

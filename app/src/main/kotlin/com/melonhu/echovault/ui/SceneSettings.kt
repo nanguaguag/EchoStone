@@ -1,6 +1,7 @@
 package com.melonhu.echovault.ui
 
 import android.Manifest
+import com.melonhu.echovault.audio.WeeklyClass
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
@@ -31,21 +32,40 @@ internal fun SceneSettings() {
     var privacy by remember { mutableStateOf("") }
     var classroom by remember { mutableStateOf("") }
     var accessory by remember { mutableStateOf("") }
+    var schedule by remember { mutableStateOf("") }
     var error by remember { mutableStateOf(false) }
     val grant = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
     LaunchedEffect(Unit) {
         rules = withContext(Dispatchers.IO) { runCatching { engine.load() }.getOrNull() }
+        schedule = rules?.classes.orEmpty().joinToString("\n")
         error = rules == null
     }
     val current = rules
     AlertDialog(onDismissRequest = { visible = false }, title = { Text("录音场景") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                if (error) Text("无法读写场景配置", color = MaterialTheme.colorScheme.error)
+                if (error) Text("请检查课表、位置授权和场景配置", color = MaterialTheme.colorScheme.error)
                 if (current != null) {
                     Option("优先使用蓝牙麦克风", current.bluetooth) { rules = current.copy(bluetooth = it) }
                     Option("会议与夜间自动调节", current.automatic) { rules = current.copy(automatic = it) }
                     Option("日常省电模式", current.economy) { rules = current.copy(economy = it) }
+                    Option("声音地图（隐身时停用）", current.mapEnabled) { rules = current.copy(mapEnabled = it) }
+                    Text("需在系统设置中始终允许精确位置。地图仅保存 Wi-Fi 与基站的加盐摘要。")
+                    Text("隐私区域按基站估算，可能延迟或漏判。无法识别时暂停环境录音。")
+                    TextButton({
+                        scope.launch {
+                            val cell = withContext(Dispatchers.IO) { runCatching { engine.currentCell() }.getOrNull() }
+                            error = cell == null
+                            if (cell != null) rules = rules?.let { it.copy(zones = it.zones + cell) }
+                        }
+                    }, enabled = current.zones.size < 32) { Text("将当前基站区域设为隐私区") }
+                    if (current.zones.isNotEmpty()) {
+                        TextButton({ rules = current.copy(zones = emptySet()) }) {
+                            Text("清除全部隐私区域（${current.zones.size}）")
+                        }
+                    }
+                    OutlinedTextField(schedule, { schedule = it }, label = { Text("每周课表 · 最多 32 行") },
+                        supportingText = { Text("周一到周日用 1–7，每行如 1 08:00-09:30") })
                     Text("名称只保存摘要，留空保留现有规则。设置隐私网络后，无法识别网络时也会暂停环境录音。")
                     OutlinedTextField(privacy, { privacy = it }, label = { Text("隐私 Wi-Fi") }, singleLine = true)
                     OutlinedTextField(classroom, { classroom = it }, label = { Text("课堂 Wi-Fi") }, singleLine = true)
@@ -69,6 +89,7 @@ internal fun SceneSettings() {
                             fun hash(value: String, previous: ByteArray?) =
                                 if (value.isBlank()) previous else engine.hash(value)
                             engine.save(current.copy(
+                                classes = schedule.lines().filter(String::isNotBlank).map(WeeklyClass::parse),
                                 privateWifi = hash(privacy, current.privateWifi),
                                 classroomWifi = hash(classroom, current.classroomWifi),
                                 classroomDevice = hash(accessory, current.classroomDevice)

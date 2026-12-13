@@ -78,7 +78,7 @@ internal class NativeCaptureSink private constructor(
         while (true) {
             val segment = NativeAudioEngine.nativePollCompletedSegment(handle) ?: return
             val extraFlags = kws?.consumeFlags() ?: 0
-            val stored = publisher.publish(segment, contextAnchors.snapshot(), peer, extraFlags)
+            val stored = publisher.publish(segment, contextAnchors.snapshot(publisher.tier), peer, extraFlags)
             EchoRuntimeCoordinator.recordEvent("Storage", if (stored) "Segment stored" else "Segment publication pending")
             Log.i("EchoVaultCapture", "Opus completed durationMs=${segment.durationMs} indexed=$stored")
         }

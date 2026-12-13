@@ -1,0 +1,58 @@
+package com.melonhu.echovault
+
+import com.melonhu.echovault.audio.*
+import com.melonhu.echovault.storage.soundMapWhere
+import java.time.LocalDateTime
+import org.junit.Assert.*
+import org.junit.Test
+
+class ContextAnchorAndSoundMapTest {
+    @Test fun privacy() {
+        val salt = ByteArray(32)
+        assertNull(placeKey(salt, "w", "\"<unknown ssid>\""))
+        val wifi = placeKey(salt, "w", "\"test place\"")
+        assertEquals(wifi, placeKey(salt, "w", " test place "))
+        assertNotEquals(wifi, placeKey(ByteArray(32) { 1 }, "w", "test place"))
+        val cell = cellArea("001", "02", 20, 256)
+        assertEquals(cell, cellArea("001", "02", 20, 511))
+        assertNull(cellArea("001", "02", Int.MAX_VALUE, 42))
+        assertFalse(placeKey(salt, "c", cell)!!.contains(cell!!))
+        assertEquals("CaptureContext(redacted)", CaptureContext("pkg", "bt", wifi, cell).toString())
+        for (i in 0..15) assertEquals(i == 15, maySample(i and 1 > 0, i and 2 > 0, i and 4 > 0, i and 8 > 0))
+    }
+
+    @Test fun scheduleAndPriority() {
+        val slot = WeeklyClass.parse("1 08:00-09:30")
+        val start = LocalDateTime.parse("2026-12-14T08:00")
+        assertTrue(slot.active(start))
+        assertFalse(slot.active(start.plusMinutes(90)))
+        assertFalse(slot.active(start.plusDays(1)))
+        assertTrue(runCatching { WeeklyClass.parse("1 08:60-11:00") }.isFailure)
+        fun scene(zone: Boolean, scheduled: Boolean, night: Boolean, economy: Boolean = true) =
+            SceneAutomationEngine.resolve(SceneRules(automatic = true, economy = economy),
+                null, null, false, night, night, 23, zone, scheduled)
+        assertTrue(scene(true, true, true).muted)
+        assertEquals(32000, scene(false, true, true).bitrate)
+        assertTrue(scene(false, false, true).sleep)
+        assertEquals(16000, scene(false, false, false).bitrate)
+        assertEquals(24000, scene(false, false, false, false).bitrate)
+    }
+
+    @Test fun halfOpenRange() {
+        for (wifi in listOf(false, true)) {
+            val predicate = soundMapWhere(wifi)
+                .replaceFirst("?", "'target'").replaceFirst("?", "10").replaceFirst("?", "20")
+            val sql = """
+                CREATE TABLE a(cell_id TEXT,wifi_ssid TEXT,start_epoch_ms INTEGER,flags INTEGER);
+                INSERT INTO a VALUES('target','other',10,0),('other','target',11,0),
+                  ('target','target',9,0),('target','target',20,0),('target','target',18,4);
+                SELECT start_epoch_ms FROM a WHERE $predicate;
+            """.trimIndent()
+            val proc = ProcessBuilder("python3", "-c",
+                "import sqlite3,sys; db=sqlite3.connect(':memory:'); a,b=sys.argv[1].split('SELECT'); " +
+                    "db.executescript(a); print(db.execute('SELECT'+b).fetchall())", sql).start()
+            assertEquals(if (wifi) "[(11,)]" else "[(10,)]", proc.inputStream.bufferedReader().readText().trim())
+            assertEquals(0, proc.waitFor())
+        }
+    }
+}

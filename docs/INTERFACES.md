@@ -512,10 +512,6 @@ Schema 8 utterance_vec stores 512 little-endian floats per transcript row with c
 delete. IAiInference.embed handles power-gated batching (up to 32 inputs); IAiInference.embedQuery
 handles foreground single-query interactive semantic search (UID + screen-on + thermal gated).
 Fuse up to 100 hits per list with RRF k=60. Sound map filters existing cell IDs by time.
-*(Note: in `v0.3.0-v3`, `ContextAnchorProvider.snapshot()` populates `foregroundAppPkg` and
-`btDeviceName`; salted `wifiSsid` and coarse `cellId` sampling plus the full Sound Map spatial UI
-and Exobrain multi-turn RAG Q&A are queued in Phase 4 `V4-01` & `V4-03`.)*
-
 ### V3-09
 
 Schema v10 adds digest_action_items (persistent todos with cascade delete),
@@ -533,3 +529,13 @@ between timeline, briefing/health, vault/security, models, and console. Includes
 inspiration chips, voiceprint avatars, waveform bar, persisted todos with Markdown/ICS export,
 >85 dB dosimeter gauge, pure-Kotlin BIP-39 QR code, App Lock/Disguise/Duress/VoIP controls, and
 MIUI/HyperOS keep-alive & ApplicationExitInfo diagnostics.
+
+### V4-01
+
+The existing DE scenes file accepts EOF after legacy fields or a map boolean, byte count
+and UTF cell keys, then byte count and UTF weekly slots (ISO weekday HH:mm-HH:mm, max 32 each).
+The 15 s scene monitor requires unlock, coarse, fine and background location. Map storage
+also requires explicit enablement and stealth off. Segment close accepts CE snapshots under 20 s.
+Keys are w/c plus the first 16 SHA-256 bytes in hex over install salt and kind-prefixed UTF-8
+SSID or MCC-MNC-area-(CID >> 8). SQL filters [from, until), excludes flag 4, newest 100.
+Map ranges are rolling 1, 7 or 30 days. Host tests exercise the predicate in SQLite.

@@ -24,6 +24,7 @@ internal class SegmentPublisher(
     @Volatile
     var sleep: Boolean = false
 ) {
+    val tier get() = paths.tier
     val captureDir = File(paths.audioOutputDir, ".capture-$sourceTag")
 
     fun relativeName(path: String): String {
@@ -76,8 +77,8 @@ internal class SegmentPublisher(
             peerDisplayRedacted = peer?.displayRedacted,
             foregroundAppPkg = anchors.foregroundAppPkg,
             btDeviceName = anchors.btDeviceName,
-            wifiSsid = anchors.wifiSsid,
-            cellId = anchors.cellId,
+            wifiSsid = if (ce) anchors.wifiSsid else null,
+            cellId = if (ce) anchors.cellId else null,
             flags = event.flags or extraFlags or (if (sleep) SegmentRecord.FLAG_SLEEP else 0)
         )
         return handleStorageFailures {

@@ -1,0 +1,77 @@
+package com.melonhu.echovault.audio
+
+import android.Manifest.permission.*
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.pm.PackageManager
+import android.net.wifi.WifiManager
+import android.os.SystemClock
+import android.os.UserManager
+import android.telephony.*
+import com.melonhu.echovault.core.sync.sha256
+
+internal class Place(val wifi: String? = null, val cell: String? = null)
+
+internal fun placeKey(salt: ByteArray, kind: String, raw: String?): String? {
+    val name = raw?.trim()?.removeSurrounding("\"")?.trim()
+    if (name.isNullOrEmpty() || name.equals("<unknown ssid>", true)) return null
+    return kind + sha256(salt + "$kind:$name".toByteArray()).take(16).joinToString("") { "%02x".format(it) }
+}
+
+internal fun cellArea(mcc: String?, mnc: String?, area: Int, id: Long): String? {
+    if (mcc == null || mnc == null || mcc.length != 3 || mnc.length !in 2..3 ||
+        !(mcc + mnc).all { it in '0'..'9' } || area !in 0..0xfffffe ||
+        id !in 0 until (1L shl 36) || id == Int.MAX_VALUE.toLong()
+    ) return null
+    return "$mcc-$mnc-$area-${id shr 8}"
+}
+
+internal fun maySample(unlocked: Boolean, coarse: Boolean, fine: Boolean, background: Boolean) =
+    unlocked && coarse && fine && background
+
+internal class PlaceSampler(private val context: Context) {
+    private var last = -10000L
+    private var cached = Place()
+    private fun granted(name: String) = context.checkSelfPermission(name) == PackageManager.PERMISSION_GRANTED
+
+    fun allowed() = maySample(
+        context.getSystemService(UserManager::class.java)?.isUserUnlocked == true,
+        granted(ACCESS_COARSE_LOCATION), granted(ACCESS_FINE_LOCATION), granted(ACCESS_BACKGROUND_LOCATION)
+    )
+
+    @SuppressLint("MissingPermission")
+    @Suppress("DEPRECATION")
+    fun read(salt: ByteArray): Place {
+        if (!allowed()) {
+            cached = Place()
+            return cached
+        }
+        val now = SystemClock.elapsedRealtime()
+        if (now - last < 10000) return cached
+        last = now
+        val wifi = runCatching {
+            context.applicationContext.getSystemService(WifiManager::class.java)?.connectionInfo?.ssid
+        }.getOrNull()
+        val cell = runCatching {
+            context.getSystemService(TelephonyManager::class.java)?.allCellInfo.orEmpty()
+                .filter { it.isRegistered }.mapNotNull {
+                    val identity = when (it) {
+                        is CellInfoLte -> it.cellIdentity
+                        is CellInfoNr -> it.cellIdentity
+                        is CellInfoGsm -> it.cellIdentity
+                        is CellInfoWcdma -> it.cellIdentity
+                        else -> null
+                    }
+                    when (val c = identity) {
+                        is CellIdentityLte -> cellArea(c.mccString, c.mncString, c.tac, c.ci.toLong())
+                        is CellIdentityNr -> cellArea(c.mccString, c.mncString, c.tac, c.nci)
+                        is CellIdentityGsm -> cellArea(c.mccString, c.mncString, c.lac, c.cid.toLong())
+                        is CellIdentityWcdma -> cellArea(c.mccString, c.mncString, c.lac, c.cid.toLong())
+                        else -> null
+                    }
+                }.minOrNull()
+        }.getOrNull()
+        cached = Place(placeKey(salt, "w", wifi), placeKey(salt, "c", cell))
+        return cached
+    }
+}

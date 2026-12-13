@@ -8,7 +8,29 @@ import com.melonhu.echovault.core.sync.sha256
 import com.melonhu.echovault.crypto.atomicWrite
 import java.io.File
 import java.security.SecureRandom
-import java.time.LocalTime
+import java.time.LocalDateTime
+import com.melonhu.echovault.boot.RecordingStartPolicy
+
+internal class WeeklyClass(val day: Int, val start: Int, val end: Int) {
+    init { require(day in 1..7 && start in 0..1439 && end in (start + 1)..1440) }
+    fun active(time: LocalDateTime) = day == time.dayOfWeek.value &&
+        time.hour * 60 + time.minute in start until end
+
+    override fun toString() = "%d %02d:%02d-%02d:%02d".format(
+        java.util.Locale.ROOT, day, start / 60, start % 60, end / 60, end % 60
+    )
+
+    companion object {
+        fun parse(line: String): WeeklyClass {
+            val (d, a, b, c, e) = line.trim().split(" ", ":", "-").also { require(it.size == 5) }.map {
+                require(it.length in 1..2 && it.all(Char::isDigit))
+                it.toInt()
+            }
+            require(b < 60 && e < 60)
+            return WeeklyClass(d, a * 60 + b, c * 60 + e)
+        }
+    }
+}
 
 internal data class Scene(
     val bitrate: Int = 24000, val sleep: Boolean = false, val muted: Boolean = false
@@ -17,11 +39,16 @@ internal data class Scene(
 internal data class SceneRules(
     val bluetooth: Boolean = false, val automatic: Boolean = false, val economy: Boolean = false,
     val privateWifi: ByteArray? = null, val classroomWifi: ByteArray? = null,
-    val classroomDevice: ByteArray? = null
+    val classroomDevice: ByteArray? = null,
+    val mapEnabled: Boolean = false, val zones: Set<String> = emptySet(),
+    val classes: List<WeeklyClass> = emptyList()
 )
 
 /** No network names or device names are persisted in the rule file. */
 internal class SceneAutomationEngine(private val context: Context) {
+    private val sampler = PlaceSampler(context)
+    fun currentCell() = sampler.read(salt).cell
+
     private val file get() = File(context.createDeviceProtectedStorageContext().filesDir, "de_files/config/scenes")
     private var cached: ByteArray? = null
     private val salt: ByteArray get() {
@@ -47,6 +74,12 @@ internal class SceneAutomationEngine(private val context: Context) {
                     out.write(hash)
                 }
             }
+            require(rules.zones.size <= 32 && rules.classes.size <= 32)
+            out.writeBoolean(rules.mapEnabled)
+            out.writeByte(rules.zones.size)
+            rules.zones.forEach(out::writeUTF)
+            out.writeByte(rules.classes.size)
+            rules.classes.forEach { out.writeUTF(it.toString()) }
         }
     }
 
@@ -58,13 +91,28 @@ internal class SceneAutomationEngine(private val context: Context) {
             val fileSalt = ByteArray(32).also(input::readFully)
             cached = fileSalt
             fun optional() = if (input.readBoolean()) ByteArray(32).also(input::readFully) else null
-            SceneRules(input.readBoolean(), input.readBoolean(), input.readBoolean(), optional(), optional(), optional())
+            val base = SceneRules(
+                input.readBoolean(), input.readBoolean(), input.readBoolean(), optional(), optional(), optional()
+            )
+            when (val flag = input.read()) {
+                -1 -> base
+                0, 1 -> base.copy(
+                    mapEnabled = flag == 1,
+                    zones = List(input.readUnsignedByte()) { input.readUTF() }.toSet(),
+                    classes = List(input.readUnsignedByte()) { WeeklyClass.parse(input.readUTF()) }
+                )
+                else -> error("Invalid scene version")
+            }
         }
     }
 
     @Suppress("DEPRECATION")
     fun sample(rules: SceneRules, device: String?, foreground: String?): Scene {
-        val wifi = if (rules.privateWifi != null || rules.classroomWifi != null) runCatching {
+        val now = LocalDateTime.now()
+        val visible = rules.mapEnabled && !RecordingStartPolicy.isStealthModeInDePrefs(context)
+        val place = if (visible || rules.zones.isNotEmpty()) sampler.read(salt) else Place()
+        ContextAnchorProvider.update(if (visible) place else Place())
+        val wifi = if (sampler.allowed() && (rules.privateWifi != null || rules.classroomWifi != null)) runCatching {
             context.applicationContext.getSystemService(WifiManager::class.java)?.connectionInfo?.ssid
                 ?.removeSurrounding("\"")?.takeUnless { it.isBlank() || it == WifiManager.UNKNOWN_SSID }?.let(::hash)
         }.getOrNull() else null
@@ -72,18 +120,21 @@ internal class SceneAutomationEngine(private val context: Context) {
             rules, wifi, device?.let(::hash), foreground in meetingPackages,
             context.getSystemService(BatteryManager::class.java)?.isCharging == true,
             context.getSystemService(PowerManager::class.java)?.isInteractive == false,
-            LocalTime.now().hour
+            now.hour, rules.zones.isNotEmpty() && (place.cell == null || place.cell in rules.zones),
+            rules.classes.any { it.active(now) }
         )
     }
 
     companion object {
         fun resolve(
             rules: SceneRules, wifi: ByteArray?, device: ByteArray?, meeting: Boolean,
-            charging: Boolean, screenOff: Boolean, hour: Int, privateZone: Boolean = false
+            charging: Boolean, screenOff: Boolean, hour: Int, privateZone: Boolean = false,
+            scheduled: Boolean = false
         ): Scene {
             if (privateZone || rules.privateWifi != null && (wifi == null || rules.privateWifi.contentEquals(wifi))) {
                 return Scene(muted = true)
             }
+            if (scheduled) return Scene(32000)
             if (rules.automatic) {
                 if (meeting || wifi != null && wifi.contentEquals(rules.classroomWifi) ||
                     device != null && device.contentEquals(rules.classroomDevice)

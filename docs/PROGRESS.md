@@ -4,6 +4,42 @@
 
 ## Current Status
 
+### V4-01 · 2026-12-13
+
+Opt-in Sound Map groups CE segments by salted network or coarse cell and opens recent recordings.
+The scene worker samples passively. Private cell rules fail closed on missing identity.
+Weekly local classes select 32 kbps after privacy checks. No calendar or GPS access added.
+
+Host checks passed. CTest 1/1, Magisk sh -n, both Gradle builds, debugRuntimeClasspath
+(kotlin-stdlib 2.3.0 and annotations 13.0 only), every ELF LOAD 0x4000 and dexdump callbacks.
+R8 Kotlin metadata warnings remain. JVM columns are tests, failures, errors, skipped.
+
+```bash
+export JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10; export PATH="$JAVA_HOME/bin:$PATH"
+export ANDROID_HOME=/Users/huzongyao/Library/Android/sdk
+cmake -S native-audio-engine -B build-host -G Ninja
+cmake --build build-host
+ctest --test-dir build-host --output-on-failure --verbose
+for f in magisk-module/*.sh; do sh -n "$f"; done
+./gradlew :xposed-module:compileDebugKotlin :app:compileDebugKotlin :xposed-module:testDebugUnitTest --rerun :app:testDebugUnitTest --rerun :app:lintDebug :app:assembleDebug :xposed-module:dependencies --configuration debugRuntimeClasspath --no-daemon
+python3 scripts/verify_v2_apks.py
+./gradlew -PechoInstallId=com.melonhu.echovault :app:packageMagiskModule --no-daemon
+python3 scripts/verify_v2_apks.py --module app/build/outputs/magisk/EchoVault-magisk-0.3.0-v3.zip
+```
+```text
+app [82, 0, 0, 0]
+xposed-module [14, 0, 0, 0]
+0 errors, 42 warnings
+PASS arm64-v8a 18587060 bytes, 8 libraries, signature, identity, ZIP and Xposed
+PASS x86_64 19934620 bytes, 8 libraries, signature, identity, ZIP and Xposed
+PASS arm64-v8a 18587060 bytes, 8 libraries, signature, identity, ZIP and Xposed
+PASS module 18030042 bytes
+```
+
+PENDING_DEVICE / PENDING_PRIV_DEVICE — Carrier/permission changes, SQLCipher on Android, map playback, boot and guardian privacy transitions.
+
+Next focus — V4-02.
+
 ### Real-Device Acceptance (`v0.3.0-v3` on `192.168.31.180:5554`) & Phase 4 (`V4-01`–`V4-07`) Planning · 2026-12-13
 
 * **Real-Device Privileged Verification (`corot` / Android 13 SDK 33 / MIUI 14 `V140` / KernelSU + LSPosed)**:

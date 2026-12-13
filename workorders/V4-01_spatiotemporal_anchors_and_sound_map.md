@@ -1,6 +1,6 @@
 # Work Order `V4-01`: Spatiotemporal Context Anchors (`wifi_ssid`, `cell_id`, `geofence`) & Sound Map View
 
-* **Status**: `TODO`
+* **Status**: `DONE` (host, PENDING_DEVICE / PENDING_PRIV_DEVICE)
 * **Modules**: `:app` (`audio/`, `storage/`, `ui/`, `AndroidManifest.xml`), `docs/`
 * **Depends On**: `V3-10`
 

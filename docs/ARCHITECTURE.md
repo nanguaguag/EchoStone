@@ -411,3 +411,9 @@ triggers + Sound Map spatial UI (`V4-01`), pure-C++20 L2 `WebRTC VAD (libfvad)` 
 nightly passerby audio-level redaction (`V4-04`), System Calendar + Obsidian SAF vault sync + M3
 health/emotion charts (`V4-05`), real decoded Opus RMS waveforms + verified in-app model downloader
 (`V4-06`), and product console polish (`V4-07`).
+
+### V4-01
+
+Opt-in Sound Map groups CE segments by salted network or coarse cell and opens recent recordings.
+The scene worker samples passively. Private cell rules fail closed on missing identity.
+Weekly local classes select 32 kbps after privacy checks. No calendar or GPS access added.
