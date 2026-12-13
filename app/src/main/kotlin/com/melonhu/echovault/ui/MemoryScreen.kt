@@ -8,21 +8,26 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Article
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -33,11 +38,21 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.melonhu.echovault.R
+import com.melonhu.echovault.audio.SceneAutomationEngine
+import com.melonhu.echovault.audio.SceneRules
 import com.melonhu.echovault.core.ai.ModelManager
 import com.melonhu.echovault.storage.SegmentRecord
 import com.melonhu.echovault.ui.components.BadgeTone
+import com.melonhu.echovault.ui.components.EmptyStateCard
+import com.melonhu.echovault.ui.components.InlineStatusBanner
 import com.melonhu.echovault.ui.components.StatusBadge
+import com.melonhu.echovault.ui.components.TonalSectionCard
+import com.melonhu.echovault.ui.components.VaultDivider
+import com.melonhu.echovault.ui.components.VaultSurfaceTone
+import com.melonhu.echovault.ui.theme.VaultDimens
 import com.melonhu.echovault.ui.theme.tabular
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -176,19 +191,63 @@ internal fun MemoryScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun Timeline(state: TimelineState, vm: TimelineViewModel, review: () -> Unit) {
+    val context = LocalContext.current.applicationContext
     val gate = (LocalActivity.current as? MainActivity)?.gate
     val f = state.filters
+    var showFilterSheet by remember { mutableStateOf(false) }
+    var sceneTick by remember { mutableIntStateOf(0) }
+    var sceneRules by remember { mutableStateOf<SceneRules?>(null) }
+
     LaunchedEffect(Unit) { vm.refresh() }
-    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
-        Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(stringResource(R.string.app_name), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
-                Text(stringResource(R.string.timeline_title), style = MaterialTheme.typography.headlineMedium)
+    LaunchedEffect(sceneTick) {
+        sceneRules = withContext(Dispatchers.IO) {
+            runCatching { SceneAutomationEngine(context).load() }.getOrNull()
+        }
+    }
+
+    val extraFilterCount = listOfNotNull(f.source, f.emotion, f.speaker, f.anchor, f.cell).size +
+        (if (f.inspirationOnly) 1 else 0) + (if (!f.hybrid) 1 else 0)
+    val sceneSummary = remember(sceneRules) { sceneRulesSummary(sceneRules) }
+
+    if (showFilterSheet) {
+        TimelineFilterSheet(
+            filters = f,
+            speakers = state.speakers,
+            anchors = state.anchors,
+            onUpdate = vm::filters,
+            onDismiss = { showFilterSheet = false }
+        )
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = VaultDimens.ScreenHorizontal),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 12.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = stringResource(R.string.app_name),
+                    color = MaterialTheme.colorScheme.primary,
+                    style = MaterialTheme.typography.labelLarge
+                )
+                Text(
+                    text = stringResource(R.string.timeline_title),
+                    style = MaterialTheme.typography.headlineMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
-            SceneSettings()
+            SceneSettings(onSaved = { sceneTick++ })
             if (gate != null) {
                 IconButton({ gate.authenticate(true) }) {
                     Icon(
@@ -198,9 +257,30 @@ private fun Timeline(state: TimelineState, vm: TimelineViewModel, review: () -> 
                 }
             }
             IconButton({ vm.refresh() }) { Icon(Icons.Outlined.Refresh, "刷新") }
-            FilledTonalButton(review) { Text("SOS") }
+            FilledTonalButton(
+                onClick = review,
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+            ) { Text("SOS") }
         }
-        if (gate != null && gate.message.isNotEmpty()) Text(gate.message, color = MaterialTheme.colorScheme.error)
+
+        if (sceneSummary.isNotEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                StatusBadge(
+                    label = "场景：$sceneSummary",
+                    icon = Icons.Outlined.Settings,
+                    tone = BadgeTone.Secondary
+                )
+            }
+        }
+
+        if (gate != null && gate.message.isNotEmpty()) {
+            InlineStatusBanner(gate.message, icon = Icons.Outlined.Info, tone = BadgeTone.Error)
+        }
+
         OutlinedTextField(
             value = f.term,
             onValueChange = { vm.filters(f.copy(term = it)) },
@@ -210,108 +290,332 @@ private fun Timeline(state: TimelineState, vm: TimelineViewModel, review: () -> 
             leadingIcon = { Icon(Icons.Outlined.Search, null) },
             shape = MaterialTheme.shapes.large,
             trailingIcon = {
-                if (f.term.isNotBlank()) {
-                    IconButton({ vm.filters(f.copy(term = "")) }) { Icon(Icons.Outlined.Close, "清空") }
-                }
-            }
-        )
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ExobrainRagSheet(f, vm)
-            SoundMapScreen(state.cells, vm, f)
-            if (f.cell != null) InputChip(true, { vm.filters(f.atPlace(null)) }, { Text("清除地点") })
-            FilterChip(f == SearchFilters(), { vm.filters(SearchFilters()) }, { Text("全部") })
-            FilterChip(f.hybrid, { vm.filters(f.copy(hybrid = !f.hybrid)) }, { Text("语义关联") })
-            FilterChip(
-                selected = f.inspirationOnly,
-                onClick = { vm.filters(f.copy(inspirationOnly = !f.inspirationOnly)) },
-                label = { Text("灵感") },
-                leadingIcon = { Icon(Icons.Outlined.Lightbulb, null, Modifier.size(16.dp)) }
-            )
-            for (tag in listOf("amb", "call", "voip", "bt", "sos")) {
-                FilterChip(
-                    selected = f.source == tag,
-                    onClick = { vm.filters(f.copy(source = tag.takeUnless { it == f.source })) },
-                    label = { Text(sourceDisplayLabel(tag)) }
-                )
-            }
-            for ((tag, label) in listOf("ANGRY" to "冲突", "HAPPY" to "开心", "SAD" to "悲伤", "NEUTRAL" to "平静")) {
-                FilterChip(
-                    selected = f.emotion == tag,
-                    onClick = { vm.filters(f.copy(emotion = tag.takeUnless { it == f.emotion })) },
-                    label = { Text(label) },
-                    leadingIcon = if (tag == "ANGRY") {
-                        { Icon(Icons.Outlined.Whatshot, null, Modifier.size(16.dp)) }
-                    } else null
-                )
-            }
-            for (name in state.speakers) {
-                FilterChip(
-                    selected = f.speaker == name,
-                    onClick = { vm.filters(f.copy(speaker = name.takeUnless { it == f.speaker })) },
-                    label = { Text(name) }
-                )
-            }
-            for (anchor in state.anchors) {
-                FilterChip(
-                    selected = f.anchor == anchor,
-                    onClick = { vm.filters(f.copy(anchor = anchor.takeUnless { it == f.anchor })) },
-                    label = { Text(anchor) }
-                )
-            }
-        }
-        if (state.status.startsWith("暂时")) {
-            Text(state.status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-        }
-        androidx.compose.material3.pulltorefresh.PullToRefreshBox(state.refreshing, vm::refresh) {
-            if (state.hits.isEmpty()) {
-                Column(Modifier.fillMaxSize(), Arrangement.Center, Alignment.CenterHorizontally) {
-                    Icon(Icons.Outlined.GraphicEq, null, Modifier.size(58.dp), tint = MaterialTheme.colorScheme.primary)
-                    Spacer(Modifier.height(12.dp))
-                    Text(if (f == SearchFilters()) "还没有录音" else "没有匹配的片段", style = MaterialTheme.typography.titleLarge)
-                    Text(
-                        if (f == SearchFilters()) "可在控制台查看采集状态和权限" else "试试更短的词，或清除筛选条件",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-            LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                itemsIndexed(
-                    state.hits,
-                    key = { index, (row, _, offset) -> "${row.segmentUuid}:$offset:$index" }
-                ) { _, (row, text, offset) ->
-                    val hasConflict = row.segmentUuid in state.conflicts
-                    val isInspiration = row.flags and SegmentRecord.FLAG_INSPIRATION != 0
-                    Card(onClick = { vm.open(row, offset) }, modifier = Modifier.fillMaxWidth()) {
-                        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        date.format(Instant.ofEpochMilli(row.startEpochMs)) + "  ·  " + sourceDisplayLabel(row.sourceType),
-                                        style = MaterialTheme.typography.labelLarge.tabular(),
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                    if (hasConflict) {
-                                        StatusBadge("冲突", icon = Icons.Outlined.Whatshot, tone = BadgeTone.Error)
-                                    }
-                                    if (isInspiration) {
-                                        StatusBadge("灵感", icon = Icons.Outlined.Lightbulb, tone = BadgeTone.Highlight)
-                                    }
-                                }
-                                Text(
-                                    text.ifBlank { if (row.asrStatus == 0) "等待离线转写" else "暂无文字" },
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(time(offset) + " / " + time(row.durationMs), style = MaterialTheme.typography.bodySmall)
-                            }
-                            if (row.coldArchiveKey != null) Icon(Icons.Outlined.CloudDone, "有冷备索引")
-                            if (row.flags and SegmentRecord.FLAG_PINNED != 0) Icon(Icons.Outlined.Star, "已收藏")
-                            Icon(Icons.Outlined.PlayCircle, "播放", Modifier.size(36.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    modifier = Modifier.padding(end = 6.dp)
+                ) {
+                    Surface(
+                        onClick = { vm.filters(f.copy(hybrid = !f.hybrid)) },
+                        shape = MaterialTheme.shapes.small,
+                        color = if (f.hybrid) MaterialTheme.colorScheme.primaryContainer
+                        else MaterialTheme.colorScheme.surfaceContainerHighest,
+                        contentColor = if (f.hybrid) MaterialTheme.colorScheme.onPrimaryContainer
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 36.dp)
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = if (f.hybrid) "语义" else "字面",
+                                style = MaterialTheme.typography.labelMedium
+                            )
                         }
+                    }
+                    if (f.term.isNotBlank()) {
+                        IconButton({ vm.filters(f.copy(term = "")) }) { Icon(Icons.Outlined.Close, "清空") }
                     }
                 }
             }
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ExobrainRagSheet(f, vm)
+                SoundMapScreen(state.cells, vm, f)
+                if (f.cell != null) {
+                    InputChip(
+                        selected = true,
+                        onClick = { vm.filters(f.atPlace(null)) },
+                        label = { Text("清除地点") },
+                        trailingIcon = { Icon(Icons.Outlined.Close, null, Modifier.size(16.dp)) }
+                    )
+                }
+                FilterChip(
+                    selected = f == SearchFilters(),
+                    onClick = { vm.filters(SearchFilters()) },
+                    label = { Text("全部") }
+                )
+                FilterChip(
+                    selected = f.inspirationOnly,
+                    onClick = { vm.filters(f.copy(inspirationOnly = !f.inspirationOnly)) },
+                    label = { Text("灵感") },
+                    leadingIcon = { Icon(Icons.Outlined.Lightbulb, null, Modifier.size(16.dp)) }
+                )
+                FilterChip(
+                    selected = f.emotion == "ANGRY",
+                    onClick = { vm.filters(f.copy(emotion = "ANGRY".takeUnless { it == f.emotion })) },
+                    label = { Text("冲突") },
+                    leadingIcon = { Icon(Icons.Outlined.Whatshot, null, Modifier.size(16.dp)) }
+                )
+            }
+            FilterChip(
+                selected = extraFilterCount > 0,
+                onClick = { showFilterSheet = true },
+                label = {
+                    Text(
+                        if (extraFilterCount > 0) "筛选($extraFilterCount)" else "筛选",
+                        style = MaterialTheme.typography.labelLarge.tabular()
+                    )
+                },
+                leadingIcon = { Icon(Icons.Outlined.Tune, null, Modifier.size(16.dp)) }
+            )
+        }
+
+        if (state.status.startsWith("暂时")) {
+            InlineStatusBanner(state.status, icon = Icons.Outlined.Info, tone = BadgeTone.Error)
+        }
+
+        androidx.compose.material3.pulltorefresh.PullToRefreshBox(
+            isRefreshing = state.refreshing,
+            onRefresh = vm::refresh,
+            modifier = Modifier.weight(1f)
+        ) {
+            if (state.hits.isEmpty()) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    EmptyStateCard(
+                        icon = Icons.Outlined.GraphicEq,
+                        title = if (f == SearchFilters()) "还没有录音记忆" else "没有匹配的片段",
+                        subtitle = if (f == SearchFilters()) "可在控制台开启录音守护并核查权限就绪状态"
+                        else "试试更短的关键词，或清除当前筛选条件",
+                        action = if (f != SearchFilters()) {
+                            { FilledTonalButton({ vm.filters(SearchFilters()) }) { Text("清除筛选") } }
+                        } else null
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(top = 2.dp, bottom = VaultDimens.BottomNavClearance)
+                ) {
+                    itemsIndexed(
+                        state.hits,
+                        key = { index, (row, _, offset) -> "${row.segmentUuid}:$offset:$index" }
+                    ) { _, (row, text, offset) ->
+                        SegmentTimelineCard(
+                            row = row,
+                            excerpt = text,
+                            offsetMs = offset,
+                            hasConflict = row.segmentUuid in state.conflicts,
+                            onClick = { vm.open(row, offset) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SegmentTimelineCard(
+    row: SegmentRecord,
+    excerpt: String,
+    offsetMs: Long,
+    hasConflict: Boolean,
+    onClick: () -> Unit
+) {
+    val isPinned = row.flags and SegmentRecord.FLAG_PINNED != 0
+    val isInspiration = row.flags and SegmentRecord.FLAG_INSPIRATION != 0
+    val isSleep = row.flags and SegmentRecord.FLAG_SLEEP != 0
+    val isFlashback = row.flags and SegmentRecord.FLAG_RAM_FLASHBACK != 0
+    val isRedacted = row.flags and SegmentRecord.FLAG_REDACTED != 0
+
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+    ) {
+        Row(
+            modifier = Modifier.padding(VaultDimens.CardPadding),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = date.format(Instant.ofEpochMilli(row.startEpochMs)),
+                        style = MaterialTheme.typography.labelLarge.tabular(),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = if (offsetMs > 0L) "${time(offsetMs)} / ${time(row.durationMs)}" else time(row.durationMs),
+                        style = MaterialTheme.typography.labelMedium.tabular(),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Text(
+                    text = excerpt.ifBlank {
+                        when (row.asrStatus) {
+                            0 -> "等待离线转写"
+                            2 -> "已跳过转写（可直接回听）"
+                            else -> "暂无文字摘要"
+                        }
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (excerpt.isNotBlank()) MaterialTheme.colorScheme.onSurface
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    StatusBadge(sourceDisplayLabel(row.sourceType), tone = BadgeTone.Secondary)
+                    if (isPinned) StatusBadge("收藏", icon = Icons.Outlined.Star, tone = BadgeTone.Primary)
+                    if (isInspiration) StatusBadge("灵感", icon = Icons.Outlined.Lightbulb, tone = BadgeTone.Highlight)
+                    if (hasConflict) StatusBadge("冲突", icon = Icons.Outlined.Whatshot, tone = BadgeTone.Error)
+                    if (isSleep) StatusBadge("睡眠", tone = BadgeTone.Tertiary)
+                    if (isFlashback) StatusBadge("内存转存", tone = BadgeTone.Secondary)
+                    if (isRedacted) StatusBadge("已声纹抹除", tone = BadgeTone.Success)
+                    if (row.coldArchiveKey != null) {
+                        StatusBadge("已冷归档", icon = Icons.Outlined.CloudDone, tone = BadgeTone.Neutral)
+                    }
+                    if (!row.btDeviceName.isNullOrBlank()) {
+                        StatusBadge(row.btDeviceName, tone = BadgeTone.Neutral)
+                    }
+                    if (!row.peerDisplayRedacted.isNullOrBlank()) {
+                        StatusBadge(row.peerDisplayRedacted, tone = BadgeTone.Neutral)
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.PlayCircle,
+                    contentDescription = "播放",
+                    modifier = Modifier.size(24.dp),
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun TimelineFilterSheet(
+    filters: SearchFilters,
+    speakers: List<String>,
+    anchors: List<String>,
+    onUpdate: (SearchFilters) -> Unit,
+    onDismiss: () -> Unit
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = VaultDimens.ScreenHorizontal)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("高级筛选", style = MaterialTheme.typography.headlineSmall)
+                TextButton(onClick = { onUpdate(SearchFilters(term = filters.term)); onDismiss() }) {
+                    Text("重置条件")
+                }
+            }
+
+            Text("检索引擎与特殊标记", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                FilterChip(
+                    selected = filters.hybrid,
+                    onClick = { onUpdate(filters.copy(hybrid = !filters.hybrid)) },
+                    label = { Text("语义关联（BGE + FTS5）") }
+                )
+                FilterChip(
+                    selected = filters.inspirationOnly,
+                    onClick = { onUpdate(filters.copy(inspirationOnly = !filters.inspirationOnly)) },
+                    label = { Text("仅看灵感胶囊") },
+                    leadingIcon = { Icon(Icons.Outlined.Lightbulb, null, Modifier.size(16.dp)) }
+                )
+            }
+
+            Text("采集来源", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (tag in listOf("amb", "call", "voip", "bt", "sos")) {
+                    FilterChip(
+                        selected = filters.source == tag,
+                        onClick = { onUpdate(filters.copy(source = tag.takeUnless { it == filters.source })) },
+                        label = { Text(sourceDisplayLabel(tag)) }
+                    )
+                }
+            }
+
+            Text("情绪雷达", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                for ((tag, label) in listOf("ANGRY" to "冲突/生气", "HAPPY" to "开心", "SAD" to "悲伤", "NEUTRAL" to "平静")) {
+                    FilterChip(
+                        selected = filters.emotion == tag,
+                        onClick = { onUpdate(filters.copy(emotion = tag.takeUnless { it == filters.emotion })) },
+                        label = { Text(label) },
+                        leadingIcon = if (tag == "ANGRY") {
+                            { Icon(Icons.Outlined.Whatshot, null, Modifier.size(16.dp)) }
+                        } else null
+                    )
+                }
+            }
+
+            if (speakers.isNotEmpty()) {
+                Text("已识别说话人", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (name in speakers) {
+                        FilterChip(
+                            selected = filters.speaker == name,
+                            onClick = { onUpdate(filters.copy(speaker = name.takeUnless { it == filters.speaker })) },
+                            label = { Text(name) }
+                        )
+                    }
+                }
+            }
+
+            if (anchors.isNotEmpty()) {
+                Text("应用 / 蓝牙上下文锚点", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (anchor in anchors) {
+                        FilterChip(
+                            selected = filters.anchor == anchor,
+                            onClick = { onUpdate(filters.copy(anchor = anchor.takeUnless { it == filters.anchor })) },
+                            label = { Text(anchor) }
+                        )
+                    }
+                }
+            }
+
+            Button(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text("应用并查看结果") }
         }
     }
 }
@@ -364,56 +668,239 @@ private fun WaveformBar(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun Conversation(state: TimelineState, row: SegmentRecord, vm: TimelineViewModel, shred: () -> Unit) {
     var dragging by remember { mutableStateOf<Float?>(null) }
     val position = dragging?.toLong() ?: state.positionMs
-    Surface(Modifier.fillMaxSize()) {
-        Column(Modifier.systemBarsPadding().padding(16.dp)) {
-            Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(vm::back) { Text("返回") }
-                Text(sourceDisplayLabel(row.sourceType), Modifier.padding(horizontal = 6.dp), style = MaterialTheme.typography.titleLarge)
-                TextButton(vm::pin) { Text(if (row.flags and SegmentRecord.FLAG_PINNED != 0) "取消收藏" else "收藏") }
-                TextButton(shred) { Text("删除近 15 分钟") }
-            }
-            Text(date.format(Instant.ofEpochMilli(row.startEpochMs)), style = MaterialTheme.typography.labelLarge)
-            if (row.flags and SegmentRecord.FLAG_PINNED != 0) {
-                var show by remember(row.id) { mutableStateOf(false) }
-                Row(Modifier.horizontalScroll(rememberScrollState())) {
-                    TextButton({ show = true }) { Text("登记授权声纹") }
-                    EvidenceActions(row.id)
-                }
-                if (show) {
-                    var name by remember { mutableStateOf("") }
-                    var self by remember { mutableStateOf(false) }
-                    AlertDialog(
-                        onDismissRequest = { show = false },
-                        title = { Text("确认已获得本人授权") },
-                        text = {
-                            Column {
-                                Text("请确保开头 4 秒只有该人说话。夜间使用 CAM++ 处理，同名声纹将合并。")
-                                OutlinedTextField(name, { name = it.take(32) }, label = { Text("称呼") })
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Checkbox(self, { self = it })
-                                    Text("这是我的声音")
-                                }
-                            }
-                        },
-                        confirmButton = {
-                            TextButton({ vm.enroll(name, self); show = false }, enabled = name.isNotBlank()) {
-                                Text("已获授权，登记")
-                            }
-                        },
-                        dismissButton = { TextButton({ show = false }) { Text("取消") } }
+    val isPinned = row.flags and SegmentRecord.FLAG_PINNED != 0
+    val isInspiration = row.flags and SegmentRecord.FLAG_INSPIRATION != 0
+    val isSleep = row.flags and SegmentRecord.FLAG_SLEEP != 0
+    val isFlashback = row.flags and SegmentRecord.FLAG_RAM_FLASHBACK != 0
+    val isRedacted = row.flags and SegmentRecord.FLAG_REDACTED != 0
+    var showEnroll by remember(row.id) { mutableStateOf(false) }
+
+    if (showEnroll) {
+        var name by remember { mutableStateOf("") }
+        var self by remember { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { showEnroll = false },
+            title = { Text("确认已获得本人授权") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "请确保片段开头 4 秒仅有该人清晰发言。夜间由 CAM++ 提取声纹向量，同名声纹将自动合并。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it.take(32) },
+                        label = { Text("称呼") },
+                        singleLine = true,
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(self, { self = it })
+                        Text("这是我的声音（聊天记录显示在右侧）", style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            },
+            confirmButton = {
+                Button({ vm.enroll(name, self); showEnroll = false }, enabled = name.isNotBlank()) {
+                    Text("已获授权，登记")
+                }
+            },
+            dismissButton = { TextButton({ showEnroll = false }) { Text("取消") } }
+        )
+    }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            TopAppBar(
+                navigationIcon = {
+                    IconButton(onClick = vm::back) {
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
+                    }
+                },
+                title = {
+                    Column {
+                        Text(sourceDisplayLabel(row.sourceType), style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            date.format(Instant.ofEpochMilli(row.startEpochMs)),
+                            style = MaterialTheme.typography.labelSmall.tabular(),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                },
+                actions = {
+                    IconButton(onClick = vm::pin) {
+                        Icon(
+                            imageVector = Icons.Outlined.Star,
+                            contentDescription = if (isPinned) "取消收藏" else "收藏",
+                            tint = if (isPinned) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(onClick = shred) {
+                        Icon(
+                            imageVector = Icons.Outlined.Delete,
+                            contentDescription = "删除近 15 分钟",
+                            tint = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+            )
+        },
+        bottomBar = {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = VaultDimens.ScreenHorizontal, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (state.selectedNeedsColdUnlock && !state.playing) {
+                        RecoveryButton(vm)
+                    }
+                    if (state.status.isNotBlank()) {
+                        InlineStatusBanner(
+                            message = state.status,
+                            icon = Icons.Outlined.Info,
+                            tone = if (state.status.contains("无法") || state.status.contains("请先")) BadgeTone.Warning
+                            else BadgeTone.Primary
+                        )
+                    }
+                    val maxDuration = row.durationMs.coerceAtLeast(1L)
+                    WaveformBar(
+                        bins = state.bins,
+                        progress = position.toFloat() / maxDuration,
+                        enabled = row.durationMs > 0L,
+                        preview = { dragging = it?.times(maxDuration) },
+                        seek = { vm.seekTo((it * maxDuration).toLong()); dragging = null }
+                    )
+                    Slider(
+                        value = position.coerceIn(0L, maxDuration).toFloat(),
+                        onValueChange = { dragging = it },
+                        valueRange = 0f..maxDuration.toFloat(),
+                        enabled = row.durationMs > 0L,
+                        onValueChangeFinished = { vm.seekTo(position); dragging = null }
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = time(position),
+                            style = MaterialTheme.typography.labelLarge.tabular(),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Button(
+                            onClick = { if (state.playing) vm.pause() else vm.seekTo(position) },
+                            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 10.dp)
+                        ) {
+                            Text(if (state.playing) "暂停播放" else "开始播放")
+                        }
+                        Text(
+                            text = time(row.durationMs),
+                            style = MaterialTheme.typography.labelLarge.tabular(),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
-            LazyColumn(
-                Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                contentPadding = PaddingValues(vertical = 18.dp)
+        }
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .padding(horizontal = VaultDimens.ScreenHorizontal),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            TonalSectionCard(
+                tone = VaultSurfaceTone.Low,
+                contentPadding = 12.dp,
+                contentSpacing = 8.dp
             ) {
-                if (state.turns.isEmpty()) item { Text("暂无转写，可以直接收听。") }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    StatusBadge(
+                        label = "${row.sampleRateHz / 1000} kHz · ${if (row.channels == 2) "双声道" else "单声道"}",
+                        tone = BadgeTone.Neutral
+                    )
+                    StatusBadge(
+                        label = when (row.asrStatus) {
+                            1 -> "已完成转写"
+                            2 -> "已跳过转写"
+                            else -> "待离线转写"
+                        },
+                        tone = if (row.asrStatus == 1) BadgeTone.Success else BadgeTone.Neutral
+                    )
+                    if (isPinned) StatusBadge("已收藏", icon = Icons.Outlined.Star, tone = BadgeTone.Primary)
+                    if (isInspiration) StatusBadge("灵感", icon = Icons.Outlined.Lightbulb, tone = BadgeTone.Highlight)
+                    if (isSleep) StatusBadge("睡眠时段", tone = BadgeTone.Tertiary)
+                    if (isFlashback) StatusBadge("内存转存", tone = BadgeTone.Secondary)
+                    if (isRedacted) StatusBadge("已声纹抹除", tone = BadgeTone.Success)
+                    if (row.coldArchiveKey != null) {
+                        StatusBadge("已冷归档", icon = Icons.Outlined.CloudDone, tone = BadgeTone.Neutral)
+                    }
+                    if (!row.btDeviceName.isNullOrBlank()) {
+                        StatusBadge("蓝牙：${row.btDeviceName}", tone = BadgeTone.Secondary)
+                    }
+                    if (!row.peerDisplayRedacted.isNullOrBlank()) {
+                        StatusBadge("通话：${row.peerDisplayRedacted}", tone = BadgeTone.Secondary)
+                    }
+                    if (!row.foregroundAppPkg.isNullOrBlank()) {
+                        StatusBadge("应用：${row.foregroundAppPkg}", tone = BadgeTone.Neutral)
+                    }
+                    if (!row.wifiSsid.isNullOrBlank()) {
+                        StatusBadge("隐私网络分组", icon = Icons.Outlined.LocationOn, tone = BadgeTone.Neutral)
+                    }
+                    if (!row.cellId.isNullOrBlank()) {
+                        StatusBadge("基站区域分组", icon = Icons.Outlined.LocationOn, tone = BadgeTone.Neutral)
+                    }
+                }
+                if (isPinned) {
+                    VaultDivider()
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        AssistChip(
+                            onClick = { showEnroll = true },
+                            label = { Text("登记授权声纹") },
+                            leadingIcon = { Icon(Icons.Outlined.GraphicEq, null, Modifier.size(16.dp)) }
+                        )
+                        EvidenceActions(row.id)
+                    }
+                }
+            }
+
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp)
+            ) {
+                if (state.turns.isEmpty()) {
+                    item {
+                        EmptyStateCard(
+                            icon = Icons.Outlined.GraphicEq,
+                            title = "暂无离线转写",
+                            subtitle = "您可以直接拖动下方波形或进度条收听原始加密录音。"
+                        )
+                    }
+                }
                 items(state.turns, key = { it.index }) { turn ->
                     val active = position in turn.startMs until turn.endMs
                     val right = selfBubble(turn.speaker)
@@ -444,14 +931,20 @@ private fun Conversation(state: TimelineState, row: SegmentRecord, vm: TimelineV
                                 active -> MaterialTheme.colorScheme.primaryContainer
                                 right -> MaterialTheme.colorScheme.secondaryContainer
                                 else -> MaterialTheme.colorScheme.surfaceContainerHigh
-                            }
+                            },
+                            border = if (active) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null
                         ) {
                             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Row(
+                                FlowRow(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    Text("${time(turn.startMs)} · $speakerLabel", style = MaterialTheme.typography.labelMedium)
+                                    Text(
+                                        "${time(turn.startMs)} · $speakerLabel",
+                                        style = MaterialTheme.typography.labelMedium.tabular(),
+                                        color = if (active) MaterialTheme.colorScheme.onPrimaryContainer
+                                        else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                     val mood = emotionDisplayLabel(turn.emotion)
                                     if (mood.isNotEmpty()) {
                                         StatusBadge(
@@ -461,19 +954,10 @@ private fun Conversation(state: TimelineState, row: SegmentRecord, vm: TimelineV
                                         )
                                     }
                                     if (!turn.events.isNullOrBlank()) {
-                                        Surface(
-                                            shape = MaterialTheme.shapes.small,
-                                            color = MaterialTheme.colorScheme.tertiaryContainer
-                                        ) {
-                                            Text(
-                                                turn.events,
-                                                Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                                style = MaterialTheme.typography.labelSmall
-                                            )
-                                        }
+                                        StatusBadge(turn.events, tone = BadgeTone.Tertiary)
                                     }
                                 }
-                                Text(turn.text)
+                                Text(turn.text, style = MaterialTheme.typography.bodyMedium)
                             }
                         }
                         if (right) {
@@ -490,26 +974,6 @@ private fun Conversation(state: TimelineState, row: SegmentRecord, vm: TimelineV
                         }
                     }
                 }
-            }
-            if (state.selectedNeedsColdUnlock && !state.playing) RecoveryButton(vm)
-            if (state.status.isNotBlank()) Text(state.status, style = MaterialTheme.typography.bodySmall)
-            val maxDuration = row.durationMs.coerceAtLeast(1L)
-            WaveformBar(state.bins, position.toFloat() / maxDuration, row.durationMs > 0L,
-                { dragging = it?.times(maxDuration) },
-                { vm.seekTo((it * maxDuration).toLong()); dragging = null })
-            Slider(
-                value = position.coerceIn(0L, maxDuration).toFloat(),
-                onValueChange = { dragging = it },
-                valueRange = 0f..maxDuration.toFloat(),
-                enabled = row.durationMs > 0L,
-                onValueChangeFinished = { vm.seekTo(position); dragging = null }
-            )
-            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                Text(time(position))
-                Button({ if (state.playing) vm.pause() else vm.seekTo(position) }) {
-                    Text(if (state.playing) "暂停" else "播放")
-                }
-                Text(time(row.durationMs))
             }
         }
     }

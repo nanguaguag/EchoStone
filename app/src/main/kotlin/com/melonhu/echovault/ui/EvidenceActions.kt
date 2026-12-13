@@ -8,13 +8,29 @@ import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -30,6 +46,12 @@ import com.melonhu.echovault.crypto.EvidenceAnchorManager
 import com.melonhu.echovault.crypto.EvidenceStatus
 import com.melonhu.echovault.storage.SqlcipherSegmentStore
 import com.melonhu.echovault.storage.StorageTierManager
+import com.melonhu.echovault.ui.components.BadgeTone
+import com.melonhu.echovault.ui.components.InlineStatusBanner
+import com.melonhu.echovault.ui.components.KeyValueRow
+import com.melonhu.echovault.ui.components.StatusBadge
+import com.melonhu.echovault.ui.components.TonalSectionCard
+import com.melonhu.echovault.ui.theme.VaultDimens
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -37,16 +59,21 @@ import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.time.Instant
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun EvidenceActions(id: Long) {
     var show by remember(id) { mutableStateOf(false) }
-    TextButton({ show = true }) { Text("时间戳证据") }
+    AssistChip(
+        onClick = { show = true },
+        label = { Text("时间戳证据") },
+        leadingIcon = { Icon(Icons.Outlined.Lock, null, Modifier.size(16.dp)) }
+    )
     if (!show) return
     val gate = (LocalActivity.current as? MainActivity)?.gate
     val context = LocalContext.current.applicationContext
     val resolver = context.contentResolver
     val scope = rememberCoroutineScope()
-    var status by remember { mutableStateOf("") }
+    var status by remember { mutableStateOf<Pair<String, BadgeTone>?>(null) }
     var info by remember { mutableStateOf<EvidenceStatus?>(null) }
     var request by remember { mutableStateOf<Uri?>(null) }
     var certificate by remember { mutableStateOf<Uri?>(null) }
@@ -66,13 +93,16 @@ internal fun EvidenceActions(id: Long) {
     LaunchedEffect(id, show) { refreshStatus() }
 
     fun runTask(block: (EvidenceAnchorManager) -> Unit) {
-        status = "处理中…"
+        status = "正在处理密码学证据…" to BadgeTone.Neutral
         scope.launch {
             status = withContext(Dispatchers.IO) {
                 runCatching {
                     val storage = StorageTierManager.create(context)
                     SqlcipherSegmentStore(context, storage).use { block(EvidenceAnchorManager(storage, it)) }
-                }.fold({ "操作完成" }, { "操作失败，请核对本地文件、证书和响应" })
+                }.fold(
+                    { "操作完成，证据状态已更新" to BadgeTone.Success },
+                    { "操作失败，请核对本地文件、签名证书和 TSA 响应" to BadgeTone.Error }
+                )
             }
             refreshStatus()
         }
@@ -113,49 +143,93 @@ internal fun EvidenceActions(id: Long) {
             }
         }
     }
-    AlertDialog(
-        onDismissRequest = { show = false },
-        title = { Text("时间戳证据 · RFC 3161") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                info?.let { current ->
-                    Text(
-                        "密文摘要：${current.sealedSha256Hex.take(16)}…",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    Text(
+
+    ModalBottomSheet(onDismissRequest = { show = false }) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = VaultDimens.ScreenHorizontal)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(VaultDimens.SectionGap)
+        ) {
+            Text("时间戳证据 · RFC 3161", style = MaterialTheme.typography.headlineSmall)
+            Text(
+                "支持离线导出 TSQ 或手动向指定 HTTPS TSA 提交，须由独立可信渠道核对签名证书。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            status?.let { (msg, tone) ->
+                InlineStatusBanner(
+                    message = msg,
+                    icon = if (tone == BadgeTone.Success) Icons.Outlined.Check else Icons.Outlined.Info,
+                    tone = tone
+                )
+            }
+
+            info?.let { current ->
+                TonalSectionCard(
+                    title = "当前证据状态",
+                    badge = {
+                        StatusBadge(
+                            label = when {
+                                current.hasResponse -> "已验签"
+                                current.hasRequest -> "待验签"
+                                else -> "未生成"
+                            },
+                            tone = when {
+                                current.hasResponse -> BadgeTone.Success
+                                current.hasRequest -> BadgeTone.Warning
+                                else -> BadgeTone.Neutral
+                            }
+                        )
+                    }
+                ) {
+                    KeyValueRow("密文 SHA-256", "${current.sealedSha256Hex.take(16)}…")
+                    KeyValueRow(
+                        "时间戳状态",
                         when {
                             current.hasResponse && current.genTimeMs != null ->
-                                "已验证时间戳：${Instant.ofEpochMilli(current.genTimeMs)}"
+                                Instant.ofEpochMilli(current.genTimeMs).toString()
                             current.hasResponse -> "已保存已验证时间戳"
                             current.hasRequest -> "已生成本地请求，等待验签"
                             else -> "已计算摘要，尚未生成请求"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary
+                        }
                     )
                 }
-                Text("支持离线导出 TSQ 或手动向指定 HTTPS TSA 提交，须由独立可信渠道核对签名证书。")
-                TextButton({
-                    gate?.suppressNextStopLock()
-                    create.launch("record.tsq")
-                }) { Text("生成并保存离线请求 (.tsq)") }
-                TextButton({
-                    gate?.suppressNextStopLock()
-                    chooseCert.launch(arrayOf("*/*"))
-                }) {
-                    Text(if (certificate == null) "选择可信 TSA 签名证书" else "已选证书，重新选择")
-                }
+            }
+
+            TonalSectionCard(title = "1. 生成请求与选择证书") {
+                FilledTonalButton(
+                    onClick = {
+                        gate?.suppressNextStopLock()
+                        create.launch("record.tsq")
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("生成并保存离线请求 (.tsq)") }
+                OutlinedButton(
+                    onClick = {
+                        gate?.suppressNextStopLock()
+                        chooseCert.launch(arrayOf("*/*"))
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text(if (certificate == null) "选择可信 TSA 签名证书" else "已选签名证书，点此重选") }
+            }
+
+            TonalSectionCard(title = "2. 在线提交或离线验签") {
                 OutlinedTextField(
                     value = tsaUrl,
                     onValueChange = { tsaUrl = it },
                     label = { Text("HTTPS TSA 地址（可选手动提交）") },
                     singleLine = true,
+                    shape = MaterialTheme.shapes.medium,
                     modifier = Modifier.fillMaxWidth()
                 )
-                TextButton(
+                Button(
                     onClick = {
-                        val cert = certificate ?: return@TextButton
+                        val cert = certificate ?: return@Button
                         val target = tsaUrl.trim()
                         runTask { manager ->
                             val signer = CertificateFactory.getInstance("X.509")
@@ -163,35 +237,41 @@ internal fun EvidenceActions(id: Long) {
                             manager.submitOnline(id, target, signer)
                         }
                     },
-                    enabled = certificate != null && tsaUrl.trim().startsWith("https://")
+                    enabled = certificate != null && tsaUrl.trim().startsWith("https://"),
+                    modifier = Modifier.fillMaxWidth()
                 ) { Text("手动向 TSA 提交并验签") }
-                TextButton({
-                    gate?.suppressNextStopLock()
-                    chooseRequest.launch(arrayOf("*/*"))
-                }) {
-                    Text(if (request == null) "选择外部 .tsq（留空则用已存请求）" else "已选外部请求")
-                }
-                TextButton(
+                OutlinedButton(
+                    onClick = {
+                        gate?.suppressNextStopLock()
+                        chooseRequest.launch(arrayOf("*/*"))
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text(if (request == null) "选择外部 .tsq（留空则用已存请求）" else "已选外部请求 (.tsq)") }
+                FilledTonalButton(
                     onClick = {
                         gate?.suppressNextStopLock()
                         accept.launch(arrayOf("*/*"))
                     },
-                    enabled = certificate != null && (request != null || info?.hasRequest == true)
+                    enabled = certificate != null && (request != null || info?.hasRequest == true),
+                    modifier = Modifier.fillMaxWidth()
                 ) { Text("选择离线响应 (.tsr) 并验签") }
+            }
+
+            TonalSectionCard(title = "3. 导出完整证据包") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(includePlainAudio, { includePlainAudio = it })
                     Text("导出时一并包含明文 .opus（需明确确认）", style = MaterialTheme.typography.bodySmall)
                 }
-                TextButton(
+                Button(
                     onClick = {
                         gate?.suppressNextStopLock()
                         export.launch("evidence.zip")
                     },
-                    enabled = info?.hasResponse == true
+                    enabled = info?.hasResponse == true,
+                    modifier = Modifier.fillMaxWidth()
                 ) { Text("导出已验证证据包 (.zip)") }
-                if (status.isNotEmpty()) Text(status, style = MaterialTheme.typography.bodySmall)
             }
-        },
-        confirmButton = { TextButton({ show = false }) { Text("关闭") } }
-    )
+            Spacer(Modifier.height(4.dp))
+        }
+    }
 }

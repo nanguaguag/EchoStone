@@ -1,9 +1,13 @@
 package com.melonhu.echovault
 
 import androidx.compose.ui.text.TextStyle
+import com.melonhu.echovault.audio.SceneRules
+import com.melonhu.echovault.audio.WeeklyClass
+import com.melonhu.echovault.ui.sceneRulesSummary
 import com.melonhu.echovault.ui.theme.tabular
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
@@ -12,6 +16,27 @@ class UiDesignSystemTest {
     fun tabularAddsTnumFeatureSetting() {
         val style = TextStyle().tabular()
         assertEquals("tnum", style.fontFeatureSettings)
+    }
+
+    @Test
+    fun sceneRulesSummaryFormatsActiveRules() {
+        val rules = SceneRules(
+            bluetooth = true,
+            automatic = false,
+            economy = true,
+            mapEnabled = true,
+            zones = setOf("c01", "c02"),
+            classes = listOf(WeeklyClass.parse("1 08:00-09:30")),
+            privateWifi = ByteArray(32)
+        )
+        val summary = sceneRulesSummary(rules)
+        assertTrue("蓝牙优先" in summary)
+        assertTrue("省电" in summary)
+        assertTrue("声音地图" in summary)
+        assertTrue("2 隐私区" in summary)
+        assertTrue("1 课程" in summary)
+        assertTrue("1 摘要规则" in summary)
+        assertEquals("", sceneRulesSummary(null))
     }
 
     @Test
