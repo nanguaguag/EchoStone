@@ -29,4 +29,10 @@
     <string name="briefing_title">回顾与健康雷达</string>
     <string name="vault_title">保险库与安全</string>
     <string name="models_title">离线模型管理</string>
+    <string name="developer_tools">开发者诊断</string>
+    <string name="check_opus">测试 Opus 写入</string>
+    <string name="check_flashback">测试内存回溯</string>
+    <string name="guardian_overview">守护总览</string>
+    <string name="readiness">系统就绪度清单</string>
+    <string name="ram_mode">极简内存回溯模式</string>
 </resources>

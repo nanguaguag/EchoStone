@@ -50,6 +50,9 @@ internal data class PrivilegeSnapshot(
     val privilegedBgFgsGranted: Boolean = false,
     val notificationsGranted: Boolean = true,
     val usageAccessGranted: Boolean = false,
+    val bluetooth: Boolean = false,
+    val modelFiles: Int = 0,
+    val backgroundOps: Boolean? = null,
     val systemInstall: Boolean = false,
     val storageTier: StorageTier = StorageTier.DE_STAGING
 )
@@ -161,7 +164,22 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
                 }
             }
             val appFlags = context.applicationInfo.flags
+            val storage = StorageTierManager.create(context)
+            val ops = runCatching {
+                val manager = requireNotNull(context.getSystemService(AppOpsManager::class.java))
+                listOf("android:run_in_background", "android:run_any_in_background").all {
+                    manager.unsafeCheckOpNoThrow(it, Process.myUid(), context.packageName) == AppOpsManager.MODE_ALLOWED
+                }
+            }.getOrNull()
+            val files = if (storage.currentTier() == StorageTier.CE_HOT_VAULT) runCatching {
+                com.melonhu.echovault.core.ai.ModelManager.assets.count {
+                    File(storage.ceModelsDir(), it.name).length() == it.size
+                }
+            }.getOrDefault(0) else 0
             privilegeFlow.value = PrivilegeSnapshot(
+                bluetooth = Build.VERSION.SDK_INT < 31 || hasPermission(Manifest.permission.BLUETOOTH_CONNECT),
+                modelFiles = files,
+                backgroundOps = ops,
                 recordAudioGranted = hasPermission(Manifest.permission.RECORD_AUDIO),
                 captureAudioOutputGranted = hasPermission("android.permission.CAPTURE_AUDIO_OUTPUT"),
                 controlInCallGranted = hasPermission("android.permission.CONTROL_INCALL_EXPERIENCE"),

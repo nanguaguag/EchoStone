@@ -2,7 +2,7 @@
 
 > **Audience**: Coding Agent (Codex) executing work orders sequentially in focused sessions.
 > **Current `main` Baseline**: `v0.3.0-v3` (`versionCode = 3`, unified V1 + V2 + V3 + `V2-11` P0 `:guardian` anti-kill/stealth).
-> **Active Next Queue**: **Phase 4 (`V4-01` – `V4-07`)** — Context anchors, L2 `WebRTC VAD`/AGC, Exobrain RAG, audio privacy redaction, calendar/analytics, real waveform/model downloader, and product console polish.
+> **Completed on host**: **Phase 4 (`V4-01` – `V4-07`)** — Context anchors, L2 `WebRTC VAD`/AGC, Exobrain RAG, audio privacy redaction, calendar/analytics, real waveform/model downloader, and product console polish.
 
 ---
 
@@ -62,7 +62,7 @@ Before touching any file, read in order:
 9. [V3-09](V3-09_isolated_local_llm_digest_and_classroom.md) — Isolated `:ai` 3B Local LLM (`llama.cpp`) Daily Digest, Action Items & Classroom Notes (`DONE`)
 10. [V3-10](V3-10_material3_ui_overhaul_and_v3_verification.md) — Full Material 3 UI Overhaul & V3 End-to-End Verification Harness (`DONE`)
 
-### Phase 4: V4 — Context Anchors, Exobrain RAG, Audio Privacy & Product Polish (`V4-01` – `V4-07`) — `QUEUED`
+### Phase 4: V4 — Context Anchors, Exobrain RAG, Audio Privacy & Product Polish (`V4-01` – `V4-07`) — `DONE` on host · [device checks pending](../docs/V4_DEVICE_VERIFICATION.md)
 
 > **V4 Execution Rules**:
 > * Work on `main` or an explicit `feat/v4-*` branch, keeping all `AGENTS.md` red lines and `ADR-001`–`ADR-022` intact (`ADR-017` visible SOS, `ADR-019` `:guardian` anti-kill + self-only stealth).

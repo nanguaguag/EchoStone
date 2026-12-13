@@ -363,7 +363,7 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
                 args.add(speaker)
             }
             if (cell != null) {
-                append("AND a.cell_id=? ")
+                append(if (cell.startsWith("w")) "AND a.wifi_ssid=? " else "AND a.cell_id=? ")
                 args.add(cell)
             }
             if (anchor != null) {

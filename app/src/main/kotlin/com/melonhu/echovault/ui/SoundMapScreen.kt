@@ -16,11 +16,11 @@ import kotlinx.coroutines.CancellationException
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun SoundMapScreen(keys: List<String>, vm: TimelineViewModel) {
+internal fun SoundMapScreen(keys: List<String>, vm: TimelineViewModel, filters: SearchFilters) {
     var show by remember { mutableStateOf(false) }
     AssistChip({ show = true }, { Text("声音地图") })
     if (!show) return
-    var key by remember(keys) { mutableStateOf(keys.firstOrNull()) }
+    var key by remember(keys) { mutableStateOf(filters.cell?.takeIf { it in keys } ?: keys.firstOrNull()) }
     var days by remember { mutableIntStateOf(7) }
     var rows by remember(key, days) { mutableStateOf<List<SegmentRecord>?>(null) }
     var failed by remember(key, days) { mutableStateOf(false) }
@@ -51,6 +51,10 @@ internal fun SoundMapScreen(keys: List<String>, vm: TimelineViewModel) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (n in listOf(1, 7, 30)) FilterChip(days == n, { days = n }, { Text("近 $n 天") })
             }
+            TextButton({
+                vm.filters(filters.atPlace(key.takeUnless { it == filters.cell }))
+                show = false
+            }) { Text(if (key == filters.cell) "清除地点筛选" else "在时间线和问答中使用此地点") }
             when {
                 failed -> Text("无法读取加密索引")
                 rows == null -> LinearProgressIndicator()

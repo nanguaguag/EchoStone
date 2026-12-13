@@ -93,7 +93,7 @@ internal class SosActivity : ComponentActivity() {
                     }
                 }, enabled = state.pid != 0 && !state.running)
             }
-            Text("关闭 Guardian 后可修改。按键需特权模块。开启 Guardian 后才能缓冲，退出本页停止追加音频。")
+            Text("关闭录音守护后可修改。按键需特权模块。开启守护后才能缓冲，退出本页停止追加音频。")
             if (state.available) {
                 OutlinedButton({
                     if (recording) {

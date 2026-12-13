@@ -24,6 +24,7 @@ internal data class SearchFilters(
     val speaker: String? = null, val cell: String? = null, val hybrid: Boolean = true,
     val inspirationOnly: Boolean = false
 ) {
+    fun atPlace(key: String?) = copy(cell = key)
     val related get() = term.isNotBlank() && hybrid && this == SearchFilters(term = term)
 }
 

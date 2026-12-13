@@ -85,10 +85,11 @@ open class MainActivity : FragmentActivity() {
                                     startActivity(Intent(this@MainActivity, SosActivity::class.java))
                                 }
                             }
-                            MemoryScreen(timeline, { startActivity(Intent(this@MainActivity, SosActivity::class.java)) }) { confirmDeletion ->
+                            MemoryScreen(timeline, { startActivity(Intent(this@MainActivity, SosActivity::class.java)) }) { confirmDeletion, navigate ->
                                 DebugConsoleScreen(
                                     onReview = { startActivity(Intent(this@MainActivity, SosActivity::class.java)) },
                                     state = state,
+                                    navigate = navigate,
                                     onToggleGuardian = ::handleGuardianToggle,
                                     onToggleSpeakerAntiPollution = viewModel::setSpeakerAntiPollution,
                                     onToggleMinimalNotification = viewModel::setMinimalNotification,

@@ -1,6 +1,6 @@
 # Work Order `V4-07`: Product Console Polish, Developer Diagnostics Isolation & V4 Verification Suite
 
-* **Status**: `TODO`
+* **Status**: `DONE` (host, PENDING_DEVICE / PENDING_PRIV_DEVICE)
 * **Modules**: `:app` (`ui/`, `res/values/strings.xml`), `scripts/`, `docs/`
 * **Depends On**: `V4-01` .. `V4-06`
 

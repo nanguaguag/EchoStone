@@ -60,7 +60,7 @@ internal fun emotionDisplayLabel(tag: String?) = when (tag?.uppercase()) {
 
 @Composable
 internal fun MemoryScreen(
-    vm: TimelineViewModel, review: () -> Unit, diagnostics: @Composable (() -> Unit) -> Unit
+    vm: TimelineViewModel, review: () -> Unit, diagnostics: @Composable (() -> Unit, (Int) -> Unit) -> Unit
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     var tab by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(0) }
@@ -127,7 +127,7 @@ internal fun MemoryScreen(
                             1 -> Briefing(vm)
                             2 -> VaultSettings()
                             3 -> Models(state, vm)
-                            else -> diagnostics { confirm = true }
+                            else -> diagnostics({ confirm = true }, { tab = it })
                         }
                     }
                 }
@@ -176,6 +176,9 @@ private fun Timeline(state: TimelineState, vm: TimelineViewModel, review: () -> 
             }
         )
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ExobrainRagSheet(f, vm)
+            SoundMapScreen(state.cells, vm, f)
+            if (f.cell != null) InputChip(true, { vm.filters(f.atPlace(null)) }, { Text("清除地点") })
             FilterChip(f == SearchFilters(), { vm.filters(SearchFilters()) }, { Text("全部") })
             FilterChip(f.hybrid, { vm.filters(f.copy(hybrid = !f.hybrid)) }, { Text("语义关联") })
             FilterChip(f.inspirationOnly, { vm.filters(f.copy(inspirationOnly = !f.inspirationOnly)) }, { Text("💡 灵感") })
@@ -200,8 +203,6 @@ private fun Timeline(state: TimelineState, vm: TimelineViewModel, review: () -> 
                     label = { Text(name) }
                 )
             }
-            ExobrainRagSheet(f, vm)
-            SoundMapScreen(state.cells, vm)
             for (anchor in state.anchors) {
                 FilterChip(
                     selected = f.anchor == anchor,
@@ -275,11 +276,13 @@ private fun Timeline(state: TimelineState, vm: TimelineViewModel, review: () -> 
     }
 }
 
+internal fun waveformBars(bins: FloatArray?) = bins ?: FloatArray(64) { .12f }
+
 @Composable
 private fun WaveformBar(bins: FloatArray?, progress: Float, preview: (Float?) -> Unit, seek: (Float) -> Unit) {
     val activeColor = MaterialTheme.colorScheme.primary
     val inactiveColor = MaterialTheme.colorScheme.surfaceContainerHighest
-    val bars = bins ?: remember { FloatArray(64) { .12f } }
+    val bars = remember(bins) { waveformBars(bins) }
     val onSeek by rememberUpdatedState(seek)
     val onPreview by rememberUpdatedState(preview)
     Canvas(Modifier.fillMaxWidth().height(44.dp).pointerInput(Unit) {

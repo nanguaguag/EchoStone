@@ -57,7 +57,7 @@ internal class RagQueryEngine(private val context: Context) {
 
     suspend fun ask(
         question: String, history: List<RagTurn>, speaker: String?, source: String?,
-        from: Long = 0, until: Long = Long.MAX_VALUE
+        from: Long = 0, until: Long = Long.MAX_VALUE, place: String? = null
     ) = withContext(Dispatchers.IO) {
         try {
             if (!available()) return@withContext RagTurn(question, RagFormat.unavailable)
@@ -66,11 +66,12 @@ internal class RagQueryEngine(private val context: Context) {
             val vector = engine.embedQuery((query + " " + history.lastOrNull()?.question.orEmpty()).take(256))
             ensureActive()
             val evidence = SqlcipherSegmentStore(context, storage).use { store ->
-                val lexical = store.timeline(query, source, null, null, speaker)
+                val lexical = store.timeline(query, source, null, null, speaker, place)
                 val summaries = store.digests.matchingSources(query)
                 val selected = mutableListOf<RagCitation>()
                 for ((row, text, offset) in store.related(lexical, vector, summaries)) {
                     ensureActive()
+                    if (place != null && place != row.cellId && place != row.wifiSsid) continue
                     val time = row.startEpochMs + offset
                     if (time !in from until until || source != null && source != row.sourceType) continue
                     val excerpt = RagFormat.clean(text, 140)

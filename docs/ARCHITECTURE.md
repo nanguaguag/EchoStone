@@ -402,7 +402,7 @@ briefing/health, vault/security, models, and diagnostics. Keeps ADR-002 baseline
 1.4.0 with zero Material 2 controls, pure-Kotlin BIP-39 QR code, Conflict Radar, voiceprint
 avatars, waveform bar, dosimeter gauge, security/disguise/VoIP controls, and MIUI keep-alive audit.
 
-### Phase 4 queued extensions (`V4-01` – `V4-07`)
+### Phase 4 implemented extensions (`V4-01` – `V4-07`)
 
 Phase 4 (`workorders/V4-01_*`..`V4-07_*`) completes the remaining blueprint gaps on top of the
 verified `v0.3.0-v3` foundation: salted `wifi_ssid`/`cell_id` context anchors + geofence/schedule
@@ -448,3 +448,9 @@ resources to fit both ABIs. Other library translations fall back to defaults.
 Conversation uses 64 real RMS bins. The model screen supports manually started verified
 downloads alongside browser/import. Apache Commons Compress 1.27.1 resolved from the version
 catalog for the official KWS archive. The real upstream fixture was present for the JVM test.
+
+### V4-07
+
+Guardian controls, setup checks and RAM flashback stay on the Console. Developer diagnostics
+are in a separate modal. Sound Map selections scope timeline and RAG while retaining source
+and speaker filters. See [V4 verification](V4_DEVICE_VERIFICATION.md) for outstanding checks.

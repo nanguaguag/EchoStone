@@ -591,3 +591,11 @@ Five KWS assets share the pinned wenetspeech-3.3M-2024-01-01 tar.bz2 from the k2
 sherpa-onnx kws-models release. Only exact named members are imported. For the optional
 archive test place that release file at app/build/fixtures/kws.tar.bz2.
 The local HTTP ServerSocket tests exercise transfer only, never production URL selection.
+
+### V4-07
+
+Readiness is derived from DiagnosticsUiState on the UI thread. IO refresh samples Bluetooth,
+background AppOps and external file sizes. Model hashes are checked on the Models tab.
+System framework heartbeat does not establish System UI or VoIP readiness. Unknown scopes
+require separate verification. The map selection key remains a local opaque filter for RAG
+and timeline queries. Developer controls and live diagnostics are only in the secondary sheet.

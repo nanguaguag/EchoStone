@@ -51,6 +51,7 @@ internal fun ExobrainRagSheet(filters: SearchFilters, vm: TimelineViewModel) {
                 false -> RagFormat.unavailable
                 null -> "检查模型和设备状态…"
             })
+            if (filters.cell != null) Text("仅检索声音地图所选地点")
             Text("说话人：${filters.speaker ?: "全部"} · 来源：${filters.source ?: "全部"}")
             Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
                 FilterChip(week, { week = !week }, { Text("仅近七天") }, enabled = job == null)
@@ -69,7 +70,8 @@ internal fun ExobrainRagSheet(filters: SearchFilters, vm: TimelineViewModel) {
                     job = scope.launch {
                         try {
                             val since = if (week) System.currentTimeMillis() - 604800000L else 0L
-                            val turn = engine.ask(question, history, filters.speaker, filters.source, since)
+                            val turn = engine.ask(question, history, filters.speaker, filters.source,
+                                since, place = filters.cell)
                             history = history.takeLast(5) + turn
                         } finally {
                             job = null
