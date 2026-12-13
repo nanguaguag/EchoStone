@@ -21,6 +21,7 @@ import com.melonhu.echovault.storage.CoachMetric
 import com.melonhu.echovault.storage.DailyHealthMetric
 import com.melonhu.echovault.storage.SqlcipherSegmentStore
 import com.melonhu.echovault.storage.StorageTierManager
+import com.melonhu.echovault.ui.components.TonalSectionCard
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -33,12 +34,7 @@ internal fun dosimeterFraction(exposureMs: Long, dailyBudgetMs: Long = 3_600_000
 
 @Composable
 internal fun Panel(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(title, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
-            content()
-        }
-    }
+    TonalSectionCard(title = title, content = content)
 }
 
 private val sourceLink = Regex("""^- \[ ] (.+) \[回听]\(echo://segment/([a-fA-F0-9-]+)/(\d+)\)$""")

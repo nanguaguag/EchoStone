@@ -2,6 +2,8 @@ package com.melonhu.echovault.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Whatshot
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -11,6 +13,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.melonhu.echovault.storage.AcousticHistory
 import com.melonhu.echovault.storage.DailyHealthMetric
+import com.melonhu.echovault.ui.components.BadgeTone
+import com.melonhu.echovault.ui.components.LegendDot
+import com.melonhu.echovault.ui.components.StatusBadge
+import com.melonhu.echovault.ui.theme.tabular
 
 @Composable
 internal fun HealthAnalyticsCharts(metrics: List<DailyHealthMetric>, history: AcousticHistory) {
@@ -40,14 +46,20 @@ internal fun HealthAnalyticsCharts(metrics: List<DailyHealthMetric>, history: Ac
         val moods = history.emotions.takeLast(days)
         Text("每日情绪 · 愤怒 / 开心 / 悲伤 / 平静")
         val palette = listOf(colors.error, colors.primary, colors.tertiary, colors.outline)
-        Row {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             listOf("愤怒", "开心", "悲伤", "平静").forEachIndexed { i, name ->
-                Text("● $name  ", color = palette[i], style = MaterialTheme.typography.labelSmall)
+                LegendDot(color = palette[i], label = name)
             }
         }
         Bars(moods.map { it.map(Int::toFloat) }, palette)
         moods.forEachIndexed { i, counts ->
-            if (counts[0] >= 3) Text("🔥 ${dates[i]} · 愤怒标签 ${counts[0]} 次", color = colors.error)
+            if (counts[0] >= 3) {
+                StatusBadge(
+                    label = "${dates[i]} · 愤怒标签 ${counts[0]} 次",
+                    icon = Icons.Outlined.Whatshot,
+                    tone = BadgeTone.Error
+                )
+            }
         }
         Text("夜间活动 · 每行一晚，按片段开始时间")
         Text("22    23    00    01    02    03    04    05    06", style = MaterialTheme.typography.labelSmall)

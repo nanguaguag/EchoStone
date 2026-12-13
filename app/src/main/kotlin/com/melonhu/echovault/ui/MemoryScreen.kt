@@ -32,6 +32,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.melonhu.echovault.R
 import com.melonhu.echovault.core.ai.ModelManager
 import com.melonhu.echovault.storage.SegmentRecord
+import com.melonhu.echovault.ui.components.BadgeTone
+import com.melonhu.echovault.ui.components.StatusBadge
+import com.melonhu.echovault.ui.theme.tabular
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -181,7 +184,12 @@ private fun Timeline(state: TimelineState, vm: TimelineViewModel, review: () -> 
             if (f.cell != null) InputChip(true, { vm.filters(f.atPlace(null)) }, { Text("清除地点") })
             FilterChip(f == SearchFilters(), { vm.filters(SearchFilters()) }, { Text("全部") })
             FilterChip(f.hybrid, { vm.filters(f.copy(hybrid = !f.hybrid)) }, { Text("语义关联") })
-            FilterChip(f.inspirationOnly, { vm.filters(f.copy(inspirationOnly = !f.inspirationOnly)) }, { Text("💡 灵感") })
+            FilterChip(
+                selected = f.inspirationOnly,
+                onClick = { vm.filters(f.copy(inspirationOnly = !f.inspirationOnly)) },
+                label = { Text("灵感") },
+                leadingIcon = { Icon(Icons.Outlined.Lightbulb, null, Modifier.size(16.dp)) }
+            )
             for (tag in listOf("amb", "call", "voip", "bt", "sos")) {
                 FilterChip(
                     selected = f.source == tag,
@@ -189,11 +197,14 @@ private fun Timeline(state: TimelineState, vm: TimelineViewModel, review: () -> 
                     label = { Text(sourceDisplayLabel(tag)) }
                 )
             }
-            for ((tag, label) in listOf("ANGRY" to "🔥 冲突", "HAPPY" to "开心", "SAD" to "悲伤", "NEUTRAL" to "平静")) {
+            for ((tag, label) in listOf("ANGRY" to "冲突", "HAPPY" to "开心", "SAD" to "悲伤", "NEUTRAL" to "平静")) {
                 FilterChip(
                     selected = f.emotion == tag,
                     onClick = { vm.filters(f.copy(emotion = tag.takeUnless { it == f.emotion })) },
-                    label = { Text(label) }
+                    label = { Text(label) },
+                    leadingIcon = if (tag == "ANGRY") {
+                        { Icon(Icons.Outlined.Whatshot, null, Modifier.size(16.dp)) }
+                    } else null
                 )
             }
             for (name in state.speakers) {
@@ -240,22 +251,14 @@ private fun Timeline(state: TimelineState, vm: TimelineViewModel, review: () -> 
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Text(
                                         date.format(Instant.ofEpochMilli(row.startEpochMs)) + "  ·  " + sourceDisplayLabel(row.sourceType),
-                                        style = MaterialTheme.typography.labelLarge,
+                                        style = MaterialTheme.typography.labelLarge.tabular(),
                                         color = MaterialTheme.colorScheme.primary
                                     )
-                                    if (hasConflict) Text("🔥", style = MaterialTheme.typography.labelLarge)
+                                    if (hasConflict) {
+                                        StatusBadge("冲突", icon = Icons.Outlined.Whatshot, tone = BadgeTone.Error)
+                                    }
                                     if (isInspiration) {
-                                        Surface(
-                                            shape = MaterialTheme.shapes.small,
-                                            color = MaterialTheme.colorScheme.tertiaryContainer
-                                        ) {
-                                            Text(
-                                                "💡 灵感",
-                                                Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onTertiaryContainer
-                                            )
-                                        }
+                                        StatusBadge("灵感", icon = Icons.Outlined.Lightbulb, tone = BadgeTone.Highlight)
                                     }
                                 }
                                 Text(
@@ -414,17 +417,11 @@ private fun Conversation(state: TimelineState, row: SegmentRecord, vm: TimelineV
                                     Text("${time(turn.startMs)} · $speakerLabel", style = MaterialTheme.typography.labelMedium)
                                     val mood = emotionDisplayLabel(turn.emotion)
                                     if (mood.isNotEmpty()) {
-                                        Surface(
-                                            shape = MaterialTheme.shapes.small,
-                                            color = if (turn.emotion == "ANGRY") MaterialTheme.colorScheme.errorContainer
-                                                else MaterialTheme.colorScheme.surfaceContainerHighest
-                                        ) {
-                                            Text(
-                                                if (turn.emotion == "ANGRY") "🔥 $mood" else mood,
-                                                Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                                style = MaterialTheme.typography.labelSmall
-                                            )
-                                        }
+                                        StatusBadge(
+                                            label = mood,
+                                            icon = if (turn.emotion == "ANGRY") Icons.Outlined.Whatshot else null,
+                                            tone = if (turn.emotion == "ANGRY") BadgeTone.Error else BadgeTone.Neutral
+                                        )
                                     }
                                     if (!turn.events.isNullOrBlank()) {
                                         Surface(
@@ -500,7 +497,7 @@ private fun Models(state: TimelineState, vm: TimelineViewModel) {
         }
         if (ModelManager.kws.all { state.models[it.name] == true }) item {
             Panel("灵感胶囊唤醒词（离线 KWS）") {
-                Text("启用后在实时录音与夜间批处理中自动为命中片段打标 💡灵感 并收藏。")
+                Text("启用后在实时录音与夜间批处理中自动为命中片段打标「灵感」并收藏。")
                 Row(Modifier.horizontalScroll(rememberScrollState())) {
                     for (word in listOf("", "小爱同学", "你好问问", "小艺小艺", "小米小米")) {
                         TextButton({ vm.keyword(word) }) { Text(word.ifEmpty { "关闭" }) }
