@@ -1,5 +1,7 @@
 #pragma once
 
+#include "echovault/soft_agc.hpp"
+
 #include "echovault/biquad_hpf.hpp"
 #include "echovault/energy_gate.hpp"
 #include "echovault/ogg_opus_muxer.hpp"
@@ -29,6 +31,7 @@ struct PipelineConfig {
     int hangover_ms = 1200;
     int max_segment_seconds = 300;
     ZcrBounds zcr_bounds{};
+    bool enable_fvad = false;
     bool ram_flashback_only = false;
     std::size_t flashback_max_bytes = RamFlashbackRing::kDefaultBytes;
     uint32_t flashback_duration_ms = RamFlashbackRing::kDefaultDurationMs;
@@ -111,6 +114,8 @@ private:
     PipelineConfig config_;
     BiquadHpf hpf_;
     EnergyGate energy_gate_;
+    WebRtcVad web_rtc_;
+    SoftAgc agc_;
     PcmRingBuffer ring_buffer_;
     RamFlashbackRing flashback_ring_;
     OggOpusMuxer muxer_;

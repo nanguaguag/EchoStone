@@ -58,7 +58,26 @@ target_include_directories(echovault_file_io PRIVATE "${CMAKE_CURRENT_SOURCE_DIR
 target_compile_options(echovault_file_io PRIVATE -Wall -Wextra -Wpedantic
     $<$<NOT:$<BOOL:${ANDROID}>>:-Werror>)
 
+set(FVAD_ARCHIVE "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/libfvad/source.tar.gz")
+set(FVAD_DEFAULT OFF)
+if(EXISTS "${FVAD_ARCHIVE}")
+    set(FVAD_DEFAULT ON)
+endif()
+option(ECHOVAULT_ENABLE_FVAD "Use WebRTC voice detection" ${FVAD_DEFAULT})
+if(ECHOVAULT_ENABLE_FVAD)
+    set(FVAD_REV "532ab666c20d3cfda38bca63abbb0f152706c369")
+    set(FVAD_DIR "${CMAKE_CURRENT_BINARY_DIR}/libfvad-${FVAD_REV}")
+    file(SHA256 "${FVAD_ARCHIVE}" FVAD_SHA)
+    if(NOT FVAD_SHA STREQUAL "bf639e4a5bc37b1c90e047c42524e80a1d0cecadeb6e0a61a33580fca22a00ab")
+        message(FATAL_ERROR "Invalid libfvad archive")
+    endif()
+    file(ARCHIVE_EXTRACT INPUT "${FVAD_ARCHIVE}" DESTINATION "${CMAKE_CURRENT_BINARY_DIR}")
+    add_subdirectory("${FVAD_DIR}/src" fvad-build EXCLUDE_FROM_ALL)
+    target_compile_options(fvad PRIVATE -Os)
+endif()
+
 add_library(echovault_dsp STATIC
+    src/soft_agc.cpp
     src/biquad_hpf.cpp
     src/energy_gate.cpp
     src/silero_vad.cpp
@@ -89,6 +108,10 @@ target_compile_options(echovault_dsp
 )
 
 target_link_libraries(echovault_dsp PRIVATE echovault_file_io)
+target_compile_definitions(echovault_dsp PUBLIC ECHOVAULT_ENABLE_FVAD=$<BOOL:${ECHOVAULT_ENABLE_FVAD}>)
+if(ECHOVAULT_ENABLE_FVAD)
+    target_link_libraries(echovault_dsp PRIVATE fvad)
+endif()
 
 if(ECHOVAULT_HAS_OPUS)
     target_link_libraries(echovault_dsp PRIVATE ${ECHOVAULT_OPUS_TARGET})
@@ -148,6 +171,9 @@ if(NOT ANDROID AND ECHOVAULT_BUILD_TESTS)
             -Werror
     )
 
+    if(ECHOVAULT_ENABLE_FVAD)
+        target_compile_definitions(echovault_host_tests PRIVATE FVAD_SAMPLE="${FVAD_DIR}/tests/data/audio_tiny16.wav")
+    endif()
     add_test(NAME echovault_dsp_host_tests COMMAND echovault_host_tests)
 endif()
 

@@ -76,6 +76,7 @@ internal data class DiagnosticsUiState(
     val activeMode: CaptureSourceMode = CaptureSourceMode.IDLE,
     val speakerAntiPollutionEnabled: Boolean = true,
     val minimalNotification: Boolean = true,
+    val preferHotword: Boolean = false,
     val stealthMode: Boolean = false,
     val nativeLoaded: Boolean = false,
     val littleCoresPinned: Boolean? = null,
@@ -110,6 +111,7 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
             pid = snapshot.pid, mic = snapshot.mic, voipActive = snapshot.voipActive, dashcam = snapshot.ramEnabled,
             ramActive = snapshot.ramActive, sosReviewPending = snapshot.review, serviceRunning = snapshot.running,
             guardianArmed = snapshot.armed, activeMode = snapshot.mode, speakerAntiPollutionEnabled = snapshot.speaker,
+            preferHotword = snapshot.preferHotword,
             minimalNotification = snapshot.minimalNotification, stealthMode = snapshot.stealthMode,
             nativeLoaded = snapshot.loaded, littleCoresPinned = snapshot.pinned, nativeMetrics = snapshot.metrics,
             bridgeApiVersion = snapshot.bridge, events = snapshot.events
@@ -239,6 +241,10 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
 
     fun setMinimalNotification(enabled: Boolean) {
         viewModelScope.launch { client.call { it.setMinimalNotification(enabled) } }
+    }
+
+    fun setPreferHotword(enabled: Boolean) {
+        viewModelScope.launch { client.call { it.setPreferHotword(enabled) } }
     }
 
     fun setStealthMode(enabled: Boolean) {

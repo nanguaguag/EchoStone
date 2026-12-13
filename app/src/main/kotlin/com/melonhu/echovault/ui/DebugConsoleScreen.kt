@@ -50,6 +50,7 @@ internal fun DebugConsoleScreen(
     onToggleGuardian: (Boolean) -> Unit,
     onToggleSpeakerAntiPollution: (Boolean) -> Unit,
     onToggleMinimalNotification: (Boolean) -> Unit,
+    onPreferHotword: (Boolean) -> Unit,
     onToggleStealthMode: (Boolean) -> Unit,
     onRunNativeSmoke: () -> Unit,
     onRunRamFreeze: () -> Unit,
@@ -83,7 +84,7 @@ internal fun DebugConsoleScreen(
                     onToggleGuardian,
                     onToggleSpeakerAntiPollution,
                     onToggleMinimalNotification,
-                    onToggleStealthMode
+                    onPreferHotword, onToggleStealthMode
                 )
             }
             item {
@@ -136,6 +137,7 @@ private fun CaptureControls(
     onToggleGuardian: (Boolean) -> Unit,
     onToggleSpeakerAntiPollution: (Boolean) -> Unit,
     onToggleMinimalNotification: (Boolean) -> Unit,
+    onPreferHotword: (Boolean) -> Unit,
     onToggleStealthMode: (Boolean) -> Unit
 ) {
     Card(
@@ -204,6 +206,14 @@ private fun CaptureControls(
                     enabled = state.pid > 0,
                     modifier = Modifier.semantics { contentDescription = "隐藏自身麦克风绿点" }
                 )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("优先尝试 HOTWORD 麦克风", style = MaterialTheme.typography.bodyMedium)
+                    Text("需特权授权，关闭极简通知和隐身。不可用时自动回退。", style = MaterialTheme.typography.bodySmall)
+                }
+                Switch(state.preferHotword, onPreferHotword, enabled = state.pid > 0 &&
+                    (state.preferHotword || !state.stealthMode && !state.minimalNotification))
             }
         }
     }

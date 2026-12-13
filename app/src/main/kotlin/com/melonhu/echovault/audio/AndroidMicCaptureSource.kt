@@ -95,12 +95,16 @@ internal class AndroidMicCaptureSource(private val audioSources: IntArray) : Pcm
         // Hidden AOSP AudioSource.HOTWORD constant. Tried only with the explicit option and permission.
         private const val AUDIO_SOURCE_HOTWORD = 1999
 
-        fun ambient(context: Context, preferHotword: Boolean = false): AndroidMicCaptureSource {
+        fun candidates(preferHotword: Boolean, granted: Boolean): IntArray {
             val standard = intArrayOf(MediaRecorder.AudioSource.VOICE_RECOGNITION, MediaRecorder.AudioSource.MIC)
-            val canUseHotword = preferHotword && ContextCompat.checkSelfPermission(
+            return if (preferHotword && granted) intArrayOf(AUDIO_SOURCE_HOTWORD) + standard else standard
+        }
+
+        fun ambient(context: Context, preferHotword: Boolean = false): AndroidMicCaptureSource {
+            val granted = ContextCompat.checkSelfPermission(
                 context, "android.permission.CAPTURE_AUDIO_HOTWORD"
             ) == PackageManager.PERMISSION_GRANTED
-            return AndroidMicCaptureSource(if (canUseHotword) intArrayOf(AUDIO_SOURCE_HOTWORD) + standard else standard)
+            return AndroidMicCaptureSource(candidates(preferHotword, granted))
         }
     }
 }

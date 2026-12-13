@@ -417,3 +417,10 @@ health/emotion charts (`V4-05`), real decoded Opus RMS waveforms + verified in-a
 Opt-in Sound Map groups CE segments by salted network or coarse cell and opens recent recordings.
 The scene worker samples passively. Private cell rules fail closed on missing identity.
 Weekly local classes select 32 kbps after privacy checks. No calendar or GPS access added.
+
+### V4-02
+
+WebRTC mode 2 supplements energy and ZCR before Silero on ambient/BT frames. Classroom
+AGC runs only at 32 kbps. HOTWORD is opt-in and retains concurrency backoff.
+Also passed cmake -S native-audio-engine -B build-host/vad-off -G Ninja -DECHOVAULT_ENABLE_FVAD=OFF,
+cmake --build build-host/vad-off and ctest --test-dir build-host/vad-off --output-on-failure (1/1).

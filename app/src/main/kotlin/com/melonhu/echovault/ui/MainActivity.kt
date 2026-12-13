@@ -92,6 +92,7 @@ open class MainActivity : FragmentActivity() {
                                     onToggleGuardian = ::handleGuardianToggle,
                                     onToggleSpeakerAntiPollution = viewModel::setSpeakerAntiPollution,
                                     onToggleMinimalNotification = viewModel::setMinimalNotification,
+                                    onPreferHotword = viewModel::setPreferHotword,
                                     onToggleStealthMode = viewModel::setStealthMode,
                                     onRunNativeSmoke = viewModel::runNativeSmokeCheck,
                                     onRunRamFreeze = viewModel::runRamFreezeCheck,

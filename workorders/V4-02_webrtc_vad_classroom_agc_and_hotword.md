@@ -1,6 +1,6 @@
 # Work Order `V4-02`: Optional L2 `WebRTC VAD (libfvad)`, `HOTWORD` Concurrency & Classroom Far-Field AGC
 
-* **Status**: `TODO`
+* **Status**: `DONE` (host, PENDING_DEVICE / PENDING_PRIV_DEVICE)
 * **Modules**: `:native-audio-engine/`, `:app` (`audio/`, `ui/`), `third_party/`, `docs/`
 * **Depends On**: `V3-10`
 

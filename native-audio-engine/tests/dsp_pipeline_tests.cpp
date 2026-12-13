@@ -633,7 +633,54 @@ void test_ogg_opus_muxer_1s_roundtrip() {
 
 }  // namespace
 
+void test_dsp_v4_enhancements() {
+    echovault::SoftAgc gain;
+    auto quiet = generate_sine(440, 16000, 20, 261);
+    auto frame = quiet;
+    for (int i = 0; i < 80; ++i) {
+        frame = quiet;
+        gain.process(frame);
+    }
+    EV_CHECK(*std::max_element(frame.begin(), frame.end()) > 1200, "Boost -45 dBFS input");
+    frame[0] = 32767;
+    frame[1] = -32768;
+    gain.process(frame);
+    EV_CHECK(frame[0] > 0 && frame[0] < 32767 && frame[1] < 0 && frame[1] > -32768, "Soft limit both peaks");
+
+    echovault::WebRtcVad detector;
+    EV_CHECK(detector.init(true), "Initialize WebRTC");
+    auto fan = generate_sine(60, 16000, 2000, 400);
+    int noise = 0;
+    for (int i = 0; i < 100; ++i) noise += detector.accepts(std::span(fan).subspan(i * 320, 320));
+#if ECHOVAULT_ENABLE_FVAD
+    EV_CHECK(noise < 20, "Reject stationary fan after warm-up");
+    detector.reset();
+    std::ifstream wav(FVAD_SAMPLE, std::ios::binary);
+    char chunk[4]{};
+    uint32_t size = 0;
+    wav.seekg(12);
+    while (wav.read(chunk, 4) && wav.read(reinterpret_cast<char*>(&size), 4)) {
+        if (std::memcmp(chunk, "data", 4) == 0) break;
+        wav.seekg(size + (size & 1), std::ios::cur);
+    }
+    int voiced = 0;
+    while (wav.read(reinterpret_cast<char*>(frame.data()), 640)) voiced += detector.accepts(frame);
+    EV_CHECK(voiced > 100, "Pass upstream 16 kHz speech");
+#else
+    EV_CHECK(noise == 100, "Disabled WebRTC passes through");
+#endif
+    echovault::PipelineConfig config;
+    config.enable_fvad = true;
+    echovault::AudioPipeline pipeline;
+    EV_CHECK(pipeline.init(config) && pipeline.update_mode("amb", 32000) == 0, "Classroom enabled");
+    watch_allocations = true;
+    const auto result = pipeline.process_pcm(fan, 1000);
+    watch_allocations = false;
+    EV_CHECK(result == 0 && allocation_count == 0, "No heap allocation for AGC and WebRTC frames");
+}
+
 int main() {
+    test_dsp_v4_enhancements();
     test_stateful_vad();
     test_biquad_hpf_attenuates_pocket_rumble();
     test_biquad_hpf_sweep_and_stereo();

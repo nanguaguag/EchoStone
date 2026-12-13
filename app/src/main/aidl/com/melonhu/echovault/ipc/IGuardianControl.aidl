@@ -20,4 +20,5 @@ interface IGuardianControl {
     String[] getVoipHookPackages();
     void setLiveKwsPhrase(String phrase);
     void setClassroomMicActive(boolean active);
+    boolean setPreferHotword(boolean enabled);
 }

@@ -49,6 +49,7 @@ internal class GuardianControlService : Service() {
             putBoolean("voipActive", com.melonhu.echovault.audio.VoipCaptureReceiver.isVoipActive)
             putStringArray("queue", Sos.queued.value.toTypedArray())
             putBoolean("minimalNotification", RecordingStartPolicy.isMinimalNotificationInDePrefs(applicationContext))
+            putBoolean("preferHotword", RecordingStartPolicy.preferHotword(applicationContext))
             putBoolean("stealthMode", RecordingStartPolicy.isStealthModeInDePrefs(applicationContext))
         }
 
@@ -98,6 +99,9 @@ internal class GuardianControlService : Service() {
             if (saved) Runtime.recordEvent("Service", "Minimal notification=$enabled")
             return saved
         }
+
+        override fun setPreferHotword(enabled: Boolean) =
+            RecordingStartPolicy.setPreferHotword(applicationContext, enabled)
 
         override fun setStealthMode(enabled: Boolean): Boolean {
             val saved = RecordingStartPolicy.setStealthModeInDePrefs(applicationContext, enabled)

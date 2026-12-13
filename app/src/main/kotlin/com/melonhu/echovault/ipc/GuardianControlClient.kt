@@ -40,6 +40,7 @@ internal data class GuardianSnapshot(
     val voipActive: Boolean = false,
     val queued: List<String> = emptyList(),
     val minimalNotification: Boolean = true,
+    val preferHotword: Boolean = false,
     val stealthMode: Boolean = false
 ) {
     companion object {
@@ -64,6 +65,7 @@ internal data class GuardianSnapshot(
             review = b.getBoolean("review"), voipActive = b.getBoolean("voipActive"),
             queued = b.getStringArray("queue").orEmpty().toList(),
             minimalNotification = b.getBoolean("minimalNotification", true),
+            preferHotword = b.getBoolean("preferHotword"),
             stealthMode = b.getBoolean("stealthMode", false)
         )
     }

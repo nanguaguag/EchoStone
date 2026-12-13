@@ -65,7 +65,7 @@ class EchoKeepAliveService : Service() {
     private var modeJob: Job? = null
     private var policyJob: Job? = null
     private var captureJob: Job? = null
-    private var source: PcmCaptureSource? = null
+    @Volatile private var source: PcmCaptureSource? = null
     @Volatile
     private var activeSink: NativeCaptureSink? = null
     private lateinit var router: BluetoothMicRouter
@@ -90,22 +90,20 @@ class EchoKeepAliveService : Service() {
 
         foregroundTracker = ForegroundPackageTracker(this)
         val activeMode = EchoRuntimeCoordinator.arbitrator.activeMode
-        val microphone = AndroidMicCaptureSource.ambient(this)
         router = BluetoothMicRouter(
             requireNotNull(getSystemService(AudioManager::class.java)), SceneAutomationEngine(this), foregroundTracker
         )
-        source = microphone
         EchoRuntimeCoordinator.setServiceRunning(true)
         EchoBridgeProvider.guardianActiveFlag = true
         EchoRuntimeCoordinator.arbitrator.updateSignals { it.copy(guardianEnabled = true, privacyMuted = true) }
 
         modeJob = serviceScope.launch {
             activeMode.collect { mode ->
-                if (mode != CaptureSourceMode.AMBIENT_GUARDIAN) microphone.interruptRead()
+                if (mode != CaptureSourceMode.AMBIENT_GUARDIAN) source?.interruptRead()
             }
         }
         policyJob = serviceScope.launch { monitorAudioPolicy() }
-        captureJob = serviceScope.launch(audioDispatcher) { captureAmbient(microphone) }
+        captureJob = serviceScope.launch(audioDispatcher) { captureAmbient() }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -193,7 +191,7 @@ class EchoKeepAliveService : Service() {
         }
     }
 
-    private suspend fun captureAmbient(microphone: AndroidMicCaptureSource) =
+    private suspend fun captureAmbient() =
         EchoRuntimeCoordinator.ambientCaptureMutex.withLock {
             val storage = StorageTierManager.create(this)
             val contextAnchors = ContextAnchorProvider(this) {
@@ -214,6 +212,11 @@ class EchoKeepAliveService : Service() {
             while (coroutine.isActive) {
                 activeMode.first { it == ambientMode }
                 val plan = router.plan
+                val revision = RecordingStartPolicy.sourceRevision
+                val useHotword = storage.currentTier() == StorageTier.CE_HOT_VAULT &&
+                    RecordingStartPolicy.allowHotword(this)
+                val microphone = AndroidMicCaptureSource.ambient(this, useHotword)
+                source = microphone
                 microphone.preferred = plan.input
                 val result = try {
                     SegmentIndex.open(this, storage).use { index ->
@@ -247,6 +250,7 @@ class EchoKeepAliveService : Service() {
                                     shouldCapture = {
                                         val latest = router.plan
                                         coroutine.isActive && activeMode.value == ambientMode &&
+                                            revision == RecordingStartPolicy.sourceRevision &&
                                             storage.currentTier() == paths.tier &&
                                             !latest.scene.muted && latest.input?.id == plan.input?.id
                                     },

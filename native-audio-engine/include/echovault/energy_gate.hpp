@@ -30,7 +30,7 @@ public:
                    int sample_rate_hz = 16000, int channels = 1, ZcrBounds bounds = {}) noexcept;
     void reset() noexcept;
 
-    [[nodiscard]] EnergyMetrics evaluate(std::span<const int16_t> pcm_frame) noexcept;
+    [[nodiscard]] EnergyMetrics evaluate(std::span<const int16_t> pcm_frame, bool voiced = true) noexcept;
 
 private:
     float threshold_dbfs_ = -42.0f;

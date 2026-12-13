@@ -64,6 +64,9 @@ bool AudioPipeline::init(const PipelineConfig& config,
     energy_gate_.configure(config_.energy_threshold_dbfs, config_.frame_ms, config_.hangover_ms,
                            config_.sample_rate_hz, config_.channels, config_.zcr_bounds);
 
+    agc_.reset();
+    if (!web_rtc_.init(config_.enable_fvad && config_.sample_rate_hz == 16000 &&
+                       config_.channels == 1 && config_.frame_ms == 20)) return false;
     vad_ = std::move(vad);
     encoder_ = encoder ? std::move(encoder) : create_opus_encoder();
     if (!encoder_->init(config_.sample_rate_hz, config_.channels, config_.bitrate_bps) ||
@@ -127,7 +130,10 @@ bool AudioPipeline::process_single_frame(std::span<int16_t> frame_pcm,
         return encode_and_mux_frame(frame_pcm, frame_epoch_ms);
     }
 
-    const EnergyMetrics metrics = energy_gate_.evaluate(frame_pcm);
+    const bool ambient = config_.source_tag == "amb" || config_.source_tag == "bt";
+    if (ambient && config_.bitrate_bps == 32000) agc_.process(frame_pcm);
+    const bool voiced = !ambient || web_rtc_.accepts(frame_pcm);
+    const EnergyMetrics metrics = energy_gate_.evaluate(frame_pcm, voiced);
     const bool candidate = metrics.speech_candidate &&
                            (!vad_ || vad_->is_speech(frame_pcm, config_.sample_rate_hz));
     const bool recording = stats_.recording_active;
@@ -265,6 +271,8 @@ int AudioPipeline::flush_segment() noexcept {
     leftover_samples_ = 0;
     ring_buffer_.clear();
     energy_gate_.reset();
+    agc_.reset();
+    web_rtc_.reset();
     hpf_.reset();
     if (vad_) {
         vad_->reset();
@@ -283,6 +291,7 @@ int AudioPipeline::update_mode(std::string source_tag, int bitrate_bps) {
         return -2;
     }
     config_.source_tag = std::move(source_tag);
+    if (config_.bitrate_bps != bitrate_bps) agc_.reset();
     config_.bitrate_bps = bitrate_bps;
     return 0;
 }

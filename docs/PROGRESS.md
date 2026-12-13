@@ -4,6 +4,43 @@
 
 ## Current Status
 
+### V4-02 · 2026-12-13
+
+WebRTC mode 2 supplements energy and ZCR before Silero on ambient/BT frames. Classroom
+AGC runs only at 32 kbps. HOTWORD is opt-in and retains concurrency backoff.
+Also passed cmake -S native-audio-engine -B build-host/vad-off -G Ninja -DECHOVAULT_ENABLE_FVAD=OFF,
+cmake --build build-host/vad-off and ctest --test-dir build-host/vad-off --output-on-failure (1/1).
+
+Host checks passed. CTest 1/1, Magisk sh -n, both Gradle builds, debugRuntimeClasspath
+(kotlin-stdlib 2.3.0 and annotations 13.0 only), every ELF LOAD 0x4000 and dexdump callbacks.
+R8 Kotlin metadata warnings remain. JVM columns are tests, failures, errors, skipped.
+
+```bash
+export JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10; export PATH="$JAVA_HOME/bin:$PATH"
+export ANDROID_HOME=/Users/huzongyao/Library/Android/sdk
+cmake -S native-audio-engine -B build-host -G Ninja
+cmake --build build-host
+ctest --test-dir build-host --output-on-failure --verbose
+for f in magisk-module/*.sh; do sh -n "$f"; done
+./gradlew :xposed-module:compileDebugKotlin :app:compileDebugKotlin :xposed-module:testDebugUnitTest --rerun :app:testDebugUnitTest --rerun :app:lintDebug :app:assembleDebug :xposed-module:dependencies --configuration debugRuntimeClasspath --no-daemon
+python3 scripts/verify_v2_apks.py
+./gradlew -PechoInstallId=com.melonhu.echovault :app:packageMagiskModule --no-daemon
+python3 scripts/verify_v2_apks.py --module app/build/outputs/magisk/EchoVault-magisk-0.3.0-v3.zip
+```
+```text
+app [83, 0, 0, 0]
+xposed-module [14, 0, 0, 0]
+0 errors, 43 warnings
+PASS arm64-v8a 18599418 bytes, 8 libraries, signature, identity, ZIP and Xposed
+PASS x86_64 19946978 bytes, 8 libraries, signature, identity, ZIP and Xposed
+PASS arm64-v8a 18599418 bytes, 8 libraries, signature, identity, ZIP and Xposed
+PASS module 18042097 bytes
+```
+
+PENDING_DEVICE / PENDING_PRIV_DEVICE — OEM source rejection, concurrency, real far-field level and battery.
+
+Next focus — V4-03.
+
 ### V4-01 · 2026-12-13
 
 Opt-in Sound Map groups CE segments by salted network or coarse cell and opens recent recordings.

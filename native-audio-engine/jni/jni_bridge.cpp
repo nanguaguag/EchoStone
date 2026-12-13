@@ -49,6 +49,7 @@ Java_com_melonhu_echovault_audio_nativeengine_NativeAudioEngine_nativeCreate(
     jstring output_dir, jstring source_tag) {
     try {
         echovault::PipelineConfig config;
+        config.enable_fvad = true;
         config.sample_rate_hz = sample_rate_hz;
         config.channels = channels;
         config.bitrate_bps = bitrate_bps;

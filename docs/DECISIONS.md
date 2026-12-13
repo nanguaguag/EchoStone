@@ -170,3 +170,11 @@ Q4_K_M GGUF. In addition to the existing batch gates require device idle, total 
 memory >= 7,500,000,000 bytes and no low-memory signal. This intersection can prevent
 runs on devices that never idle on a charger. No automatic relaxation. Abort the isolated
 worker on power disconnect, screen on or memory pressure. Do not execute model output.
+
+## ADR-023 — V4-02 optional WebRTC VAD
+
+Use the BSD-3-Clause C library from https://github.com/dpirch/libfvad at
+`532ab666c20d3cfda38bca63abbb0f152706c369`. The vendored codeload tar.gz SHA-256 is
+`bf639e4a5bc37b1c90e047c42524e80a1d0cecadeb6e0a61a33580fca22a00ab`.
+CMake verifies the archive before extracting. Link statically when present by default.
+ECHOVAULT_ENABLE_FVAD=OFF retains energy/ZCR and existing L3. Ship the license with the app.

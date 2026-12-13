@@ -31,6 +31,19 @@ internal object RecordingStartPolicy {
     private const val DE_PREFS_NAME = "echovault_de_boot_prefs"
     private const val KEY_GUARDIAN_ARMED = "guardian_armed"
     private const val KEY_MINIMAL_NOTIFICATION = "minimal_notification"
+    private const val HOTWORD = "prefer_hotword_source"
+    @Volatile var sourceRevision = 0L
+        private set
+
+    fun preferHotword(context: Context) = dePrefs(context).getBoolean(HOTWORD, false)
+
+    fun allowHotword(context: Context) = preferHotword(context) && !isStealthModeInDePrefs(context) &&
+        !isMinimalNotificationInDePrefs(context) &&
+        context.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() == true
+
+    fun setPreferHotword(context: Context, enabled: Boolean) =
+        dePrefs(context).edit().putBoolean(HOTWORD, enabled).commit().also { if (it) sourceRevision++ }
+
     private const val KEY_STEALTH_MODE = "stealth_mode"
     private const val BOOT_PROMPT_NOTIFICATION_ID = 2001
     internal const val PERM_START_FGS_FROM_BACKGROUND =
@@ -62,7 +75,7 @@ internal object RecordingStartPolicy {
         dePrefs(context)
             .edit()
             .putBoolean(KEY_MINIMAL_NOTIFICATION, minimal)
-            .commit()
+            .commit().also { if (it) sourceRevision++ }
 
     fun defaultStealthEnabled(applicationId: String = BuildConfig.APPLICATION_ID): Boolean =
         applicationId == PRODUCTION_PACKAGE_ID
@@ -74,7 +87,7 @@ internal object RecordingStartPolicy {
         dePrefs(context)
             .edit()
             .putBoolean(KEY_STEALTH_MODE, enabled)
-            .commit()
+            .commit().also { if (it) sourceRevision++ }
 
     fun hasPrivilegedBackgroundFgsGrant(context: Context): Boolean =
         ContextCompat.checkSelfPermission(context, PERM_START_FGS_FROM_BACKGROUND) ==

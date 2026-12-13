@@ -539,3 +539,12 @@ also requires explicit enablement and stealth off. Segment close accepts CE snap
 Keys are w/c plus the first 16 SHA-256 bytes in hex over install salt and kind-prefixed UTF-8
 SSID or MCC-MNC-area-(CID >> 8). SQL filters [from, until), excludes flag 4, newest 100.
 Map ranges are rolling 1, 7 or 30 days. Host tests exercise the predicate in SQLite.
+
+### V4-02
+
+PipelineConfig.enable_fvad gates 16 kHz mono 320-sample WebRTC processing (enabled by JNI).
+The existing nativeSetMode selects buffered RMS AGC at 32000 bps for amb/bt only, target
+-18 dBFS, gain up to +16 dB. Flashback bypasses both stages. IGuardianControl.setPreferHotword
+stores prefer_hotword_source in DE (default false). Guardian snapshot exposes preferHotword.
+Requires CE, notifications enabled, minimal and stealth off, privileged grant. The next ambient
+open tries HOTWORD, VOICE_RECOGNITION, MIC in order. A policy change restarts capture.
