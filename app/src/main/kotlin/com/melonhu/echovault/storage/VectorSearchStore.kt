@@ -7,9 +7,9 @@ import java.nio.ByteOrder
 import java.util.PriorityQueue
 
 internal object HybridSearchEngine {
-    fun <T> fuse(lexical: List<T>, nearest: List<T>): List<T> {
+    fun <T> fuse(lexical: List<T>, nearest: List<T>, digests: List<T> = emptyList()): List<T> {
         val scores = linkedMapOf<T, Double>()
-        for (ranking in listOf(lexical, nearest)) {
+        for (ranking in listOf(lexical, nearest, digests)) {
             ranking.distinct().forEachIndexed { index, key ->
                 scores[key] = (scores[key] ?: 0.0) + 1.0 / (61 + index)
             }

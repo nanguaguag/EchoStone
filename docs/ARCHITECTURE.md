@@ -424,3 +424,8 @@ WebRTC mode 2 supplements energy and ZCR before Silero on ambient/BT frames. Cla
 AGC runs only at 32 kbps. HOTWORD is opt-in and retains concurrency backoff.
 Also passed cmake -S native-audio-engine -B build-host/vad-off -G Ninja -DECHOVAULT_ENABLE_FVAD=OFF,
 cmake --build build-host/vad-off and ctest --test-dir build-host/vad-off --output-on-failure (1/1).
+
+### V4-03
+
+Exobrain retrieves lexical, vector and digest-linked utterances on IO and displays
+ephemeral answers with audio links. Only the isolated inference process loads the LLM.

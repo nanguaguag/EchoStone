@@ -39,6 +39,12 @@ internal class DigestStore(private val connection: () -> SQLiteDatabase) {
         "SELECT 1 FROM daily_digest WHERE day=? LIMIT 1", arrayOf(day)
     ).use { it.moveToFirst() }
 
+    fun matchingSources(question: String): List<Long> = connection().rawQuery(
+        "SELECT s.utterance FROM daily_digest d JOIN digest_source s USING(day) " +
+            "WHERE instr(lower(d.markdown),lower(?))>0 ORDER BY d.day DESC,s.utterance LIMIT 100",
+        arrayOf(question)
+    ).use { c -> buildList { while (c.moveToNext()) add(c.getLong(0)) } }
+
     fun latest(): String = connection().rawQuery(
         "SELECT markdown FROM daily_digest ORDER BY day DESC LIMIT 1", emptyArray<String>()
     ).use { if (it.moveToFirst()) it.getString(0) else "" }

@@ -4,6 +4,41 @@
 
 ## Current Status
 
+### V4-03 · 2026-12-13
+
+Exobrain retrieves lexical, vector and digest-linked utterances on IO and displays
+ephemeral answers with audio links. Only the isolated inference process loads the LLM.
+
+Host checks passed. CTest 1/1, Magisk sh -n, both Gradle builds, debugRuntimeClasspath
+(kotlin-stdlib 2.3.0 and annotations 13.0 only), every ELF LOAD 0x4000 and dexdump callbacks.
+R8 Kotlin metadata warnings remain. JVM columns are tests, failures, errors, skipped.
+
+```bash
+export JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10; export PATH="$JAVA_HOME/bin:$PATH"
+export ANDROID_HOME=/Users/huzongyao/Library/Android/sdk
+cmake -S native-audio-engine -B build-host -G Ninja
+cmake --build build-host
+ctest --test-dir build-host --output-on-failure --verbose
+for f in magisk-module/*.sh; do sh -n "$f"; done
+./gradlew :xposed-module:compileDebugKotlin :app:compileDebugKotlin :xposed-module:testDebugUnitTest --rerun :app:testDebugUnitTest --rerun :app:lintDebug :app:assembleDebug :xposed-module:dependencies --configuration debugRuntimeClasspath --no-daemon
+python3 scripts/verify_v2_apks.py
+./gradlew -PechoInstallId=com.melonhu.echovault :app:packageMagiskModule --no-daemon
+python3 scripts/verify_v2_apks.py --module app/build/outputs/magisk/EchoVault-magisk-0.3.0-v3.zip
+```
+```text
+app [85, 0, 0, 0]
+xposed-module [14, 0, 0, 0]
+0 errors, 43 warnings
+PASS arm64-v8a 18623994 bytes, 8 libraries, signature, identity, ZIP and Xposed
+PASS x86_64 19971554 bytes, 8 libraries, signature, identity, ZIP and Xposed
+PASS arm64-v8a 18619898 bytes, 8 libraries, signature, identity, ZIP and Xposed
+PASS module 18063936 bytes
+```
+
+PENDING_DEVICE / PENDING_PRIV_DEVICE — 3B model memory, generation quality, thermal abort and playback links.
+
+Next focus — V4-04.
+
 ### V4-02 · 2026-12-13
 
 WebRTC mode 2 supplements energy and ZCR before Silero on ambient/BT frames. Classroom

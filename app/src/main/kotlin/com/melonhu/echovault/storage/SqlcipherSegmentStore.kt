@@ -30,7 +30,8 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
     )
 
     fun related(
-        lexical: List<Triple<SegmentRecord, String, Long>>, embedding: FloatArray?
+        lexical: List<Triple<SegmentRecord, String, Long>>, embedding: FloatArray?,
+        digestIds: List<Long> = emptyList()
     ): List<Triple<SegmentRecord, String, Long>> {
         val seed = embedding ?: lexical.firstOrNull()?.let { hit ->
             readable().rawQuery(
@@ -43,20 +44,21 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
                         .asFloatBuffer().get(it)
                 }
             }
-        } ?: return lexical
-        val ranked = vectors.nearest(seed)
-        if (ranked.isEmpty()) return lexical
+        }
+        val ranked = seed?.let(vectors::nearest).orEmpty()
+        val ids = (ranked + digestIds).distinct()
+        if (ids.isEmpty()) return lexical
         val sql = "SELECT a.*,t.id AS utterance_id,t.text,t.start_offset_ms FROM transcript_segments t " +
             "JOIN audio_segments a USING(segment_uuid) WHERE a.storage_tier='CE_HOT' AND (a.flags & 4)=0 " +
-            "AND t.id IN (" + ranked.joinToString(",") { "?" } + ")"
-        val hits = readable().rawQuery(sql, ranked.map(Long::toString).toTypedArray()).use { c ->
+            "AND t.id IN (" + ids.joinToString(",") { "?" } + ")"
+        val hits = readable().rawQuery(sql, ids.map(Long::toString).toTypedArray()).use { c ->
             buildMap {
                 while (c.moveToNext()) put(c.getLong(c.getColumnIndexOrThrow("utterance_id")),
                     Triple(c.toRecord(), c.getString(c.getColumnIndexOrThrow("text")),
                         c.getLong(c.getColumnIndexOrThrow("start_offset_ms"))))
             }
         }
-        return HybridSearchEngine.fuse(lexical, ranked.mapNotNull(hits::get))
+        return HybridSearchEngine.fuse(lexical, ranked.mapNotNull(hits::get), digestIds.mapNotNull(hits::get))
     }
 
     val health by lazy { HealthTelemetryStore(::readable) }

@@ -1,6 +1,6 @@
 # Work Order `V4-03`: "Exobrain" Multi-Turn Offline RAG Q&A Engine (`:ai` + `sqlite-vec` + `3B LLM`)
 
-* **Status**: `TODO`
+* **Status**: `DONE` (host, PENDING_DEVICE / PENDING_PRIV_DEVICE)
 * **Modules**: `:app` (`core/ai/`, `storage/`, `ui/`), `docs/`
 * **Depends On**: `V3-08`, `V3-09`
 

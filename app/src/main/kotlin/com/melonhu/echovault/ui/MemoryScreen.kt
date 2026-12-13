@@ -198,6 +198,7 @@ private fun Timeline(state: TimelineState, vm: TimelineViewModel, review: () -> 
                     label = { Text(name) }
                 )
             }
+            ExobrainRagSheet(f, vm)
             SoundMapScreen(state.cells, vm)
             for (anchor in state.anchors) {
                 FilterChip(

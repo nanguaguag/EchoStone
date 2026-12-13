@@ -43,6 +43,7 @@ internal object SenseVoiceParser {
 
 /** Bound-only service. Remote AIDL calls execute on a Binder worker in :ai. */
 internal class AiInferenceService : Service() {
+    private val foreground = java.util.concurrent.atomic.AtomicLong()
     private val running = AtomicBoolean()
     private val batchCancelled = AtomicBoolean()
     private val powerChanged = object : BroadcastReceiver() {
@@ -144,9 +145,7 @@ internal class AiInferenceService : Service() {
                 check(Application.getProcessName() == "$packageName:ai")
                 val trimmed = text.trim()
                 require(trimmed.length in 1..256)
-                val power = getSystemService(android.os.PowerManager::class.java)
-                check(power?.isInteractive == true &&
-                    power.currentThermalStatus < android.os.PowerManager.THERMAL_STATUS_SEVERE)
+                check(LlmPolicy.foregroundEligible(this@AiInferenceService))
                 val manager = ModelManager(StorageTierManager.create(this@AiInferenceService))
                 TextEmbeddingEngine(manager).use { engine -> engine.encode(trimmed) }
             } catch (_: Exception) {
@@ -176,7 +175,9 @@ internal class AiInferenceService : Service() {
         }
 
         @Synchronized
-        override fun generateForeground(prompt: String): String {
+        override fun generateForeground(prompt: String, requestId: Long): String {
+            check(android.os.Binder.getCallingUid() == Process.myUid())
+            foreground.set(requestId)
             return try {
                 check(android.os.Binder.getCallingUid() == Process.myUid())
                 check(Application.getProcessName() == "$packageName:ai")
@@ -187,7 +188,15 @@ internal class AiInferenceService : Service() {
                 ""
             } catch (_: LinkageError) {
                 ""
+            } finally {
+                foreground.set(0)
             }
+        }
+
+        override fun cancelForeground(requestId: Long) {
+            if (android.os.Binder.getCallingUid() == Process.myUid() && requestId != 0L &&
+                Application.getProcessName() == "$packageName:ai" && foreground.compareAndSet(requestId, 0)
+            ) Process.killProcess(Process.myPid())
         }
 
         @Synchronized

@@ -548,3 +548,13 @@ The existing nativeSetMode selects buffered RMS AGC at 32000 bps for amb/bt only
 stores prefer_hotword_source in DE (default false). Guardian snapshot exposes preferHotword.
 Requires CE, notifications enabled, minimal and stealth off, privileged grant. The next ambient
 open tries HOTWORD, VOICE_RECOGNITION, MIC in order. A policy change restarts capture.
+
+### V4-03
+
+IAiInference.generateForeground(prompt, requestId) reserves 0 for classroom notes.
+cancelForeground(id) aborts only matching nonzero generation by ending the isolated AI process.
+Polling rechecks RAM and thermal gates. Pause, stop and dismissal cancel the request.
+finishGenerate releases the model on completion. Foreground embeddings now use the same gate.
+RRF includes matching digest source IDs. Filter by speaker, source and time, retain five distinct
+140-character excerpts, two previous turns and a 1400-character total prompt. Citation numbers
+must point to the original UUID and offset. No session persistence.

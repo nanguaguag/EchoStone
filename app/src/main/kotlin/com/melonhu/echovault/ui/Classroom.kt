@@ -131,7 +131,7 @@ internal fun Classroom() {
                             val engine = SenseVoiceAsrEngine(context, storage)
                             val answer = engine.bound { remote ->
                                 try {
-                                    remote.generateForeground(DigestFormat.classroomPrompt(body))
+                                    remote.generateForeground(DigestFormat.classroomPrompt(body), 0L)
                                 } finally {
                                     runCatching { remote.finishGenerate() }
                                 }

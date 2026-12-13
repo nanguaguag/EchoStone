@@ -10,8 +10,9 @@ interface IAiInference {
     float[] embed(in String[] texts);
     float[] embedQuery(String text);
     String generate(String prompt);
-    String generateForeground(String prompt);
+    String generateForeground(String prompt, long requestId);
     void finishGenerate();
     String caption(in float[] samples);
     void finishCaptions();
+    oneway void cancelForeground(long requestId);
 }
