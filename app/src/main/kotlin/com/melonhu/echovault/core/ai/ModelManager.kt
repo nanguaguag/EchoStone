@@ -20,6 +20,8 @@ internal class ModelManager(private val storage: StorageTierManager) {
         importVerified(dir, asset, source)
     }
 
+    fun installed(asset: ModelAsset) = File(storage.ceModelsDir(), asset.name).isFile
+
     fun verified(asset: ModelAsset): File {
         val file = File(storage.ceModelsDir(), asset.name)
         if (file.length() != asset.size) throw IOException("Model unavailable")
@@ -34,11 +36,13 @@ internal class ModelManager(private val storage: StorageTierManager) {
             "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc")
         val silero = ModelAsset("silero_vad.onnx", 2204103,
             "f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31")
-        val assets = listOf(sense, tokens, silero)
+        val camp = ModelAsset("3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx", 28281165,
+            "53cab20ba8f2eb2f6e2d89ecc18e88ef3222169b61b4419cbc13666744a4574b")
+        val assets = listOf(sense, tokens, silero, camp)
 
         @Synchronized
         fun importVerified(dir: File, asset: ModelAsset, source: () -> InputStream) {
-            require(asset.name.matches(Regex("[a-z0-9_.]+")) && !asset.name.startsWith("."))
+            require(asset.name.matches(Regex("[a-z0-9_.-]+")) && !asset.name.startsWith("."))
             val part = File(dir, asset.name + ".part")
             try {
                 part.outputStream().use { out ->

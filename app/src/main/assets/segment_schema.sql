@@ -69,3 +69,18 @@ CREATE TABLE IF NOT EXISTS evidence_proofs (
     request BLOB,
     response BLOB
 );
+
+CREATE TABLE IF NOT EXISTS speaker_profiles (
+    id INTEGER PRIMARY KEY,
+    label TEXT UNIQUE NOT NULL,
+    role TEXT NOT NULL CHECK(role IN ('self','other')),
+    embedding_blob BLOB NOT NULL,
+    updated_epoch_ms INTEGER NOT NULL,
+    enrolled_sample_count INTEGER NOT NULL CHECK(enrolled_sample_count>0)
+);
+
+CREATE TABLE IF NOT EXISTS enrollment_queue (
+    segment_uuid TEXT PRIMARY KEY NOT NULL REFERENCES audio_segments(segment_uuid) ON DELETE CASCADE,
+    label TEXT NOT NULL,
+    self INTEGER NOT NULL
+);

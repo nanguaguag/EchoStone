@@ -4,6 +4,26 @@
 
 ## Current Status
 
+### V3-06 · 2026-12-13 · DONE
+
+External CAM++ model, queued authorized sample enrollment, optional known-only filter,
+encrypted profiles and speaker bubbles. No device access. PENDING_DEVICE real model
+inference, attribution quality, biometric consent workflow and SQLCipher upgrade.
+Host and shell exit 0 in 0.457 s, CTest 1/1 0.10 s. Gradle BUILD SUCCESSFUL in 1m 33s.
+App 63/63, Xposed 6/6, lint 0 errors / 33 warnings. Runtime stdlib and annotations only.
+APK audit PASS (duration unavailable after interruption), EchoDebug arm64 18641499 bytes,
+x86_64 18539589 bytes, all twelve ELF LOAD 0x4000, ZIP, signature, identity and dexdump passed.
+Next V3-07.
+
+```bash
+export JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10
+export PATH="$JAVA_HOME/bin:$PATH"
+cmake -S native-audio-engine -B build-host -G Ninja && cmake --build build-host && ctest --test-dir build-host --output-on-failure --verbose
+sh -n magisk-module/customize.sh && sh -n magisk-module/service.sh && sh -n magisk-module/uninstall.sh
+./gradlew :xposed-module:compileDebugKotlin :xposed-module:testDebugUnitTest --rerun :app:testDebugUnitTest --rerun :app:lintDebug :app:assembleDebug :xposed-module:dependencies --configuration debugRuntimeClasspath --no-daemon
+python3 scripts/verify_v2_apks.py
+```
+
 ### V3-05 · 2026-12-12 · DONE
 
 Opt-in input routing, scene settings, sleep tagging, default fallback and hashed Wi-Fi

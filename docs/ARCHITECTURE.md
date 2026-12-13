@@ -344,3 +344,12 @@ SCO routing falls back to platform default after a failed open. A changed plan i
 the read, closes the source and flushes the old publisher before starting a new handle.
 As with other owner restarts, unsaved RAM flashback history does not span this boundary.
 Device changes, scene refresh and HAL release can introduce gaps.
+
+### V3-06 speaker attribution
+
+Main owns CE profiles. The existing gated worker sends authenticated Ogg and bounded
+profile copies to :ai. Opt-in enrollment queues the first four seconds of a pinned
+sample. The user must select single-speaker audio with permission. No new microphone
+recording is requested. A segment owns one extractor, each inference owns a stream.
+When absent the optional model leaves the original ASR window intact with no guessed
+speaker identity. Similarity scores are heuristics and must never authenticate a user.

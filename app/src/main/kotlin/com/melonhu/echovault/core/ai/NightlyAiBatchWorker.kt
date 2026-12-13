@@ -30,10 +30,30 @@ internal class NightlyAiBatchWorker(context: Context, params: WorkerParameters) 
             val start = VerificationMetrics.now()
             var processedMs = 0L
             val models = ModelManager(storage)
-            models.verified(ModelManager.sense)
-            models.verified(ModelManager.tokens)
             val engine = SenseVoiceAsrEngine(context, storage)
             SqlcipherSegmentStore(context, storage).use { store ->
+                if (models.installed(ModelManager.camp)) {
+                    for ((uuid, relative) in store.speakers.pending()) {
+                        if (!allowed()) return@withContext Result.retry()
+                        val file = File(storage.ceAudioRoot(), relative)
+                        if (!file.isFile) continue
+                        val sample = try {
+                            engine.enroll(file)
+                        } catch (cancel: CancellationException) {
+                            throw cancel
+                        } catch (_: Exception) {
+                            continue
+                        }
+                        try {
+                            if (!allowed()) return@withContext Result.retry()
+                            store.speakers.complete(uuid, sample)
+                        } finally {
+                            sample.fill(0f)
+                        }
+                    }
+                }
+                models.verified(ModelManager.sense)
+                models.verified(ModelManager.tokens)
                 while (allowed()) {
                     val batch = store.pendingAsr()
                     if (batch.isEmpty()) {

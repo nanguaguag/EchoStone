@@ -165,18 +165,41 @@ private fun Conversation(state: TimelineState, row: SegmentRecord, vm: TimelineV
                 TextButton(shred) { Text("删除近 15 分钟") }
             }
             Text(date.format(Instant.ofEpochMilli(row.startEpochMs)), style = MaterialTheme.typography.labelLarge)
+            if (row.flags and SegmentRecord.FLAG_PINNED != 0) {
+                var show by remember(row.id) { mutableStateOf(false) }
+                TextButton({ show = true }) { Text("登记授权声纹") }
+                if (show) {
+                    var name by remember { mutableStateOf("") }
+                    var self by remember { mutableStateOf(false) }
+                    AlertDialog(onDismissRequest = { show = false }, title = { Text("确认已获得本人授权") },
+                        text = {
+                            Column {
+                                Text("请确保开头 4 秒只有该人说话。夜间使用 CAM++ 处理，同名声纹将合并。")
+                                OutlinedTextField(name, { name = it.take(32) }, label = { Text("称呼") })
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Checkbox(self, { self = it })
+                                    Text("这是我的声音")
+                                }
+                            }
+                        }, confirmButton = {
+                            TextButton({ vm.enroll(name, self); show = false }, enabled = name.isNotBlank()) {
+                                Text("已获授权，登记")
+                            }
+                        }, dismissButton = { TextButton({ show = false }) { Text("取消") } })
+                }
+            }
             LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp),
                 contentPadding = PaddingValues(vertical = 18.dp)) {
                 if (state.turns.isEmpty()) item { Text("暂无转写，可以直接收听。") }
                 items(state.turns, key = { it.index }) { turn ->
                     val active = position in turn.startMs until turn.endMs
-                    val right = row.sourceType == "call" && turn.index % 2 == 1
+                    val right = turn.speaker?.startsWith("本人 · ") == true
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = if (right) Arrangement.End else Arrangement.Start) {
                         Surface(onClick = { vm.seekTo(turn.startMs) }, modifier = Modifier.fillMaxWidth(.87f),
                             shape = MaterialTheme.shapes.large, color = if (active) MaterialTheme.colorScheme.primaryContainer
                                 else MaterialTheme.colorScheme.surfaceContainerHigh) {
                             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(listOfNotNull(time(turn.startMs), turn.emotion, turn.events).filter { it.isNotBlank() }
+                                Text(listOfNotNull(time(turn.startMs), turn.speaker ?: "未识别", turn.emotion, turn.events).filter { it.isNotBlank() }
                                     .joinToString(" · "), style = MaterialTheme.typography.labelMedium)
                                 Text(turn.text)
                             }
@@ -223,7 +246,10 @@ private fun Models(state: TimelineState, vm: TimelineViewModel) {
                     Text(if (state.models[asset.name] == true) "已验证" else "未安装或不匹配")
                     Row {
                         TextButton({
-                            val url = if (asset == ModelManager.silero) {
+                            val url = if (asset == ModelManager.camp) {
+                                "https://github.com/k2-fsa/sherpa-onnx/releases/download/" +
+                                    "speaker-recongition-models/${asset.name}"
+                            } else if (asset == ModelManager.silero) {
                                 "https://raw.githubusercontent.com/snakers4/silero-vad/master/src/silero_vad/data/silero_vad.onnx"
                             } else {
                                 "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/" +

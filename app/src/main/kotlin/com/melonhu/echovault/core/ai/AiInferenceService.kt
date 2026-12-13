@@ -94,12 +94,30 @@ internal class AiInferenceService : Service() {
         override fun cancelBatch() = abortInference()
 
         @Synchronized
-        override fun transcribe(audio: ParcelFileDescriptor): String {
+        override fun transcribe(audio: ParcelFileDescriptor, options: Bundle): String {
             running.set(true)
             return try {
                 ParcelFileDescriptor.AutoCloseInputStream(audio).use { input ->
                     check(AiBatchPolicy.eligible(this@AiInferenceService))
                     val manager = ModelManager(StorageTierManager.create(this@AiInferenceService))
+                    if (options.getBoolean("enroll")) {
+                        val sample = FloatArray(64000)
+                        var used = 0
+                        try {
+                            OpusStream.decode(input) { pcm, count ->
+                                val n = minOf(count, sample.size - used)
+                                pcm.copyInto(sample, used, 0, n)
+                                used += n
+                            }
+                            check(AiBatchPolicy.eligible(this@AiInferenceService))
+                            val vector = SpeakerDiarization(manager, options).use {
+                                checkNotNull(it.extract(sample.copyOf(used)))
+                            }
+                            return JSONArray(vector).toString()
+                        } finally {
+                            sample.fill(0f)
+                        }
+                    }
                     val config = OfflineRecognizerConfig().apply {
                         modelConfig.senseVoice.model = manager.verified(ModelManager.sense).path
                         modelConfig.senseVoice.language = "auto"
@@ -112,7 +130,8 @@ internal class AiInferenceService : Service() {
                     check(AiBatchPolicy.eligible(this@AiInferenceService))
                     val recognizer = OfflineRecognizer(null, config)
                     try {
-                        recognize(input, recognizer)
+                        check(AiBatchPolicy.eligible(this@AiInferenceService))
+                        SpeakerDiarization(manager, options).use { recognize(input, recognizer, it) }
                     } finally {
                         recognizer.release()
                     }
@@ -130,9 +149,9 @@ internal class AiInferenceService : Service() {
 
     override fun onBind(intent: Intent) = binder
 
-    private fun recognize(input: InputStream, recognizer: OfflineRecognizer): String {
+    private fun recognize(input: InputStream, recognizer: OfflineRecognizer, speakers: SpeakerDiarization): String {
         val result = JSONArray()
-        val block = FloatArray(16000 * 20)
+        val block = FloatArray(16000 * speakers.windowSeconds)
         var used = 0
         var start = 0L
         fun submit() {
@@ -140,7 +159,14 @@ internal class AiInferenceService : Service() {
             check(AiBatchPolicy.eligible(this))
             val stream = recognizer.createStream()
             try {
-                stream.acceptWaveform(if (used == block.size) block else block.copyOf(used), 16000)
+                val samples = if (used == block.size) block else block.copyOf(used)
+                val speaker = speakers.identify(samples)
+                if (speaker == null) {
+                    start += used
+                    used = 0
+                    return
+                }
+                stream.acceptWaveform(samples, 16000)
                 check(AiBatchPolicy.eligible(this))
                 recognizer.decode(stream)
                 val raw = recognizer.getResult(stream)
@@ -150,7 +176,7 @@ internal class AiInferenceService : Service() {
                     val end = SenseVoiceParser.millis(start + used)
                     val begin = (SenseVoiceParser.millis(start) + first).coerceIn(0L, end - 1)
                     result.put(JSONObject().put("start", begin).put("end", end).put("text", row.text)
-                        .put("language", row.language).put("emotion", row.emotion).put("events", row.event))
+                        .put("speaker", speaker).put("language", row.language).put("emotion", row.emotion).put("events", row.event))
                 }
                 start += used
                 used = 0
@@ -170,7 +196,7 @@ internal class AiInferenceService : Service() {
                 }
             }
             submit()
-            return result.toString().also { require(it.length < 200000) }
+            return result.toString().also { require(it.length < 180000) }
         } finally {
             block.fill(0f)
         }

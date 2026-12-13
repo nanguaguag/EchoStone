@@ -149,6 +149,17 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
         }
     }
 
+    fun enroll(label: String, self: Boolean) {
+        val row = state.value.selected ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            val success = runCatching {
+                require(row.flags and SegmentRecord.FLAG_PINNED != 0 && row.durationMs >= 1000)
+                store.speakers.queue(row.segmentUuid, label.trim(), self)
+            }.isSuccess
+            mutable.update { it.copy(status = if (success) "已加入夜间声纹登记队列" else "无法登记此片段") }
+        }
+    }
+
     fun pin() {
         val row = state.value.selected ?: return
         viewModelScope.launch(Dispatchers.IO) {

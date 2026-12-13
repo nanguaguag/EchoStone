@@ -4,7 +4,7 @@ import android.os.ParcelFileDescriptor;
 import android.os.Bundle;
 
 interface IAiInference {
-    String transcribe(in ParcelFileDescriptor audio);
+    String transcribe(in ParcelFileDescriptor audio, in Bundle options);
     oneway void cancelBatch();
     boolean syncCold(in ParcelFileDescriptor sealedFile, in Bundle options);
 }

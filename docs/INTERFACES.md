@@ -459,3 +459,21 @@ with a presence boolean. No location coordinates are collected. Existing usage a
 provides the meeting allowlist. Missing SSID with configured privacy rule mutes ambient.
 Privacy precedes meeting 32000, charging screen-off 22:00–07:00 sleep (-48 dBFS,
 flag 16), economy 16000 and default 24000. BT labels require a confirmed input route.
+
+### V3-06 speaker attribution
+
+SQLCipher v6 replays DDL from v2–5. speaker_profiles holds at most 64 labels with
+big-endian normalized float32 embeddings, role, update time and sample count.
+enrollment_queue cascades from the chosen segment. Repeated enrollment averages the
+normalized sample with the previous centroid weighted by sample count. Completed
+profiles are independent of the source recording.
+
+IAiInference.transcribe adds a Bundle containing profiles and knownOnly. Enrollment
+sets enroll=true and returns one bounded vector. ASR returns speaker in each JSON row.
+With [CAM++](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models)
+3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx (28281165 bytes, SHA-256
+53cab20ba8f2eb2f6e2d89ecc18e88ef3222169b61b4419cbc13666744a4574b) use 4 s windows,
+minimum 1 s for attribution, cosine 0.72 for enrolled and 0.65 for segment-local
+clusters. Only positive self matches appear on the right. Overlap, short turns and
+similar voices can lead to errors. The optional known-only filter drops unmatched
+windows before ASR. It cannot guarantee removal of overlapping voices or hot audio.
