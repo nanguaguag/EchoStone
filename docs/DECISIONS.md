@@ -161,3 +161,12 @@ vectors in SQLCipher to retain foreign keys and avoid runtime extension loading 
 Lookup cost is linear. Measure cursor and JNI costs on device before scaling the corpus.
 Reuse the installed ONNX runtime in :ai with matching headers. Fetch pinned source and
 headers via scripts/prepare_search.py, never bundle model weights.
+
+## ADR-022 — V3-09 bounded local generation
+
+Build CPU-only llama.cpp b4514 from the SHA-256 pinned source archive in the version
+catalog. Only :ai loads the JNI entry point, with a verified external Qwen2.5-3B-Instruct
+Q4_K_M GGUF. In addition to the existing batch gates require device idle, total physical
+memory >= 7,500,000,000 bytes and no low-memory signal. This intersection can prevent
+runs on devices that never idle on a charger. No automatic relaxation. Abort the isolated
+worker on power disconnect, screen on or memory pressure. Do not execute model output.

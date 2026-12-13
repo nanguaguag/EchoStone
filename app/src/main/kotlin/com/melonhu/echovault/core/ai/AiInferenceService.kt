@@ -67,6 +67,13 @@ internal class AiInferenceService : Service() {
         super.onDestroy()
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level != android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) abortInference()
+    }
+
+    private var live: OfflineRecognizer? = null
+
     private val binder = object : IAiInference.Stub() {
         @Synchronized
         override fun syncCold(sealedFile: ParcelFileDescriptor, options: Bundle): Boolean {
@@ -112,6 +119,58 @@ internal class AiInferenceService : Service() {
                 FloatArray(0)
             } finally {
                 running.set(false)
+            }
+        }
+
+        @Synchronized
+        override fun generate(prompt: String): String {
+            running.set(true)
+            return try {
+                check(android.os.Binder.getCallingUid() == Process.myUid())
+                check(Application.getProcessName() == "$packageName:ai")
+                check(LlmPolicy.eligible(this@AiInferenceService))
+                val manager = ModelManager(StorageTierManager.create(this@AiInferenceService))
+                LocalLlmEngine.run(this@AiInferenceService, manager, prompt)
+            } catch (_: Exception) {
+                ""
+            } catch (_: LinkageError) {
+                ""
+            } finally {
+                running.set(false)
+            }
+        }
+
+        @Synchronized
+        override fun finishCaptions() {
+            live?.release()
+            live = null
+        }
+
+        @Synchronized
+        override fun caption(samples: FloatArray): String {
+            check(android.os.Binder.getCallingUid() == Process.myUid())
+            require(samples.size == 48000)
+            val context = this@AiInferenceService
+            check(context.getSystemService(android.os.PowerManager::class.java)?.isInteractive == true)
+            val recognizer = live ?: run {
+                val manager = ModelManager(StorageTierManager.create(context))
+                val config = OfflineRecognizerConfig().apply {
+                    modelConfig.senseVoice.model = manager.verified(ModelManager.sense).path
+                    modelConfig.tokens = manager.verified(ModelManager.tokens).path
+                    modelConfig.numThreads = 2
+                    modelConfig.modelType = "sense_voice"
+                    modelConfig.debug = false
+                }
+                OfflineRecognizer(null, config).also { live = it }
+            }
+            val stream = recognizer.createStream()
+            return try {
+                stream.acceptWaveform(samples, 16000)
+                recognizer.decode(stream)
+                SenseVoiceParser.parse(recognizer.getResult(stream).text).text.take(1024)
+            } finally {
+                stream.release()
+                samples.fill(0f)
             }
         }
 

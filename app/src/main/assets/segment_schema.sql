@@ -102,3 +102,19 @@ CREATE TABLE IF NOT EXISTS utterance_vec (
 );
 
 CREATE INDEX IF NOT EXISTS idx_cell_time ON audio_segments(cell_id,start_epoch_ms);
+
+CREATE TABLE IF NOT EXISTS daily_digest (
+    day TEXT PRIMARY KEY,
+    markdown TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS digest_source (
+    day TEXT NOT NULL REFERENCES daily_digest(day) ON DELETE CASCADE,
+    utterance INTEGER NOT NULL REFERENCES transcript_segments(id) ON DELETE CASCADE,
+    PRIMARY KEY(day,utterance)
+);
+
+CREATE TRIGGER IF NOT EXISTS invalidate_digest BEFORE DELETE ON transcript_segments
+BEGIN
+    DELETE FROM daily_digest WHERE day IN (SELECT day FROM digest_source WHERE utterance=OLD.id);
+END;

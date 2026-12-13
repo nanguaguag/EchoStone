@@ -57,7 +57,9 @@ internal class ModelManager(private val storage: StorageTierManager) {
             "15b717c382bcb518ba457b93ea6850ede7f4f1cd8937454aa06972366cd19bcc")
         val vocab = ModelAsset("bge.vocab.txt", 109540,
             "45bbac6b341c319adc98a532532882e91a9cefc0329aa57bac9ae761c27b291c")
-        val assets = listOf(sense, tokens, silero, camp, ced, labels, bge, vocab) + kws
+        val qwen = ModelAsset("qwen2.5-3b-instruct-q4_k_m.gguf", 2104932768L,
+            "626b4a6678b86442240e33df819e00132d3ba7dddfe1cdc4fbb18e0a9615c62d")
+        val assets = listOf(sense, tokens, silero, camp, ced, labels, bge, vocab, qwen) + kws
 
         @Synchronized
         fun importVerified(dir: File, asset: ModelAsset, source: () -> InputStream) {

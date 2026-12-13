@@ -17,6 +17,7 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
     private val connection = lazy { open(context.applicationContext) }
     val transcripts by lazy { TranscriptStore(::readable) }
     val vectors by lazy { VectorSearchStore(::readable) }
+    val digests by lazy { DigestStore(::readable) }
 
     fun soundMap(cell: String, fromMs: Long, untilMs: Long) = query(
         "cell_id=? AND start_epoch_ms>=? AND start_epoch_ms<? AND (flags & 4)=0",
@@ -368,7 +369,7 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
                         val schema = context.assets.open("segment_schema.sql").bufferedReader().use { it.readText() }
                         schemaStatements(schema).forEach { db.execSQL(it) }
                         if (legacy.exists()) importRows(legacy, db)
-                        db.version = 8
+                        db.version = 9
                         db.setTransactionSuccessful()
                     } finally {
                         db.endTransaction()
@@ -379,18 +380,18 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
             }
             val db = connect(target, key)
             try {
-                if (db.version in 2..7) {
+                if (db.version in 2..8) {
                     db.beginTransaction()
                     try {
                         val schema = context.assets.open("segment_schema.sql").bufferedReader().use { it.readText() }
                         schemaStatements(schema).forEach { db.execSQL(it) }
-                        db.version = 8
+                        db.version = 9
                         db.setTransactionSuccessful()
                     } finally {
                         db.endTransaction()
                     }
                 }
-                if (db.version != 8) throw IOException("Unsupported encrypted schema")
+                if (db.version != 9) throw IOException("Unsupported encrypted schema")
                 if (legacy.exists() && !LegacyDatabase.deleteDatabase(legacy)) {
                     throw IOException("Legacy database cleanup failed")
                 }

@@ -247,6 +247,7 @@ private fun Models(state: TimelineState, vm: TimelineViewModel) {
                 }
             }
         }
+        item { Classroom() }
         items(ModelManager.assets, key = { it.name }) { asset ->
             val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
                 if (uri != null) vm.models(asset, uri)
@@ -257,7 +258,10 @@ private fun Models(state: TimelineState, vm: TimelineViewModel) {
                     Text(if (state.models[asset.name] == true) "已验证" else "未安装或不匹配")
                     Row {
                         TextButton({
-                            val url = if (asset == ModelManager.bge || asset == ModelManager.vocab) {
+                            val url = if (asset == ModelManager.qwen) {
+                                "https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/tree/" +
+                                    "7dabda4d13d513e3e842b20f0d435c732f172cbe"
+                            } else if (asset == ModelManager.bge || asset == ModelManager.vocab) {
                                 "https://huggingface.co/Xenova/bge-small-zh-v1.5/tree/" +
                                     "75c43b069aac4d136ba6bc1122f995fedcfd2781"
                             } else if (asset in ModelManager.kws) {

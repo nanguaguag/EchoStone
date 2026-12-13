@@ -4,6 +4,26 @@
 
 ## Current Status
 
+### V3-09 · 2026-12-13 · PARTIAL
+
+CPU llama.cpp b4514, official Qwen2.5-3B Q4_K_M external asset, gated yesterday Markdown
+digest with source links, 3s opt-in ephemeral classroom captions. First 256 utterances,
+first 360 characters each. No persisted classroom notes, coaching or standalone export yet.
+Native build 43s. CMake 0.341s, CTest 1/1 0.09s, sh syntax passed, Gradle 97s,
+app 70 and Xposed 6 passed, lint 0 errors 33 warnings, stdlib and annotations only.
+Audit passed 1.626s, 8 libs per ABI 0x4000, 19248400 / 19096800 bytes.
+PENDING_DEVICE 8GB+ inference, pressure cancellation, actual live capture and quality.
+Next V3-10.
+
+```bash
+export JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10
+export PATH="$JAVA_HOME/bin:$PATH"
+cmake -S native-audio-engine -B build-host -G Ninja && cmake --build build-host && ctest --test-dir build-host --output-on-failure --verbose
+sh -n magisk-module/customize.sh && sh -n magisk-module/service.sh && sh -n magisk-module/uninstall.sh
+./gradlew :xposed-module:compileDebugKotlin :xposed-module:testDebugUnitTest --rerun :app:testDebugUnitTest --rerun :app:lintDebug :app:assembleDebug :xposed-module:dependencies --configuration debugRuntimeClasspath --no-daemon
+python3 scripts/verify_v2_apks.py
+```
+
 ### V3-08 · 2026-12-13 · DONE
 
 Pinned sqlite-vec 0.1.9, ORT headers and external BGE assets. See ADR-021 for flat index

@@ -501,3 +501,11 @@ Schema 8 utterance_vec stores 512 little-endian floats per transcript row with c
 delete. IAiInference.embed accepts up to 32 inputs of up to 2048 code units and returns
 flattened vectors in input order. Fuse up to 100 hits per list with RRF k=60.
 Sound map filters existing cell IDs by time and never requests location.
+
+### V3-09
+
+Schema 9 daily_digest(day,markdown) and digest_source(day,utterance) invalidate a whole
+day on source deletion. IAiInference.generate accepts <=2048 UTF-16 units, tokenizes
+<=1536 tokens and returns up to 512 generated tokens (16 KiB). Empty means failure.
+Action links are derived from source rows using echo://segment/{uuid}/{offsetMs}.
+caption receives 48000 mono 16 kHz floats. finishCaptions releases the recognizer.

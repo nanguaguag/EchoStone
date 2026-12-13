@@ -47,3 +47,18 @@ for header, digest in [("c_api", "ortApiDigest"), ("ep_c_api", "ortEpDigest"), (
     name = f"onnxruntime_{header}.h"
     source(name, f"https://raw.githubusercontent.com/microsoft/onnxruntime/v{ort}/"
            f"include/onnxruntime/core/session/{name}", digest)
+
+tag = versions["llamaSource"]
+llama = source("llama.zip", f"https://codeload.github.com/ggml-org/llama.cpp/zip/refs/tags/{tag}", "llamaDigest")
+with zipfile.ZipFile(io.BytesIO(llama)) as archive:
+    for entry in archive.infolist():
+        if entry.is_dir():
+            continue
+        name = entry.filename.split("/", 1)[1]
+        if "/" in name and not name.startswith(("src/", "ggml/", "include/", "cmake/")):
+            continue
+        output = cache / "llama" / name
+        content = archive.read(entry)
+        if not output.exists() or output.read_bytes() != content:
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_bytes(content)

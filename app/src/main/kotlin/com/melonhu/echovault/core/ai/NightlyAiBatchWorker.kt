@@ -84,6 +84,10 @@ internal class NightlyAiBatchWorker(context: Context, params: WorkerParameters) 
                                 store.vectors.insert(pending, vectors)
                             }
                         }
+                        if (LlmPolicy.eligible(context) && models.installed(ModelManager.qwen)) {
+                            DailyDigestWorker(context, engine, store.digests)
+                                .summarizeDay(java.time.LocalDate.now().minusDays(1).toString()).getOrThrow()
+                        }
                         if (processedMs > 0) {
                             VerificationMetrics.record(
                                 context, "asr_audio_ms", processedMs, "asr_wall_ms" to (VerificationMetrics.now() - start)

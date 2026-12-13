@@ -365,3 +365,8 @@ keys. A CED installation is required for this pass. Keyword recognition is opt-i
 V3-08 keeps WordPiece and BGE inference behind the :ai power gate. Ineligible interactive
 search uses the first indexed lexical hit as a similarity seed when available. No lexical
 match means no seed. SQLCipher owns the index in the main process per ADR-021.
+
+V3-09 uses the existing nightly worker for yesterday's digest after indexing. Main owns
+SQLCipher. Only a resumed, explicitly started classroom session captures temporary 3 s
+windows for SenseVoice via private IPC. No service or persisted recording is created
+for captions. If recognition falls behind, the bounded queue drops new windows.
