@@ -64,7 +64,7 @@ internal class ModelManager(private val storage: StorageTierManager) {
         @Synchronized
         fun importVerified(dir: File, asset: ModelAsset, source: () -> InputStream) {
             require(asset.name.matches(Regex("[a-z0-9_.-]+")) && !asset.name.startsWith("."))
-            val part = File(dir, asset.name + ".part")
+            val part = File(dir, asset.name + ".import.part")
             try {
                 part.outputStream().use { out ->
                     source().use { verify(it, asset, out) }
@@ -76,11 +76,28 @@ internal class ModelManager(private val storage: StorageTierManager) {
             }
         }
 
-        private fun verify(input: InputStream, asset: ModelAsset, out: OutputStream? = null) {
+        @Synchronized
+        fun commitPart(dir: File, asset: ModelAsset, checkActive: () -> Unit) {
+            require(asset.name.matches(Regex("[a-z0-9_.-]+")) && !asset.name.startsWith("."))
+            val part = File(dir, asset.name + ".part")
+            try {
+                part.inputStream().use { verify(it, asset, checkActive = checkActive) }
+                checkActive()
+                Files.move(part.toPath(), File(dir, asset.name).toPath(), StandardCopyOption.ATOMIC_MOVE)
+            } catch (invalid: IOException) {
+                part.delete()
+                throw invalid
+            }
+        }
+
+        internal fun verify(
+            input: InputStream, asset: ModelAsset, out: OutputStream? = null, checkActive: () -> Unit = {}
+        ) {
             val digest = MessageDigest.getInstance("SHA-256")
             val buffer = ByteArray(65536)
             var total = 0L
             while (true) {
+                checkActive()
                 val count = input.read(buffer)
                 if (count < 0) break
                 total += count

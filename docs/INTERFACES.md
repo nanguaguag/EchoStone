@@ -579,3 +579,15 @@ storage tree grants for latest-day Markdown on demand and at nightly digest comp
 EchoVault frontmatter before overwrite. Stopping leaves existing plaintext files intact.
 Heatmap uses segment start hour from 22 to 06 grouped by wake date, not individual event times.
 Three or more angry tags in one day receive a visual marker.
+
+### V4-06
+
+Decode CE or legacy audio on IO. A full recovered cold playback supplies bins after decode,
+otherwise display uniform bars. Wipe the 32-entry access-order cache on duress.
+Downloads enforce HTTPS and an origin allowlist at each redirect, one active transfer, optional
+unmetered Wi-Fi and validated Range continuation. Pause retains the partial file. Cancel deletes
+it. Verify length and SHA-256 before atomic replacement. Manual imports use .import.part.
+Five KWS assets share the pinned wenetspeech-3.3M-2024-01-01 tar.bz2 from the k2-fsa
+sherpa-onnx kws-models release. Only exact named members are imported. For the optional
+archive test place that release file at app/build/fixtures/kws.tar.bz2.
+The local HTTP ServerSocket tests exercise transfer only, never production URL selection.

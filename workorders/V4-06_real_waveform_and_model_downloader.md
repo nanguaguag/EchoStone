@@ -1,6 +1,6 @@
 # Work Order `V4-06`: Real Decoded Audio Waveform Visualization & In-App Verified Model Downloader
 
-* **Status**: `TODO`
+* **Status**: `DONE` (host, PENDING_DEVICE / PENDING_PRIV_DEVICE)
 * **Modules**: `:app` (`playback/`, `core/ai/`, `ui/`), `docs/`
 * **Depends On**: `V3-10`
 

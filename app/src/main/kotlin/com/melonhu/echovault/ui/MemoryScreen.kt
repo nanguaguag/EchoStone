@@ -35,7 +35,9 @@ import com.melonhu.echovault.storage.SegmentRecord
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import kotlin.math.abs
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 
 private val date = DateTimeFormatter.ofPattern("MM 月 dd 日  HH:mm").withZone(ZoneId.systemDefault())
 private fun time(ms: Long) = "%02d:%02d".format(ms / 60000, ms / 1000 % 60)
@@ -274,17 +276,24 @@ private fun Timeline(state: TimelineState, vm: TimelineViewModel, review: () -> 
 }
 
 @Composable
-private fun WaveformBar(seed: String, progress: Float, modifier: Modifier = Modifier) {
+private fun WaveformBar(bins: FloatArray?, progress: Float, preview: (Float?) -> Unit, seek: (Float) -> Unit) {
     val activeColor = MaterialTheme.colorScheme.primary
     val inactiveColor = MaterialTheme.colorScheme.surfaceContainerHighest
-    val bars = remember(seed) {
-        val h = seed.hashCode()
-        FloatArray(48) { i ->
-            val v = abs((h * 31 + i * 97) % 100) / 100f
-            0.22f + v * 0.78f
+    val bars = bins ?: remember { FloatArray(64) { .12f } }
+    val onSeek by rememberUpdatedState(seek)
+    val onPreview by rememberUpdatedState(preview)
+    Canvas(Modifier.fillMaxWidth().height(44.dp).pointerInput(Unit) {
+        detectTapGestures { onSeek((it.x / size.width).coerceIn(0f, 1f)) }
+    }.pointerInput(Unit) {
+        var fraction = 0f
+        detectHorizontalDragGestures(
+            onDragEnd = { onSeek(fraction) },
+            onDragCancel = { onPreview(null) }
+        ) { change, _ ->
+            fraction = (change.position.x / size.width).coerceIn(0f, 1f)
+            onPreview(fraction)
         }
-    }
-    Canvas(modifier.fillMaxWidth().height(34.dp)) {
+    }) {
         val step = size.width / bars.size
         val barWidth = (step * 0.58f).coerceAtLeast(2f)
         val clamped = progress.coerceIn(0f, 1f)
@@ -439,7 +448,9 @@ private fun Conversation(state: TimelineState, row: SegmentRecord, vm: TimelineV
             if (state.selectedNeedsColdUnlock && !state.playing) RecoveryButton(vm)
             if (state.status.isNotBlank()) Text(state.status, style = MaterialTheme.typography.bodySmall)
             val maxDuration = row.durationMs.coerceAtLeast(1L)
-            WaveformBar(row.segmentUuid, position.toFloat() / maxDuration.toFloat())
+            WaveformBar(state.bins, position.toFloat() / maxDuration,
+                { dragging = it?.times(maxDuration) },
+                { vm.seekTo((it * maxDuration).toLong()); dragging = null })
             Slider(
                 value = position.coerceIn(0L, maxDuration).toFloat(),
                 onValueChange = { dragging = it },
@@ -462,12 +473,18 @@ private fun Conversation(state: TimelineState, row: SegmentRecord, vm: TimelineV
 private fun Models(state: TimelineState, vm: TimelineViewModel) {
     val context = LocalContext.current
     val gate = (LocalActivity.current as? MainActivity)?.gate
+    var wifi by remember { mutableStateOf(true) }
+    val busy = state.downloads.values.any { it.running }
     var customPhrase by remember { mutableStateOf("") }
     LaunchedEffect(Unit) { vm.models() }
     LazyColumn(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Text(stringResource(R.string.models_title), Modifier.padding(top = 18.dp), style = MaterialTheme.typography.headlineMedium)
-            Text("从官方来源下载后导入文件。校验通过才会替换旧版本。自动转写仅在充电、熄屏空闲和非计费 Wi-Fi 下运行。")
+            Text("只从官方来源下载，校验通过后安装。KWS 五个组件共用一个 32.7 MB 压缩包。")
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("仅在非计费 Wi-Fi 下下载", Modifier.weight(1f))
+                Switch(wifi, { wifi = it }, enabled = !busy)
+            }
         }
         if (ModelManager.kws.all { state.models[it.name] == true }) item {
             Panel("灵感胶囊唤醒词（离线 KWS）") {
@@ -497,6 +514,24 @@ private fun Models(state: TimelineState, vm: TimelineViewModel) {
                 Column(Modifier.padding(16.dp)) {
                     Text(asset.name, style = MaterialTheme.typography.titleMedium)
                     Text(if (state.models[asset.name] == true) "已验证" else "未安装或不匹配")
+                    val transfer = state.downloads[asset.name]
+                    if (transfer != null) {
+                        LinearProgressIndicator(progress = { transfer.bytes.toFloat() / transfer.total })
+                        Text("${transfer.label} · ${transfer.bytes} / ${transfer.total} B",
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                    Row {
+                        if (transfer?.running == true) {
+                            TextButton(vm::pauseDownload) { Text("暂停") }
+                        } else {
+                            TextButton({ vm.download(asset, wifi) }, enabled = !busy) {
+                                Text(if (transfer != null && transfer.bytes < transfer.total) "继续下载" else "下载")
+                            }
+                        }
+                        if (transfer != null && transfer.label != "已验证") {
+                            TextButton({ vm.cancelDownload(asset) }, enabled = transfer.running || !busy) { Text("取消") }
+                        }
+                    }
                     Row {
                         TextButton({
                             val url = if (asset == ModelManager.qwen) {
@@ -523,8 +558,8 @@ private fun Models(state: TimelineState, vm: TimelineViewModel) {
                         TextButton({
                             gate?.suppressNextStopLock()
                             picker.launch(arrayOf("*/*"))
-                        }) { Text("导入") }
-                        TextButton({ vm.models(asset, delete = true) }) { Text("删除") }
+                        }, enabled = !busy) { Text("导入") }
+                        TextButton({ vm.models(asset, delete = true) }, enabled = !busy) { Text("删除") }
                     }
                 }
             }

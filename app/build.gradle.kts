@@ -160,6 +160,7 @@ dependencies {
     implementation(libs.androidx.sqlite)
 
     implementation(libs.androidx.core.ktx)
+    implementation(libs.commons.compress)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)

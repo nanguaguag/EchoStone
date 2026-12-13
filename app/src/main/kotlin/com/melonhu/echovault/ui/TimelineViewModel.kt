@@ -5,6 +5,8 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.melonhu.echovault.core.ai.DownloadState
+import com.melonhu.echovault.core.ai.ModelDownloadManager as Downloads
 import com.melonhu.echovault.core.ai.ModelAsset
 import com.melonhu.echovault.core.ai.ModelManager
 import com.melonhu.echovault.playback.EncryptedOpusPlayer
@@ -36,16 +38,18 @@ internal data class TimelineState(
     val selected: SegmentRecord? = null,
     val selectedNeedsColdUnlock: Boolean = false,
     val turns: List<Utterance> = emptyList(),
+    val bins: FloatArray? = null,
     val playing: Boolean = false,
     val positionMs: Long = 0,
     val status: String = "",
+    val downloads: Map<String, DownloadState> = emptyMap(),
     val models: Map<String, Boolean> = emptyMap()
 ) {
     fun withFlags(id: Long, flags: Int) =
         if (selected?.id == id) copy(selected = selected.copy(flags = flags)) else this
 
     fun clearedSelection() = copy(
-        selected = null, selectedNeedsColdUnlock = false, turns = emptyList(), positionMs = 0, playing = false
+        selected = null, bins = null, selectedNeedsColdUnlock = false, turns = emptyList(), positionMs = 0, playing = false
     )
 }
 
@@ -56,6 +60,15 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
     private val mutable = MutableStateFlow(TimelineState())
     val state = mutable.asStateFlow()
     private val storage by lazy { StorageTierManager.create(app) }
+    private val waves = com.melonhu.echovault.playback.WaveformEnvelopeExtractor()
+
+    private fun showBins(row: SegmentRecord, bins: FloatArray) = synchronized(waves) {
+        if (state.value.selected?.relativePath == row.relativePath) {
+            waves.put(row.relativePath, bins)
+            mutable.update { if (it.selected?.relativePath == row.relativePath) it.copy(bins = bins) else it }
+        }
+    }
+
     private var playback: Job? = null
     private var detail: Job? = null
     private val audioLock = kotlinx.coroutines.sync.Mutex()
@@ -134,7 +147,7 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
         detail?.cancel()
         pause()
         mutable.update {
-            it.copy(selected = row, selectedNeedsColdUnlock = false, positionMs = offset, turns = emptyList(), status = "")
+            it.copy(selected = row, bins = null, selectedNeedsColdUnlock = false, positionMs = offset, turns = emptyList(), status = "")
         }
         detail = viewModelScope.launch(Dispatchers.IO) {
             val turns = runCatching { store.transcripts.utterancesForSegment(row.segmentUuid) }.getOrDefault(emptyList())
@@ -142,6 +155,15 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
             ensureActive()
             mutable.update {
                 if (it.selected?.id == row.id) it.copy(turns = turns, selectedNeedsColdUnlock = needsCold) else it
+            }
+            try {
+                val bins = waves.load(storage, row)
+                ensureActive()
+                showBins(row, bins)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Keep uniform bars until the remote record is recovered.
             }
         }
         seekTo(offset)
@@ -190,7 +212,7 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
                     val config = checkNotNull(ColdConfig(storage).load())
                     ColdPlayback(store, ColdRemote(config) { ensureActive() }, it)
                 }
-                EncryptedOpusPlayer.play(storage, current, start, cold) { ms ->
+                EncryptedOpusPlayer.play(storage, current, start, cold, { showBins(current, it) }) { ms ->
                     if (isActive) mutable.update { it.copy(positionMs = ms.coerceAtMost(row.durationMs)) }
                 }
                 ensureActive()
@@ -232,6 +254,7 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
     }
 
     fun shred() {
+        waves.clear()
         pause()
         viewModelScope.launch(Dispatchers.IO) {
             val success = RecentAudioShredder.run(app)
@@ -248,6 +271,65 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
                 com.melonhu.echovault.ipc.GuardianControlClient(app).call { it.setLiveKwsPhrase(clean) }
             }
             mutable.update { it.copy(status = if (ok) "灵感关键词已更新" else "无法保存设置") }
+        }
+    }
+
+    private class Pause : RuntimeException()
+    @Volatile private var paused = false
+    @Volatile private var download: Job? = null
+
+    fun pauseDownload() { paused = true }
+
+    fun cancelDownload(asset: ModelAsset) {
+        val running = download
+        running?.cancel()
+        viewModelScope.launch(Dispatchers.IO) {
+            running?.join()
+            File(storage.ceModelsDir(), Downloads.payload(asset).name + ".part").delete()
+            mutable.update { it.copy(downloads = it.downloads - asset.name) }
+        }
+    }
+
+    fun download(asset: ModelAsset, wifi: Boolean) {
+        if (download?.isCompleted == false) return
+        paused = false
+        download = viewModelScope.launch(Dispatchers.IO) {
+            val target = Downloads.payload(asset)
+            var bytes = 0L
+            var checked = -1000L
+            fun report(label: String, running: Boolean) {
+                val value = DownloadState(bytes, target.size, label, running)
+                mutable.update { it.copy(downloads = it.downloads + (asset.name to value)) }
+            }
+            report("连接中", true)
+            try {
+                Downloads.fetch(storage.ceModelsDir(), asset, {
+                    ensureActive()
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    if (paused) throw Pause()
+                    if (wifi && now - checked >= 500) {
+                        checked = now
+                        if (!Downloads.unmetered(app)) throw Pause()
+                    }
+                }) {
+                    if (it - bytes >= 262144 || it == target.size) {
+                        bytes = it
+                        report(if (it == target.size) "正在校验" else "下载中", true)
+                    }
+                }
+                ensureActive()
+                bytes = target.size
+                val installed = if (asset in ModelManager.kws) ModelManager.kws else listOf(asset)
+                mutable.update { it.copy(models = it.models + installed.associate { m -> m.name to true }) }
+                report("已验证", false)
+            } catch (cancel: CancellationException) {
+                File(storage.ceModelsDir(), target.name + ".part").delete()
+                throw cancel
+            } catch (_: Pause) {
+                report("已暂停，请检查网络", false)
+            } catch (_: Exception) {
+                if (isActive) report("失败，请检查网络、空间或文件版本", false)
+            }
         }
     }
 
@@ -270,10 +352,14 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
     }
 
     fun closeStoreForDuress() {
+        download?.cancel()
         playback?.cancel()
         detail?.cancel()
         runCatching { store.close() }
-        mutable.value = TimelineState()
+        synchronized(waves) {
+            mutable.value = TimelineState()
+            waves.clear()
+        }
     }
 
     override fun onCleared() {

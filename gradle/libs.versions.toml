@@ -1,4 +1,5 @@
 [versions]
+commonsCompress = "1.27.1"
 sqliteVec = "0.1.9"
 sqliteVecDigest = "b87cdda12112657ba5ab8842f0088a4090982eaf41f22b2bd6d495b81765a8c9"
 sqliteHeaders = "3500400"
@@ -35,6 +36,7 @@ sqlcipher = "4.21.0"
 junit = "4.13.2"
 
 [libraries]
+commons-compress = { module = "org.apache.commons:commons-compress", version.ref = "commonsCompress" }
 fragment = { module = "androidx.fragment:fragment", version.ref = "fragment" }
 biometric = { module = "androidx.biometric:biometric", version.ref = "biometric" }
 pkix = { module = "org.bouncycastle:bcpkix-jdk18on", version.ref = "bc" }

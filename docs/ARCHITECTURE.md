@@ -442,3 +442,9 @@ be misclassified. Existing text and remote copies are unchanged.
 Briefing supports explicit local calendar selection, opt-in local SAF Markdown sync and
 7/14-day M3 history. Initial x86_64 packaging failed at 20020706 bytes. Retain default, zh and en
 resources to fit both ABIs. Other library translations fall back to defaults.
+
+### V4-06
+
+Conversation uses 64 real RMS bins. The model screen supports manually started verified
+downloads alongside browser/import. Apache Commons Compress 1.27.1 resolved from the version
+catalog for the official KWS archive. The real upstream fixture was present for the JVM test.
