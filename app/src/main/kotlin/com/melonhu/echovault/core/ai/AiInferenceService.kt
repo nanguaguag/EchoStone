@@ -67,13 +67,17 @@ internal class AiInferenceService : Service() {
     override fun onDestroy() {
         runCatching { live?.release() }
         live = null
+        runCatching { LocalLlmEngine.release() }
         unregisterReceiver(powerChanged)
         super.onDestroy()
     }
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level != android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) abortInference()
+        if (level != android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            runCatching { LocalLlmEngine.release() }
+            abortInference()
+        }
     }
 
     private var live: OfflineRecognizer? = null
@@ -176,14 +180,9 @@ internal class AiInferenceService : Service() {
             return try {
                 check(android.os.Binder.getCallingUid() == Process.myUid())
                 check(Application.getProcessName() == "$packageName:ai")
-                val power = getSystemService(android.os.PowerManager::class.java)
-                check(power?.isInteractive == true &&
-                    power.currentThermalStatus < android.os.PowerManager.THERMAL_STATUS_SEVERE)
-                val memory = android.app.ActivityManager.MemoryInfo()
-                getSystemService(android.app.ActivityManager::class.java)?.getMemoryInfo(memory)
-                check(memory.totalMem >= 7_500_000_000L && !memory.lowMemory)
+                check(LlmPolicy.foregroundEligible(this@AiInferenceService))
                 val manager = ModelManager(StorageTierManager.create(this@AiInferenceService))
-                LocalLlmEngine.run(this@AiInferenceService, manager, prompt)
+                LocalLlmEngine.runForeground(this@AiInferenceService, manager, prompt)
             } catch (_: Exception) {
                 ""
             } catch (_: LinkageError) {
@@ -194,6 +193,7 @@ internal class AiInferenceService : Service() {
         @Synchronized
         override fun finishGenerate() {
             check(android.os.Binder.getCallingUid() == Process.myUid())
+            LocalLlmEngine.release()
         }
 
         @Synchronized

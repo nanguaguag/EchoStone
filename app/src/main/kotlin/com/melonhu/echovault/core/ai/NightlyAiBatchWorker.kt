@@ -106,9 +106,13 @@ internal class NightlyAiBatchWorker(context: Context, params: WorkerParameters) 
                                 // Keep vector indexing isolated so digest and metrics still run.
                             }
                         }
-                        if (LlmPolicy.eligible(context) && models.installed(ModelManager.qwen)) {
-                            DailyDigestWorker(context, engine, store.digests)
-                                .summarizeDay(java.time.LocalDate.now().minusDays(1).toString()).getOrThrow()
+                        val yesterday = java.time.LocalDate.now().minusDays(1).toString()
+                        if (LlmPolicy.eligible(context) && models.installed(ModelManager.qwen) &&
+                            !store.digests.hasDigest(yesterday)
+                        ) {
+                            runCatching {
+                                DailyDigestWorker(context, engine, store.digests).summarizeDay(yesterday)
+                            }
                         }
                         if (processedMs > 0) {
                             VerificationMetrics.record(
