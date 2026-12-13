@@ -218,12 +218,11 @@ tasks.matching { it.name == "packageDebug" }.configureEach {
     val compact = rootProject.file("scripts/compact_echo_debug.py")
     val toolsDir = androidComponents.sdkComponents.sdkDirectory.get().dir("build-tools/36.0.0").asFile
     val signer = android.signingConfigs.getByName("debug")
-    val echoDebug = android.defaultConfig.applicationId == "com.melonhu.echodebug"
     inputs.file(compact)
     doLast {
         for (abi in listOf("arm64-v8a", "x86_64")) {
             val apk = layout.buildDirectory.file("outputs/apk/debug/app-$abi-debug.apk").get().asFile
-            if (echoDebug && apk.length() >= 20_000_000L) {
+            if (apk.length() >= 20_000_000L) {
                 val process = ProcessBuilder(
                     "python3", compact.path, apk.path, toolsDir.path,
                     requireNotNull(signer.storeFile).path, requireNotNull(signer.keyAlias)
@@ -233,7 +232,7 @@ tasks.matching { it.name == "packageDebug" }.configureEach {
                     it.newLine()
                 }
                 val report = process.inputStream.bufferedReader().readText()
-                check(process.waitFor() == 0) { "EchoDebug compression failed $report" }
+                check(process.waitFor() == 0) { "APK compression failed $report" }
             }
             check(apk.length() in 1L until 20_000_000L) { "Unexpected APK size for $abi: ${apk.length()}" }
         }

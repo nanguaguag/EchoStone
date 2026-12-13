@@ -13,4 +13,9 @@ interface IGuardianControl {
     void beginSosRecording(IBinder owner);
     void stopSosRecording(IBinder owner);
     void clearSosReview();
+    boolean stopAndWipeForDuress();
+    void setVoipHookPackages(in String[] packages);
+    String[] getVoipHookPackages();
+    void setLiveKwsPhrase(String phrase);
+    void setClassroomMicActive(boolean active);
 }

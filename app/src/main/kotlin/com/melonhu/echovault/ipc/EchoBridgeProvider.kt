@@ -87,6 +87,30 @@ class EchoBridgeProvider : ContentProvider() {
         fun sosPreferences(context: Context) =
             context.createDeviceProtectedStorageContext().getSharedPreferences("sos", Context.MODE_PRIVATE)
 
+        val SUPPORTED_VOIP_PACKAGES: Set<String> = setOf(
+            "com.tencent.mm",
+            "com.tencent.mobileqq",
+            "org.telegram.messenger",
+            "org.telegram.messenger.web",
+            "com.whatsapp"
+        )
+
+        fun enabledVoipPackages(context: Context): Set<String> {
+            val prefs = context.createDeviceProtectedStorageContext()
+                .getSharedPreferences("voip_hooks", Context.MODE_PRIVATE)
+            return (prefs.getStringSet("packages", emptySet()) ?: emptySet())
+                .intersect(SUPPORTED_VOIP_PACKAGES)
+        }
+
+        fun setEnabledVoipPackages(context: Context, packages: Set<String>) {
+            val allowed = packages.intersect(SUPPORTED_VOIP_PACKAGES)
+            context.createDeviceProtectedStorageContext()
+                .getSharedPreferences("voip_hooks", Context.MODE_PRIVATE)
+                .edit()
+                .putStringSet("packages", allowed)
+                .commit()
+        }
+
         private const val TAG = "EchoBridgeProvider"
         private const val PER_USER_RANGE = 100_000
         private const val METHOD_ACQUIRE_SYSTEM_BRIDGE = "acquire_system_bridge"

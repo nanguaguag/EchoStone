@@ -19,6 +19,8 @@ data class ArbitrationSignals(
     val privacyMuted: Boolean = false,
     val cellularCallActive: Boolean = false,
     val voipCallActive: Boolean = false,
+    val communicationModeActive: Boolean = false,
+    val classroomMicActive: Boolean = false,
     val externalMicBusy: Boolean = false,
     val speakerAntiPollutionEnabled: Boolean = true,
     val speakerMediaPlaying: Boolean = false
@@ -53,7 +55,9 @@ internal class AudioArbitrator {
             if (s.voipCallActive) return CaptureSourceMode.VOIP_BYPASS
             if (!s.guardianEnabled) return CaptureSourceMode.IDLE
             if (s.privacyMuted) return CaptureSourceMode.PRIVACY_MUTED
-            if (s.externalMicBusy) return CaptureSourceMode.EXTERNAL_APP_BACKOFF
+            if (s.externalMicBusy || s.communicationModeActive || s.classroomMicActive) {
+                return CaptureSourceMode.EXTERNAL_APP_BACKOFF
+            }
             if (s.speakerAntiPollutionEnabled && s.speakerMediaPlaying) {
                 return CaptureSourceMode.MEDIA_PLAYBACK_SUPPRESSED
             }

@@ -15,4 +15,10 @@
     <string name="guardian_notification_title">录音守护已开启</string>
     <string name="guardian_notification_text">环境录音跟随当前音源</string>
     <string name="call_recording_notification">正在录制蜂窝通话</string>
+    <string name="disguise_app_name">系统诊断</string>
+    <string name="app_lock_title">应用已锁定</string>
+    <string name="app_lock_biometric_button">生物识别解锁</string>
+    <string name="app_lock_pin_label">访问口令</string>
+    <string name="app_lock_pin_submit">验证口令</string>
+    <string name="decoy_empty_message">当前无本地诊断记录</string>
 </resources>

@@ -244,6 +244,13 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
         }
     }
 
+    fun closeStoreForDuress() {
+        playback?.cancel()
+        detail?.cancel()
+        runCatching { store.close() }
+        mutable.value = TimelineState()
+    }
+
     override fun onCleared() {
         playback?.cancel()
         CoroutineScope(Dispatchers.IO).launch { runCatching { store.close() } }

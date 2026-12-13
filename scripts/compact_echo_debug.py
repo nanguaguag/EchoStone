@@ -21,7 +21,8 @@ def payload(path):
 def compact(apk, tools, keystore, alias):
     signer = tools / "apksigner"
     identity = run(tools / "aapt2", "dump", "badging", apk)
-    if not identity.startswith(b"package: name='com.melonhu.echodebug' "):
+    if not (identity.startswith(b"package: name='com.melonhu.echodebug' ") or
+            identity.startswith(b"package: name='com.melonhu.echovault' ")):
         raise ValueError("Unexpected APK identity")
     cert = run(signer, "verify", "--print-certs", apk)
     with tempfile.TemporaryDirectory(dir=apk.parent) as temp:

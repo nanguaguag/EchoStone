@@ -122,7 +122,7 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
             if (it.isNull(3)) null else it.getBlob(3))
     }
 
-    fun saveEvidence(uuid: String, sealed: String, audio: ByteArray) {
+    fun saveEvidence(uuid: String, sealed: String, audio: ByteArray, request: ByteArray? = null) {
         val db = writable()
         db.beginTransaction()
         try {
@@ -130,8 +130,12 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
             val imprint = com.melonhu.echovault.core.sync.sha256(raw + audio)
             check(db.update(TABLE, ContentValues().apply { put("sha256_hex", sealed) },
                 "segment_uuid=? AND (sha256_hex IS NULL OR sha256_hex=?)", arrayOf(uuid, sealed)) == 1)
-            db.execSQL("INSERT OR IGNORE INTO evidence_proofs(segment_uuid,audio_digest,imprint) VALUES(?,?,?)",
-                arrayOf(uuid, audio, imprint))
+            db.execSQL("INSERT OR IGNORE INTO evidence_proofs(segment_uuid,audio_digest,imprint,request) VALUES(?,?,?,?)",
+                arrayOf<Any?>(uuid, audio, imprint, request))
+            if (request != null) {
+                db.update("evidence_proofs", ContentValues().apply { put("request", request) },
+                    "segment_uuid=? AND response IS NULL", arrayOf(uuid))
+            }
             check(evidence(uuid).imprint.contentEquals(imprint))
             db.setTransactionSuccessful()
         } finally {

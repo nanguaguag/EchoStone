@@ -81,6 +81,41 @@ internal class GuardianControlService : Service() {
             Sos.review.value = false
             getSystemService(NotificationManager::class.java)?.cancel(Sos.NOTIFICATION)
         }
+
+        override fun stopAndWipeForDuress(): Boolean = runCatching {
+            RecordingStartPolicy.setGuardianArmedInDePrefs(applicationContext, false)
+            stopService(Intent(applicationContext, EchoKeepAliveService::class.java))
+            runBlocking { runCatching { CaptureControls.shredActive() } }
+            Sos.queued.value = emptyList()
+            Sos.review.value = false
+            com.melonhu.echovault.crypto.HotVaultKeyManager.clearCache()
+            val storage = com.melonhu.echovault.storage.StorageTierManager.create(applicationContext)
+            storage.withPublicationLock {
+                storage.stagingRoot().walkBottomUp().forEach {
+                    if (it.isFile) runCatching { com.melonhu.echovault.storage.RecentAudioShredder.wipe(it) }
+                }
+                val sealingPub = java.io.File(storage.deConfigDir, "sealing.pub")
+                if (sealingPub.isFile) runCatching { com.melonhu.echovault.storage.RecentAudioShredder.wipe(sealingPub) }
+            }
+            true
+        }.getOrDefault(false)
+
+        override fun setVoipHookPackages(packages: Array<String>) {
+            val clean = packages.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+            EchoBridgeProvider.setEnabledVoipPackages(applicationContext, clean)
+        }
+
+        override fun getVoipHookPackages(): Array<String> =
+            EchoBridgeProvider.enabledVoipPackages(applicationContext).sorted().toTypedArray()
+
+        override fun setLiveKwsPhrase(phrase: String) {
+            val prefs = applicationContext.createDeviceProtectedStorageContext().getSharedPreferences("live_kws", 0)
+            prefs.edit().putString("phrase", phrase.trim()).commit()
+        }
+
+        override fun setClassroomMicActive(active: Boolean) {
+            Runtime.arbitrator.updateSignals { it.copy(classroomMicActive = active) }
+        }
     }
 
     override fun onBind(intent: Intent): IBinder = control
