@@ -6,15 +6,27 @@ import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -23,6 +35,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -36,6 +49,11 @@ import com.melonhu.echovault.ipc.GuardianControlClient
 import com.melonhu.echovault.storage.ClassroomNote
 import com.melonhu.echovault.storage.SqlcipherSegmentStore
 import com.melonhu.echovault.storage.StorageTierManager
+import com.melonhu.echovault.ui.components.BadgeTone
+import com.melonhu.echovault.ui.components.InlineStatusBanner
+import com.melonhu.echovault.ui.components.StatusBadge
+import com.melonhu.echovault.ui.components.VaultDivider
+import com.melonhu.echovault.ui.theme.tabular
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -49,6 +67,7 @@ import kotlinx.coroutines.withContext
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun Classroom() {
     val context = LocalContext.current.applicationContext
@@ -56,7 +75,7 @@ internal fun Classroom() {
     var job by remember { mutableStateOf<Job?>(null) }
     var noteJob by remember { mutableStateOf<Job?>(null) }
     var transcript by remember { mutableStateOf("") }
-    var status by remember { mutableStateOf("") }
+    var status by remember { mutableStateOf<Pair<String, BadgeTone>?>(null) }
     var outline by remember { mutableStateOf("") }
     var quiz by remember { mutableStateOf("") }
     var savedNotes by remember { mutableStateOf(emptyList<ClassroomNote>()) }
@@ -79,13 +98,37 @@ internal fun Classroom() {
         noteJob?.cancel()
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            "课堂实时字幕 · 仅前台主动开启，自动协调麦克风退避；下课后可按需本地生成提纲与自测题。",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            StatusBadge(
+                label = when {
+                    job != null -> "实时转写采集中"
+                    noteJob != null -> "3B 本地生成中"
+                    else -> "待机就绪"
+                },
+                tone = when {
+                    job != null -> BadgeTone.Error
+                    noteJob != null -> BadgeTone.Primary
+                    else -> BadgeTone.Neutral
+                }
+            )
+            if (transcript.isNotEmpty()) {
+                Text(
+                    "已记录 ${transcript.length} 字",
+                    style = MaterialTheme.typography.labelSmall.tabular(),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
             Button(
                 onClick = {
                     if (job != null) {
@@ -94,35 +137,40 @@ internal fun Classroom() {
                         transcript = ""
                         outline = ""
                         quiz = ""
-                        status = "正在准备课堂实时字幕…"
+                        status = "正在准备课堂实时字幕…" to BadgeTone.Neutral
                         job = scope.launch {
                             try {
                                 capture(context) { line ->
                                     withContext(Dispatchers.Main) {
-                                        status = "实时识别中…"
+                                        status = "实时识别中…" to BadgeTone.Primary
                                         transcript = (if (transcript.isEmpty()) line else "$transcript\n$line").takeLast(32000)
                                     }
                                 }
                             } catch (cancel: CancellationException) {
                                 throw cancel
                             } catch (_: Exception) {
-                                status = "无法开启，请检查录音权限、麦克风及 SenseVoice 模型。"
+                                status = "无法开启：请检查录音权限、麦克风及 SenseVoice 模型" to BadgeTone.Error
                             } finally {
                                 job = null
-                                if (status == "实时识别中…" || status == "正在准备课堂实时字幕…") {
-                                    status = if (transcript.isNotEmpty()) "字幕已暂停，可保存或生成笔记" else ""
+                                if (status?.first == "实时识别中…" || status?.first == "正在准备课堂实时字幕…") {
+                                    status = if (transcript.isNotEmpty()) "字幕已暂停，可保存或生成提纲与自测" to BadgeTone.Success
+                                    else null
                                 }
                             }
                         }
                     }
-                }
+                },
+                colors = if (job != null) ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError
+                ) else ButtonDefaults.buttonColors()
             ) { Text(if (job == null) "开始课堂字幕" else "停止字幕") }
 
             FilledTonalButton(
                 onClick = {
                     val body = transcript.trim()
                     if (body.isEmpty() || noteJob != null) return@FilledTonalButton
-                    status = "正在使用本地 3B LLM 生成提纲与自测…"
+                    status = "正在使用本地 3B LLM 生成提纲与自测…" to BadgeTone.Primary
                     noteJob = scope.launch(Dispatchers.IO) {
                         try {
                             val storage = StorageTierManager.create(context)
@@ -153,14 +201,14 @@ internal fun Classroom() {
                             withContext(Dispatchers.Main) {
                                 outline = parsedOutline
                                 quiz = parsedQuiz
-                                status = "已生成并加密保存课程笔记"
+                                status = "已生成并加密保存课程笔记" to BadgeTone.Success
                             }
                             loadNotes()
                         } catch (cancel: CancellationException) {
                             throw cancel
                         } catch (_: Exception) {
                             withContext(Dispatchers.Main) {
-                                status = "生成失败：需 >=8GB 内存、正常温控且已导入 3B LLM 模型"
+                                status = "生成失败：需 >= 8 GB 内存、正常温控且已安装 3B LLM 模型" to BadgeTone.Error
                             }
                         } finally {
                             noteJob = null
@@ -169,55 +217,95 @@ internal fun Classroom() {
                 },
                 enabled = job == null && noteJob == null && transcript.isNotBlank()
             ) { Text("生成提纲与自测") }
-        }
 
-        if (transcript.isNotBlank() && job == null) {
-            OutlinedButton(
-                onClick = {
-                    val body = transcript.trim()
-                    scope.launch(Dispatchers.IO) {
-                        val title = "课堂字幕 ${LocalDateTime.now().format(DateTimeFormatter.ofPattern("MM-dd HH:mm"))}"
-                        val ok = runCatching {
-                            SqlcipherSegmentStore(context, StorageTierManager.create(context)).use {
-                                it.digests.saveClassroomNote(
-                                    ClassroomNote(
-                                        createdEpochMs = System.currentTimeMillis(),
-                                        title = title,
-                                        transcript = body,
-                                        outlineMarkdown = outline,
-                                        quizMarkdown = quiz
+            if (transcript.isNotBlank() && job == null) {
+                OutlinedButton(
+                    onClick = {
+                        val body = transcript.trim()
+                        scope.launch(Dispatchers.IO) {
+                            val title = "课堂字幕 ${LocalDateTime.now().format(DateTimeFormatter.ofPattern("MM-dd HH:mm"))}"
+                            val ok = runCatching {
+                                SqlcipherSegmentStore(context, StorageTierManager.create(context)).use {
+                                    it.digests.saveClassroomNote(
+                                        ClassroomNote(
+                                            createdEpochMs = System.currentTimeMillis(),
+                                            title = title,
+                                            transcript = body,
+                                            outlineMarkdown = outline,
+                                            quizMarkdown = quiz
+                                        )
                                     )
-                                )
+                                }
+                            }.isSuccess
+                            withContext(Dispatchers.Main) {
+                                status = if (ok) "已加密保存课堂文字记录" to BadgeTone.Success
+                                else "保存失败" to BadgeTone.Error
                             }
-                        }.isSuccess
-                        withContext(Dispatchers.Main) {
-                            status = if (ok) "已加密保存课堂文字记录" else "保存失败"
+                            if (ok) loadNotes()
                         }
-                        if (ok) loadNotes()
                     }
-                }
-            ) { Text("仅保存文字笔记") }
+                ) { Text("仅保存文字笔记") }
+            }
         }
 
-        if (status.isNotEmpty()) Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-        if (transcript.isNotEmpty()) Text(transcript.takeLast(800), style = MaterialTheme.typography.bodyMedium)
+        if (noteJob != null) {
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
+
+        status?.let { (msg, tone) ->
+            InlineStatusBanner(
+                message = msg,
+                icon = if (tone == BadgeTone.Success) Icons.Outlined.Check else Icons.Outlined.Info,
+                tone = tone
+            )
+        }
+
+        if (transcript.isNotEmpty()) {
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = transcript.takeLast(1200),
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier
+                        .heightIn(max = 180.dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(12.dp)
+                )
+            }
+        }
+
         if (outline.isNotEmpty()) {
-            HorizontalDivider()
+            VaultDivider()
+            Text("课程提纲", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
             Text(outline, style = MaterialTheme.typography.bodyMedium)
         }
         if (quiz.isNotEmpty()) {
-            HorizontalDivider()
+            VaultDivider()
+            Text("课后自测", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
             Text(quiz, style = MaterialTheme.typography.bodyMedium)
         }
         if (savedNotes.isNotEmpty()) {
-            HorizontalDivider()
-            Text("历史课堂笔记", style = MaterialTheme.typography.titleSmall)
+            VaultDivider()
+            Text("历史课堂笔记 (${savedNotes.size})", style = MaterialTheme.typography.titleSmall.tabular())
             savedNotes.forEach { saved ->
-                Text(saved.title, style = MaterialTheme.typography.labelLarge)
-                if (saved.outlineMarkdown.isNotBlank()) {
-                    Text(saved.outlineMarkdown.take(240), style = MaterialTheme.typography.bodySmall)
-                } else {
-                    Text(saved.transcript.take(160), style = MaterialTheme.typography.bodySmall)
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(saved.title, style = MaterialTheme.typography.labelLarge.tabular())
+                        Text(
+                            text = if (saved.outlineMarkdown.isNotBlank()) saved.outlineMarkdown.take(240)
+                            else saved.transcript.take(160),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
         }
