@@ -183,6 +183,13 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
         }
     }
 
+    fun keyword(phrase: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val ok = app.getSharedPreferences("kws", 0).edit().putString("phrase", phrase).commit()
+            mutable.update { it.copy(status = if (ok) "灵感关键词已更新" else "无法保存设置") }
+        }
+    }
+
     fun models(asset: ModelAsset? = null, uri: Uri? = null, delete: Boolean = false) {
         viewModelScope.launch(Dispatchers.IO) {
             mutable.update { it.copy(status = "正在校验本地模型…") }

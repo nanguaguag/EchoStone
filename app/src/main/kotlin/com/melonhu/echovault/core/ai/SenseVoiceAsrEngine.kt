@@ -74,6 +74,17 @@ internal class SenseVoiceAsrEngine(
         return FloatArray(values.length()) { values.getDouble(it).toFloat() }
     }
 
+    suspend fun health(file: File, sleep: Boolean, phrase: String): JSONArray {
+        check(AiBatchPolicy.eligible(context))
+        require(file.canonicalFile.parentFile?.parentFile == storage.ceAudioRoot().canonicalFile)
+        val options = android.os.Bundle().apply {
+            putBoolean("health", true)
+            putBoolean("sleep", sleep)
+            putString("phrase", phrase)
+        }
+        return JSONArray(infer(file, options))
+    }
+
     private suspend fun infer(file: File, options: android.os.Bundle): String = coroutineScope {
         val connected = CompletableDeferred<IAiInference>()
         val connection = object : ServiceConnection {

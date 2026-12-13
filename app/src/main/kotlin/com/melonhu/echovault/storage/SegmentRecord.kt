@@ -36,6 +36,7 @@ internal data class SegmentRecord(
     }
 
     companion object {
+        const val FLAG_INSPIRATION = 32
         const val FLAG_SLEEP = 16
         const val FLAG_PINNED = 2
         const val FLAG_RAM_FLASHBACK = 8

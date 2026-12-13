@@ -84,3 +84,14 @@ CREATE TABLE IF NOT EXISTS enrollment_queue (
     label TEXT NOT NULL,
     self INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS health_events (
+    segment_uuid TEXT PRIMARY KEY NOT NULL REFERENCES audio_segments(segment_uuid) ON DELETE CASCADE,
+    snore INTEGER NOT NULL, cough INTEGER NOT NULL, sneeze INTEGER NOT NULL,
+    gaps INTEGER NOT NULL, exposure_ms INTEGER
+);
+
+CREATE VIEW IF NOT EXISTS daily_health_metrics AS
+SELECT substr(relative_path,1,10) AS day, sum(snore) AS snore, sum(cough) AS cough, sum(sneeze) AS sneeze,
+       sum(gaps) AS gaps, sum(exposure_ms) AS exposure_ms
+FROM health_events JOIN audio_segments USING(segment_uuid) GROUP BY day;

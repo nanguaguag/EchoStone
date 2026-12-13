@@ -353,3 +353,11 @@ sample. The user must select single-speaker audio with permission. No new microp
 recording is requested. A segment owns one extractor, each inference owns a stream.
 When absent the optional model leaves the original ASR window intact with no guessed
 speaker identity. Similarity scores are heuristics and must never authenticate a user.
+
+### V3-07 acoustic events
+
+The unattended charging/idle rule takes priority over always-on keyword recognition.
+The constrained worker requests a separate bounded telemetry pass over authenticated
+Ogg in :ai. No second microphone or live keyword inference runs. A stream has one
+segment lifetime. In-flight results cannot recreate a shredded parent under SQL foreign
+keys. A CED installation is required for this pass. Keyword recognition is opt-in.

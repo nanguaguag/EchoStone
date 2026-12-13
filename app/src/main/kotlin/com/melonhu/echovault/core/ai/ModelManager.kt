@@ -38,7 +38,22 @@ internal class ModelManager(private val storage: StorageTierManager) {
             "f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31")
         val camp = ModelAsset("3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx", 28281165,
             "53cab20ba8f2eb2f6e2d89ecc18e88ef3222169b61b4419cbc13666744a4574b")
-        val assets = listOf(sense, tokens, silero, camp)
+        val ced = ModelAsset("ced.int8.onnx", 6133417,
+            "73aa22e783115f6a4ae169b36089907e07d0fd44795595eddea9c1bfc74cc945")
+        val labels = ModelAsset("class_labels_indices.csv", 14675,
+            "cdd1049833c4b86127c2773ac0d14a2754b6a6d0d1798002ed5c66e699708429")
+        val encoder = ModelAsset("encoder-epoch-99-avg-1-chunk-16-left-64.int8.onnx", 4777666,
+            "dd784973fc9d2fabb3b800d6dcd20fc3b0ca84f8e2415afe54b032878e447f4d")
+        val decoder = ModelAsset("decoder-epoch-99-avg-1-chunk-16-left-64.int8.onnx", 181069,
+            "ed83454004d5bd16d831eaf00adcd181ed7734886aab6ef440f3ffa5aa3cfe3b")
+        val joiner = ModelAsset("joiner-epoch-99-avg-1-chunk-16-left-64.int8.onnx", 65242,
+            "f79760052b87239e325f0567c752ad3130b30d92effb847d4307743c20c59a24")
+        val kwsTokens = ModelAsset("kws.tokens.txt", 1627,
+            "72316508d9119696145abc6f1f8cdc46287535c34e5ce7e595f845cb1499cf2e")
+        val keywords = ModelAsset("keywords.txt", 286,
+            "46de8c6834da501b0a2e39a2691b17fd74ea707930dd30fbc7cc69b3d396b93f")
+        val kws = listOf(encoder, decoder, joiner, kwsTokens, keywords)
+        val assets = listOf(sense, tokens, silero, camp, ced, labels) + kws
 
         @Synchronized
         fun importVerified(dir: File, asset: ModelAsset, source: () -> InputStream) {

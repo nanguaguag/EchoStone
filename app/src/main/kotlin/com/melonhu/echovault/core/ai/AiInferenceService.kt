@@ -100,6 +100,10 @@ internal class AiInferenceService : Service() {
                 ParcelFileDescriptor.AutoCloseInputStream(audio).use { input ->
                     check(AiBatchPolicy.eligible(this@AiInferenceService))
                     val manager = ModelManager(StorageTierManager.create(this@AiInferenceService))
+                    if (options.getBoolean("health")) {
+                        return AudioHealthTagger(manager) { check(AiBatchPolicy.eligible(this@AiInferenceService)) }
+                            .analyze(input, options.getBoolean("sleep"), options.getString("phrase").orEmpty())
+                    }
                     if (options.getBoolean("enroll")) {
                         val sample = FloatArray(64000)
                         var used = 0

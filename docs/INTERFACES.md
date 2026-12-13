@@ -477,3 +477,20 @@ minimum 1 s for attribution, cosine 0.72 for enrolled and 0.65 for segment-local
 clusters. Only positive self matches appear on the right. Overlap, short turns and
 similar voices can lead to errors. The optional known-only filter drops unmatched
 windows before ASR. It cannot guarantee removal of overlapping voices or hot audio.
+
+### V3-07 acoustic events
+
+SQLCipher v7 health_events cascades from audio_segments. daily_health_metrics groups
+by original date bucket. One nightly invocation selects up to 32 recent pending rows.
+The child returns [snore, cough, sneeze, gap, flags]. A 5 s top-ten window with score
+at least 0.35 contributes an event on onset. Sleep gaps count 10–60 s between detected
+breathing/snoring windows within a segment. Gaps are classifier observations only.
+No apnea diagnosis, calibrated SPL measurement or direct grinding classifier. Unknown
+exposure is NULL. FLAG_INSPIRATION=32 and pin=2 commit with telemetry.
+
+The CED tiny 2024-04-19 int8 model and label CSV come from
+[Audio tagging](https://github.com/k2-fsa/sherpa-onnx/releases/tag/audio-tagging-models).
+Import model.int8.onnx into the ced.int8.onnx slot. Use the non-mobile 2024-01-01
+[WenetSpeech KWS](https://github.com/k2-fsa/sherpa-onnx/releases/tag/kws-models) epoch
+99 int8 files, keywords.txt and tokens.txt (kws.tokens.txt slot). All digests and sizes
+are pinned in ModelManager. Keyword selection affects future pending analysis only.

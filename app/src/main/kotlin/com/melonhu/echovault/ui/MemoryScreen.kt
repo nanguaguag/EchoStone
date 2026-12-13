@@ -143,6 +143,7 @@ private fun Timeline(state: TimelineState, vm: TimelineViewModel, review: () -> 
                                 maxLines = 2, overflow = TextOverflow.Ellipsis)
                             Text(time(offset) + " / " + time(row.durationMs), style = MaterialTheme.typography.bodySmall)
                         }
+                        if (row.flags and SegmentRecord.FLAG_INSPIRATION != 0) Text("灵感")
                         if (row.flags and 2 != 0) Icon(Icons.Outlined.Star, "已收藏")
                         Icon(Icons.Outlined.PlayCircle, "播放", Modifier.size(36.dp))
                     }
@@ -236,6 +237,16 @@ private fun Models(state: TimelineState, vm: TimelineViewModel) {
             Text("离线模型", Modifier.padding(top = 18.dp), style = MaterialTheme.typography.headlineMedium)
             Text("从官方来源下载后导入文件。校验通过才会替换旧版本。自动转写仅在充电、熄屏空闲和非计费 Wi-Fi 下运行。")
         }
+        if (ModelManager.kws.all { state.models[it.name] == true } &&
+            state.models[ModelManager.ced.name] == true && state.models[ModelManager.labels.name] == true
+        ) item {
+            Text("夜间识别灵感关键词，匹配后收藏原片段")
+            Row(Modifier.horizontalScroll(rememberScrollState())) {
+                for (word in listOf("", "小爱同学", "你好问问", "小艺小艺", "小米小米")) {
+                    TextButton({ vm.keyword(word) }) { Text(word.ifEmpty { "关闭" }) }
+                }
+            }
+        }
         items(ModelManager.assets, key = { it.name }) { asset ->
             val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
                 if (uri != null) vm.models(asset, uri)
@@ -246,7 +257,11 @@ private fun Models(state: TimelineState, vm: TimelineViewModel) {
                     Text(if (state.models[asset.name] == true) "已验证" else "未安装或不匹配")
                     Row {
                         TextButton({
-                            val url = if (asset == ModelManager.camp) {
+                            val url = if (asset in ModelManager.kws) {
+                                "https://github.com/k2-fsa/sherpa-onnx/releases/tag/kws-models"
+                            } else if (asset == ModelManager.ced || asset == ModelManager.labels) {
+                                "https://github.com/k2-fsa/sherpa-onnx/releases/tag/audio-tagging-models"
+                            } else if (asset == ModelManager.camp) {
                                 "https://github.com/k2-fsa/sherpa-onnx/releases/download/" +
                                     "speaker-recongition-models/${asset.name}"
                             } else if (asset == ModelManager.silero) {

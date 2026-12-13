@@ -4,6 +4,26 @@
 
 ## Current Status
 
+### V3-07 · 2026-12-13 · PARTIAL
+
+Pinned CED and WenetSpeech KWS, nightly segment tags, opt-in keyword pinning and SQL v7.
+No continuous KWS in Guardian under the mandatory child/power constraints. No calibrated
+SPL, grinding or apnea inference. PENDING_DEVICE for model accuracy, cancellation and HAL
+calibration. Host SQLite verified daily aggregation, NULL exposure and cascade.
+Host 5.227 s, CTest 1/1 1.04 s and shell exit 0. Gradle BUILD SUCCESSFUL in 1m 39s,
+app 65/65 Xposed 6/6 lint 0 errors / 33 warnings. Xposed stdlib and annotations only.
+EchoDebug audit PASS 1.619 s arm64 18654635 bytes and x86_64 18547781 bytes, all twelve
+ELF LOAD 0x4000, ZIP, signature, identity and dexdump passed. Next V3-08.
+
+```bash
+export JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10
+export PATH="$JAVA_HOME/bin:$PATH"
+cmake -S native-audio-engine -B build-host -G Ninja && cmake --build build-host && ctest --test-dir build-host --output-on-failure --verbose
+sh -n magisk-module/customize.sh && sh -n magisk-module/service.sh && sh -n magisk-module/uninstall.sh
+./gradlew :xposed-module:compileDebugKotlin :xposed-module:testDebugUnitTest --rerun :app:testDebugUnitTest --rerun :app:lintDebug :app:assembleDebug :xposed-module:dependencies --configuration debugRuntimeClasspath --no-daemon
+python3 scripts/verify_v2_apks.py
+```
+
 ### V3-06 · 2026-12-13 · DONE
 
 External CAM++ model, queued authorized sample enrollment, optional known-only filter,

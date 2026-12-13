@@ -16,6 +16,13 @@ import java.nio.file.Files
 internal class SqlcipherSegmentStore(context: Context, private val storage: StorageTierManager) : SegmentStore {
     private val connection = lazy { open(context.applicationContext) }
     val transcripts by lazy { TranscriptStore(::readable) }
+    val health by lazy { HealthTelemetryStore(::readable) }
+    fun pendingHealth() = query(
+        "storage_tier='CE_HOT' AND (flags & 5)=0 AND segment_uuid NOT IN (SELECT segment_uuid FROM health_events) " +
+            "AND segment_uuid NOT IN (SELECT segment_uuid FROM cold_entries WHERE evicted=1)",
+        null, "start_epoch_ms DESC", "32"
+    )
+
     val speakers by lazy { SpeakerProfileStore(::readable) }
 
     private fun readable(): SQLiteDatabase {
@@ -324,7 +331,7 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
                         val schema = context.assets.open("segment_schema.sql").bufferedReader().use { it.readText() }
                         schemaStatements(schema).forEach { db.execSQL(it) }
                         if (legacy.exists()) importRows(legacy, db)
-                        db.version = 6
+                        db.version = 7
                         db.setTransactionSuccessful()
                     } finally {
                         db.endTransaction()
@@ -335,18 +342,18 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
             }
             val db = connect(target, key)
             try {
-                if (db.version in 2..5) {
+                if (db.version in 2..6) {
                     db.beginTransaction()
                     try {
                         val schema = context.assets.open("segment_schema.sql").bufferedReader().use { it.readText() }
                         schemaStatements(schema).forEach { db.execSQL(it) }
-                        db.version = 6
+                        db.version = 7
                         db.setTransactionSuccessful()
                     } finally {
                         db.endTransaction()
                     }
                 }
-                if (db.version != 6) throw IOException("Unsupported encrypted schema")
+                if (db.version != 7) throw IOException("Unsupported encrypted schema")
                 if (legacy.exists() && !LegacyDatabase.deleteDatabase(legacy)) {
                     throw IOException("Legacy database cleanup failed")
                 }
