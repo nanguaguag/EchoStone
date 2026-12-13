@@ -65,10 +65,15 @@ def audit(abi, apk, identity=IDENTITY):
                 # Stream dexdump to avoid holding a full framework dump in memory.
                 with subprocess.Popen([TOOLS / "dexdump", dex], stdout=subprocess.PIPE,
                                       text=True, errors="replace") as process:
-                    hook = False
+                    hook = None
                     for line in process.stdout:
                         if "Class descriptor" in line:
-                            hook = "Lcom/echovault/xposed/SystemServerHook$" in line
+                            if "Lcom/echovault/xposed/SystemServerHook$" in line:
+                                hook = "server"
+                            elif "Lcom/echovault/xposed/VoipAudioHook$" in line:
+                                hook = "voip"
+                            else:
+                                hook = None
                             if "Lcom/echovault/xposed/HookEntry;" in line:
                                 callbacks.add("entry")
                             if "Lcom/echovault/xposed/SystemServerHook;" in line:
@@ -80,11 +85,15 @@ def audit(abi, apk, identity=IDENTITY):
                         elif hook and "name " in line:
                             for method in ("beforeHookedMethod", "afterHookedMethod"):
                                 if f"'{method}'" in line:
-                                    callbacks.add(method)
+                                    callbacks.add(f"{hook}:{method}")
                     require(process.wait() == 0, "dexdump")
     require({"libechovault_jni.so", "libc++_shared.so", "libsqlcipher.so", "libsherpa-onnx-jni.so",
              "libonnxruntime.so", "libechovault_llm.so", "libechovault_search.so"} <= libraries, "required libraries missing")
-    require(callbacks == {"entry", "server", "voip", "client", "beforeHookedMethod", "afterHookedMethod"}, "Xposed callback missing")
+    require(callbacks == {
+        "entry", "server", "voip", "client",
+        "server:beforeHookedMethod", "server:afterHookedMethod",
+        "voip:beforeHookedMethod", "voip:afterHookedMethod"
+    }, f"Xposed callback missing: {sorted(callbacks)}")
     print(f"PASS {abi} {size} bytes, {len(libraries)} libraries, signature, identity, ZIP and Xposed")
 
 

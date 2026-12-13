@@ -41,7 +41,7 @@ internal object IpcBridgeClient {
                 // Optional shortcut. The user can still export from the foreground UI.
             }
         }
-    }, "EchoDebug-Shortcut").apply { isDaemon = true }
+    }, "EchoVault-Shortcut").apply { isDaemon = true }
 
     fun startShortcuts() = dispatcher.start()
 

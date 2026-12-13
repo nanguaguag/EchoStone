@@ -14,7 +14,7 @@ internal class CommunicationBackoff(
     private val arbiter: AudioArbitrator
 ) {
     private fun update(mode: Int) {
-        arbiter.updateSignals { it.copy(voipCallActive = mode == AudioManager.MODE_IN_COMMUNICATION) }
+        arbiter.updateSignals { it.copy(communicationModeActive = mode == AudioManager.MODE_IN_COMMUNICATION) }
     }
 
     suspend fun monitor() {

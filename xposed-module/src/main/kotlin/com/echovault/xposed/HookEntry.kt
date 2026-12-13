@@ -22,7 +22,9 @@ class HookEntry : IXposedHookLoadPackage {
         private val VOIP_TARGET_PACKAGES = setOf(
             "com.tencent.mm",
             "com.tencent.mobileqq",
-            "org.telegram.messenger"
+            "org.telegram.messenger",
+            "org.telegram.messenger.web",
+            "com.whatsapp"
         )
 
         internal fun log(message: String) {

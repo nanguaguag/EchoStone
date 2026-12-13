@@ -46,6 +46,7 @@ internal class GuardianControlService : Service() {
             putBoolean("available", Sos.available.value)
             putBoolean("recording", Sos.recording.value)
             putBoolean("review", Sos.review.value)
+            putBoolean("voipActive", com.melonhu.echovault.audio.VoipCaptureReceiver.isVoipActive)
             putStringArray("queue", Sos.queued.value.toTypedArray())
         }
 
