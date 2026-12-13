@@ -18,8 +18,8 @@ android {
         resValue("string", "app_name", if (applicationId == "com.melonhu.echovault") "EchoVault" else "EchoDebug")
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0-v1"
+        versionCode = 3
+        versionName = "0.3.0-v3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -77,6 +77,8 @@ android {
         jniLibs.useLegacyPackaging = true
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            merges += "/META-INF/LICENSE.md"
+            excludes += "/META-INF/versions/9/OSGI-INF/MANIFEST.MF"
         }
     }
 }
@@ -122,7 +124,34 @@ val verifySherpa by tasks.registering {
     }
 }
 
+val cryptoJar by configurations.creating { isTransitive = false }
+val expectedCryptoDigest = setOf(
+    libs.versions.fragmentDigest.get(), libs.versions.bcDigest.get(), libs.versions.bcutilDigest.get(),
+    libs.versions.pkixDigest.get(), libs.versions.biometricDigest.get()
+)
+val verifyCrypto by tasks.registering {
+    inputs.files(cryptoJar)
+    doLast {
+        val hashes = cryptoJar.files.map { file ->
+            val digest = MessageDigest.getInstance("SHA-256").digest(file.readBytes())
+            digest.joinToString("") { "%02x".format(it) }
+        }
+        check(hashes.toSet() == expectedCryptoDigest)
+    }
+}
+tasks.named("preBuild").configure { dependsOn(verifyCrypto) }
+
 dependencies {
+    cryptoJar(libs.bc)
+    cryptoJar(libs.pkix)
+    cryptoJar(libs.bcutil)
+    cryptoJar(libs.biometric)
+    cryptoJar(libs.fragment)
+    implementation(libs.fragment)
+    implementation(libs.biometric)
+    implementation(libs.pkix)
+    implementation(libs.bcutil)
+    implementation(libs.bc)
     implementation(files(sherpaAar).builtBy(verifySherpa))
     implementation(project(":xposed-module"))
     implementation(libs.sqlcipher)
@@ -144,7 +173,6 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.material.icons.extended)
 
-    debugImplementation(libs.androidx.compose.ui.tooling)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
@@ -187,10 +215,33 @@ val prepareCompactDebugApks by tasks.registering(Delete::class) {
 }
 tasks.matching { it.name == "packageDebug" }.configureEach {
     dependsOn(prepareCompactDebugApks)
+    val compact = rootProject.file("scripts/compact_echo_debug.py")
+    val toolsDir = androidComponents.sdkComponents.sdkDirectory.get().dir("build-tools/36.0.0").asFile
+    val signer = android.signingConfigs.getByName("debug")
+    inputs.file(compact)
     doLast {
         for (abi in listOf("arm64-v8a", "x86_64")) {
             val apk = layout.buildDirectory.file("outputs/apk/debug/app-$abi-debug.apk").get().asFile
+            if (apk.length() >= 20_000_000L) {
+                val process = ProcessBuilder(
+                    "python3", compact.path, apk.path, toolsDir.path,
+                    requireNotNull(signer.storeFile).path, requireNotNull(signer.keyAlias)
+                ).redirectErrorStream(true).start()
+                process.outputStream.bufferedWriter().use {
+                    it.write(requireNotNull(signer.storePassword))
+                    it.newLine()
+                }
+                val report = process.inputStream.bufferedReader().readText()
+                check(process.waitFor() == 0) { "APK compression failed $report" }
+            }
             check(apk.length() in 1L until 20_000_000L) { "Unexpected APK size for $abi: ${apk.length()}" }
         }
     }
+}
+
+val prepareSearch by tasks.registering(Exec::class) {
+    commandLine("python3", rootProject.file("scripts/prepare_search.py").path)
+}
+tasks.matching { it.name.startsWith("configureCMake") || it.name == "preBuild" }.configureEach {
+    dependsOn(prepareSearch)
 }

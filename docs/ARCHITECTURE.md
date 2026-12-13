@@ -308,3 +308,95 @@ locks. Order when nested is publication, database open, key initialization. No c
 waits for a native reset while holding a file lock. Database writes use DELETE journaling
 with a 5 s busy timeout. Timeouts, crashes and filesystem errors can still interrupt a
 multi-file operation. The V2-01 and V2-04 limitations continue to apply.
+
+### V3-01 cold storage
+
+On the EchoDebug branch retention keeps the CE metadata and search rows permanently
+unless explicitly erased. The worker rechecks the verified archive relation and protected
+flags in a transaction under the existing publication lock. Eviction commits a payload
+marker. Recovery restores uncommitted renames. Unindexed and unverified payloads remain
+local, so storage can grow beyond 30 days without working backup.
+
+A caller on an I/O worker selects the date bucket and cutoff. ColdArchiveStager reads
+sealed CE inputs outside the publication lock, checks cancellation between blocks,
+syncs ciphertext and stages offsets in one SQLCipher transaction under the lock. A crash
+before SQL commit may leave an unreferenced encrypted file. V3-02 owns remote verification.
+No change to the guardian, bridge or inference Binder contracts.
+
+### V3-02 cold sync
+
+Main schedules a constrained worker. Without an enrolled recipient and configured HTTPS
+destination, no upload can occur. Main owns authenticated hot reads, encrypted staging
+and database transactions under ADR-015. The private :ai service receives a read-only
+ciphertext descriptor and transient destination parameters. It runs the upload and HEAD
+check synchronously on a Binder worker. Only a successful response permits publication.
+Both processes apply AiBatchPolicy. Main monitors every 250 ms and the child checks
+between chunks. Screen-on and power disconnect reuse batch abort. User-selected playback
+reads on the existing I/O dispatcher. No background capture service is started.
+
+### V3-03 foreground access, disguise, duress wipe & pinned evidence
+
+MainActivity hosts an opaque M3 lock overlay driven by androidx.biometric.BiometricPrompt and
+optional salted Argon2id normal/duress PINs (DuressWipeManager), locking on background stop
+without unmounting in-app SAF document pickers. LauncherDisguiseManager switches between
+LauncherDefaultAlias and LauncherDisguiseAlias (系统诊断). Duress PIN entry runs a 3-process
+teardown (cancelling WorkManager, calling IGuardianControl.stopAndWipeForDuress(), closing
+SQLCipher, wiping CE/DE keys & audio, deleting Keystore aliases) and enters a clean decoy UI.
+EvidenceAnchorManager supports offline TSQ/TSR and explicit user-initiated HTTPS RFC 3161 submission.
+
+### V3-04 VoIP bypass & communication backoff
+
+CommunicationBackoff observes AudioManager communication mode and yields ambient capture via
+EXTERNAL_APP_BACKOFF (communicationModeActive). For opted-in whitelisted VoIP apps, VoipAudioHook
+(:xposed-module, kotlin-stdlib + annotations only) acquires a UID+package-verified IVoipStreamSink
+from EchoBridgeProvider, streams PCM non-blockingly over a ParcelFileDescriptor pipe into
+VoipCaptureReceiver (:guardian), and preempts ambient capture via VOIP_BYPASS (priority #2) with
+Binder linkToDeath cleanup.
+
+### V3-05 ambient route and scenes
+
+The guardian waits for an initial scene decision under a supervisorScope. Input device callbacks
+and a 15-second policy refresh drive route changes. Scene-only updates (bitrate/sleep) apply in
+place via nativeSetMode() without tearing down RAM flashback or SOS rings; only input device or
+privacy-mute transitions reopen AudioRecord. AndroidMicCaptureSource waits briefly for async BT
+SCO routing settle and falls back to platform default on failure. Silero VAD runs for both amb
+and bt mono 16 kHz capture.
+
+### V3-06 speaker attribution
+
+Main owns CE profiles. The existing gated worker sends authenticated Ogg and bounded
+profile copies to :ai. Opt-in enrollment queues the first four seconds of a pinned
+sample. The user must select single-speaker audio with permission. No new microphone
+recording is requested. A segment owns one extractor, each inference owns a stream.
+When absent the optional model leaves the original ASR window intact with no guessed
+speaker identity. Similarity scores are heuristics and must never authenticate a user.
+
+### V3-07 acoustic events & live KWS
+
+NightlyAiBatchWorker paginates pendingHealth() in :ai under charging/screen-off/Wi-Fi gates,
+computing AudioSet 527 snore/bruxism/cough/sneeze/breathing-gap counts plus nominal >85 dB SPL
+exposure_ms in SQLCipher v10. Optional live KWS (KwsTriggerDetector + SherpaLiveKwsBackend) runs
+with a pre-allocated float scratch buffer on already-captured NativeCaptureSink PCM bursts (no
+second microphone), resets cleanly on shred_recent/close, and sets FLAG_INSPIRATION|FLAG_PINNED.
+
+### V3-08 hybrid search
+
+Batch utterance vectorization runs behind the :ai power gate; interactive single-query embedding
+uses foreground-only IAiInference.embedQuery(text) (UID + screen-on + thermal gated) with RRF k=60
+fusion over SQLCipher + sqlite-vec. libonnxruntime.so is loaded once with RTLD_NODELETE.
+
+### V3-09 local LLM, coaching & classroom
+
+Unattended daily digests run in :ai under charging + screen-off + unlocked + unmetered Wi-Fi +
+>=7.5 GB RAM + !lowMemory with a session-cached llama.cpp model and repetition penalty, persisting
+digest_action_items (with .ics/.md export) and deterministic CommunicationCoach metrics. Foreground
+Classroom mode yields :guardian via IGuardianControl.setClassroomMicActive(true/false), captures
+live SenseVoice captions, persists classroom_notes, and generates post-class outlines/quizzes via
+explicit user-triggered generateForeground().
+
+### V3-10 application surface
+
+One adaptive Material 3 scaffold (NavigationBar / NavigationRail) switches between timeline,
+briefing/health, vault/security, models, and diagnostics. Keeps ADR-002 baseline and Material 3
+1.4.0 with zero Material 2 controls, pure-Kotlin BIP-39 QR code, Conflict Radar, voiceprint
+avatars, waveform bar, dosimeter gauge, security/disguise/VoIP controls, and MIUI keep-alive audit.

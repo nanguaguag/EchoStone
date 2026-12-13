@@ -91,5 +91,9 @@ internal class HotVaultKeyManager(
         private const val ALIAS = "vault.master.v1"
         private val lock = Any()
         private var cached: Keys? = null
+
+        fun clearCache() = synchronized(lock) {
+            cached = null
+        }
     }
 }

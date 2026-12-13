@@ -383,3 +383,148 @@ calls run on I/O workers. The binding timeout does not interrupt in-flight Binde
   SQLCipher verifies `PRAGMA busy_timeout=5000` on open.
 * Main writes debug observations to v2_metrics. Guardian writes SOS and notification
   deletion results to guardian_metrics to avoid cross-process SharedPreferences writes.
+
+### V3-01 EVCOLD01
+
+All integers are big endian. Header = ASCII EVCOLD01, ephemeral X25519 public key and
+recipient public key (32 bytes each in X25519 wire order). Records contain a 16-byte
+UUID, u64 plaintext size, then contiguous 65536-byte plaintext blocks encrypted separately
+with ChaCha20-Poly1305 and a 16-byte tag each. Only the last block may be shorter.
+HKDF-SHA256 uses the X25519 shared secret, header salt and info = 24-byte record prefix
+followed by u64 absolute record offset. Derive 32 bytes. Nonce = eight zero bytes plus
+u32 zero-based block index. AAD = header || info || nonce. Never reuse the ephemeral key.
+
+English [BIP-39](https://bips.dev/39/) uses 256 entropy bits and 8 checksum bits.
+[Word list](https://github.com/bitcoin/bips/blob/master/bip-0039/english.txt) SHA-256
+2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed3b24dbda.
+Compute the standard seed with empty BIP-39 passphrase. Without an additional password
+use HKDF-SHA256(seed, zero32, ASCII EVCOLD01-X25519). With a password use Argon2id v19
+on NFKD UTF-8, seed as salt, 65536 KiB, t=3, p=1. Both return 32 X25519 private bytes.
+CE vault/cold.pub holds the raw recipient. Optional cold.wrap contains a 12-byte IV and
+AES-GCM sealed secret with 16-byte tag and recipient AAD. Authenticate the prepared
+cipher through BiometricPrompt before finishing the operation. Managed runtime copies
+of mnemonic strings cannot be reliably zeroed.
+
+Run node scripts/read_cold_archive.mjs ARCHIVE UUID with words on stdin line one and
+optional password on line two (requires crypto.argon2Sync for password mode). Pipe stdout
+to an audio decoder. Verify the archive digest first. The JVM cross-check uses Node 22+.
+
+Schema v3 creates cold_archives and cold_entries idempotently under the database open
+lock. Object key, header, ciphertext size and SHA-256 identify each staged archive.
+audio_segments offsets cover the record including its prefix and tags. cold_entries
+retains the plaintext length and eviction state. Only verified=1 permits eviction.
+
+### V3-02 remote transport
+
+Schema v4 separates pending cold_offsets from published audio_segments offsets. V2 and V3
+upgrade by replaying idempotent DDL. cold_entries links UUIDs to staged objects. Object
+names use YYYY/SHA256(random32 || ISO date).agebin. PUT and HEAD must agree on a nonempty
+strong ETag and HEAD length must equal the local length. Local digest is checked during
+upload. This cannot establish remote durability. Failure leaves a retryable CE ciphertext
+and the original hot payloads. Retention performs its normal transactional rename and
+unlink after verification. Flash-level erasure cannot be guaranteed.
+
+cold.config in CE vault uses the hardware-wrapped hot cipher. Four writeUTF strings
+hold HTTPS base, account, password and region. Empty region selects WebDAV Basic with
+MKCOL. Otherwise use S3 SigV4 with a bucket endpoint and permanent credentials.
+No redirects, URL parameters, multipart uploads or temporary session tokens. Providers
+without matching PUT/HEAD tags fail closed. IAiInference.syncCold accepts the sealed
+descriptor and a Bundle with base/user/password/region/key/size/digest.
+
+HTTP 206, exact Content-Range and Content-Length are mandatory. Fetch the record prefix
+once and authenticate each requested block before decoding. Time seek still scans Ogg
+pages within that one segment. Timeline recovery and escrow methods accept one playback
+authorization and clear the temporary key on completion. Settings and prompts belong to V3-10.
+
+### V3-03 timestamp API, App Lock, disguise & duress wipe
+
+SQLCipher v5 adds evidence_proofs with UUID cascade. sha256_hex stores SHA-256 of the
+sealed CE bytes. The RFC 3161 imprint is SHA-256 of the concatenated binary SHA-256
+digests of ciphertext and authenticated Ogg, in that order. prepare saves and returns a DER
+TimeStampReq with random 160-bit nonce. accept (offline) and submitOnline (explicit user HTTPS
+POST) verify granted status, nonce, algorithm, imprint, certificate validity at generation time,
+timestamping EKU and CMS signature.
+
+Explicit export writes a ZIP containing record.opus.enc, optional record.opus (only on explicit
+user opt-in), record.tsq, record.tsr, audio.sha256, sealed.sha256, imprint.sha256 and manifest.txt.
+LauncherDisguiseManager toggles LauncherDefaultAlias vs LauncherDisguiseAlias (系统诊断).
+DuressWipeManager stores salted Argon2id normal/duress PIN hashes in de_files/config/pin.v1
+(zero plaintext PINs) and executes 3-process CE/DE key, DB, and audio teardown via
+IGuardianControl.stopAndWipeForDuress() before entering an empty decoy UI.
+
+### V3-04 VoipAudioHook & IVoipStreamSink IPC
+
+IVoipStreamSink.aidl exposes isPackageEnabled, onVoipCallStateChanged, and acquireAudioPipe
+(returning a ParcelFileDescriptor pipe write-end, zero Unix sockets). EchoBridgeProvider.call
+("acquire_voip_sink") verifies caller UID via PackageManager.getPackagesForUid against
+SUPPORTED_VOIP_PACKAGES intersected with user-enabled DE voip_hooks prefs, re-verifying on every
+Binder transaction. VoipAudioHook (:xposed-module, kotlin-stdlib + annotations only) hooks
+AudioAttributes.Builder.setAllowedCapturePolicy, AudioTrack, and AudioRecord inside whitelisted
+packages using NonBlockingPcmRing drained on a background pipe worker. VoipCaptureReceiver in
+:guardian raises VOIP_BYPASS (priority #2, distinct from CommunicationBackoff's
+communicationModeActive -> EXTERNAL_APP_BACKOFF), uses linkToDeath cleanup, and streams PCM into
+NativeCaptureSink("voip").
+
+### V3-05 scene rules
+
+DE config/scenes is atomically replaced by the UI. It contains a 32-byte random salt,
+three booleans (Bluetooth preference, automatic presets, economy), followed by optional
+private SSID, classroom SSID and accessory SHA-256(salt || trimmed UTF-8 name), each
+with a presence boolean. No location coordinates are collected. Existing usage access
+provides the meeting allowlist. Missing SSID with configured privacy rule mutes ambient.
+Privacy precedes meeting 32000, charging screen-off 22:00–07:00 sleep (-48 dBFS,
+flag 16), economy 16000 and default 24000. BT labels require a confirmed input route.
+
+### V3-06 speaker attribution
+
+SQLCipher v6 replays DDL from v2–5. speaker_profiles holds at most 64 labels with
+big-endian normalized float32 embeddings, role, update time and sample count.
+enrollment_queue cascades from the chosen segment. Repeated enrollment averages the
+normalized sample with the previous centroid weighted by sample count. Completed
+profiles are independent of the source recording.
+
+IAiInference.transcribe adds a Bundle containing profiles and knownOnly. Enrollment
+sets enroll=true and returns one bounded vector. ASR returns speaker in each JSON row.
+With [CAM++](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models)
+3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx (28281165 bytes, SHA-256
+53cab20ba8f2eb2f6e2d89ecc18e88ef3222169b61b4419cbc13666744a4574b) use 4 s windows,
+minimum 1 s for attribution, cosine 0.72 for enrolled and 0.65 for segment-local
+clusters. Only positive self matches appear on the right. Overlap, short turns and
+similar voices can lead to errors. The optional known-only filter drops unmatched
+windows before ASR. It cannot guarantee removal of overlapping voices or hot audio.
+
+### V3-07 acoustic events & live KWS
+
+SQLCipher v10 extends health_events with bruxism and updates daily_health_metrics to aggregate
+snore, cough, sneeze, gaps, bruxism, and exposure_ms. NightlyAiBatchWorker paginates pendingHealth,
+skips corrupt segments, and applies a 22:00–07:00 nocturnal fallback alongside FLAG_SLEEP.
+AudioHealthTagger estimates window SPL dB (94 dB nominal 0 dBFS reference) for >85 dB exposure_ms
+and returns a 7-element telemetry array [snore, cough, sneeze, gaps, bruxism, exposureMs, flags].
+Opt-in live KWS (KwsTriggerDetector + SherpaLiveKwsBackend) runs with a pre-allocated float scratch
+buffer on NativeCaptureSink PCM bursts (no second AudioRecord), resets on shred_recent/close, and
+sets FLAG_INSPIRATION|FLAG_PINNED on segment completion.
+
+### V3-08
+
+Schema 8 utterance_vec stores 512 little-endian floats per transcript row with cascading
+delete. IAiInference.embed handles power-gated batching (up to 32 inputs); IAiInference.embedQuery
+handles foreground single-query interactive semantic search (UID + screen-on + thermal gated).
+Fuse up to 100 hits per list with RRF k=60. Sound map filters existing cell IDs by time.
+
+### V3-09
+
+Schema v10 adds digest_action_items (persistent todos with cascade delete),
+communication_coach_metrics (filler count, speech rate CPM, interruptions, coaching note), and
+classroom_notes (persisted transcript, outline, quiz). IAiInference.generate (unattended: charging
++ screen-off + unlocked + unmetered Wi-Fi + >=7.5 GB RAM + !lowMemory) and generateForeground
+(explicit user classroom outline/quiz: interactive + non-severe thermal + >=7.5 GB RAM) share a
+session-cached llama.cpp model with repetition penalty, freed by finishGenerate()/onDestroy().
+Classroom mode yields :guardian mic via IGuardianControl.setClassroomMicActive(true/false).
+
+### V3-10 UI
+
+One adaptive Material 3 scaffold (NavigationBar on phone, NavigationRail on >=600dp) switches
+between timeline, briefing/health, vault/security, models, and console. Includes Conflict Radar,
+inspiration chips, voiceprint avatars, waveform bar, persisted todos with Markdown/ICS export,
+>85 dB dosimeter gauge, pure-Kotlin BIP-39 QR code, App Lock/Disguise/Duress/VoIP controls, and
+MIUI/HyperOS keep-alive & ApplicationExitInfo diagnostics.

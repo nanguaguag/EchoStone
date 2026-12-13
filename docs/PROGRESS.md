@@ -4,24 +4,273 @@
 
 ## Current Status
 
-### `V2-11` P0 Completion on `main` (`HOST_VERIFIED / PENDING_PRIV_DEVICE`) · 2026-12-13
+### `main` Unified V1 + V2 + V3 Release (`v0.3.0-v3`, `versionCode=3`) · 2026-12-13
+
+* Merged `feat/v3-ai-and-cold-vault` (`V3-01`–`V3-10`) into `main` on top of `V2-11` (`5975085`), integrating all V1–V3 capabilities into a single production `com.melonhu.echovault` build (`v0.3.0-v3` / `versionCode=3`):
+  * **V1 Foundation (`V1-00`–`V1-12`)**: C++20 DSP (`BiquadHpf`, `EnergyGate`, `RingBuffer`, `libopus` RFC 7845 OggOpus, LITTLE-core pinning), DE/CE Direct Boot isolation, `AudioArbitrator`, cellular `EchoInCallService`, 30-day rolling `RetentionCleaner`, Magisk/KSU `priv-app` overlay.
+  * **V2 Offline Memory, SOS & P0 Keep-Alive (`V2-01`–`V2-11`)**: `AES-256-GCM` chunk vault + DE P-256 sealing, `SQLCipher` + `FTS5` search, `L3 Silero VAD`, 15-min shredder + Vol-Down RAM Flashback, isolated `:ai` `SenseVoice` nightly ASR, 5x-power visible SOS review, Material 3 timeline/player, `:guardian` process isolation, privileged boot auto-start (`START_FOREGROUND_SERVICES_FROM_BACKGROUND` + `service.sh`), domestic ROM anti-kill (`SystemServerHook` + `AntiKillPolicy`), `IMPORTANCE_MIN` low-disturbance notification channel, and self-only mic dot stealth (`SystemUiPrivacyHook` in `com.android.systemui`).
+  * **V3 Full AI Pipeline & Zero-Knowledge Cold Vault (`V3-01`–`V3-10`)**: `EVCOLD01` X25519/ChaCha20-Poly1305 seekable cold archives + BIP-39 QR recovery, S3 SigV4 & WebDAV sync + `HTTP Range` playback, RFC 3161 TSA evidence anchoring + biometric/PIN App Lock + launcher disguise + 3-process duress wipe, LSPosed `VoipAudioHook` + `IVoipStreamSink` pipe capture, Bluetooth SCO/BLE routing + context scene automation, `CAM++` speaker diarization/voiceprints, AudioSet 527 health radar + `>85 dB` SPL + live `KWS`, `sqlite-vec` hybrid semantic search + sound map, isolated `:ai` 3B local LLM (`llama.cpp`) daily digest/todos/coaching/classroom mode, and full Chinese adaptive Material 3 product UI.
+* **Unified `main` Host Verification (`v0.3.0-v3`, `versionCode=3`)**:
+  * `sh -n magisk-module/customize.sh && sh -n magisk-module/service.sh && sh -n magisk-module/uninstall.sh` → exit `0`.
+  * `cmake -S native-audio-engine -B build-host -G Ninja && cmake --build build-host && ctest --test-dir build-host --output-on-failure --verbose` → `1/1` passed (`ECHOVAULT_HAS_OPUS=1`, 0.07s).
+  * `JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10 ./gradlew :xposed-module:compileDebugKotlin :xposed-module:testDebugUnitTest --rerun :app:testDebugUnitTest --rerun :app:lintDebug :xposed-module:dependencies --configuration debugRuntimeClasspath --no-daemon` → `BUILD SUCCESSFUL`; `:app` `79/79` passed, `:xposed-module` `14/14` passed, `lintDebug` `0` errors / `42` warnings; `:xposed-module` runtime classpath strictly `kotlin-stdlib:2.3.0` + `annotations:13.0`.
+  * `JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10 ./gradlew -PechoInstallId=com.melonhu.echovault :app:packageMagiskModule --no-daemon` → `BUILD SUCCESSFUL` (`1m 5s`).
+  * `python3 scripts/verify_v2_apks.py --module app/build/outputs/magisk/EchoVault-magisk-0.3.0-v3.zip` → `PASS`: `arm64-v8a` APK `19,988,464` bytes, Magisk ZIP `19,417,251` bytes, all 8 `.so` `LOAD 0x4000`, signature, `com.melonhu.echovault` identity, 16KB ZIP alignment, scripts, and `dexdump` (`HookEntry`, `SystemServerHook`, `SystemUiPrivacyHook`, `AntiKillPolicy`, `VoipAudioHook`, `IpcBridgeClient` + callbacks) passed.
+
+---
+
+### `V2-11` P0 Completion on `main` (`5975085`) · 2026-12-13
 
 * Completed the remaining `V2-11` (`ADR-019`) deliverables on `main` above `c2cc264`:
   1. **Privileged Boot Auto-Start**: Updated `RecordingStartPolicy` (`hasPrivilegedBackgroundFgsGrant`, `decideBootStartAction` returning `START` across API 29–36 when `START_FOREGROUND_SERVICES_FROM_BACKGROUND` is granted, `PROMPT` fallback only for unprivileged installs) and `DirectBootReceiver` (boot + unlock launch). Upgraded `magisk-module/service.sh` (strict POSIX `sh`) to wait for `sys.boot_completed=1`, confirm `/system/priv-app/EchoVault` mount, apply Doze allowlist + `RUN_IN_BACKGROUND` / `RUN_ANY_IN_BACKGROUND` AppOps by default, and resurrect armed `:guardian` `EchoKeepAliveService` if not active.
   2. **Domestic ROM Anti-Kill (`:xposed-module`)**: Extended `ISystemBridge.aidl` (`isAntiKillProtected()`, `isStealthModeEnabled()`) and `EchoBridgeProvider` (`query_stealth_state` for `UID 1000` + system-signed `com.android.systemui`). Upgraded `IpcBridgeClient` with non-blocking async policy caching. Added `AntiKillPolicy` + `SystemServerHook` hooks for MIUI/HyperOS `ProcessManagerService`/`ProcessKiller`/`ProcessPolicy`, `Greeze`/`SmartPower`/`Millet`, ColorOS `Hans`, AOSP `CachedAppOptimizer`, and `OomAdjuster` (`curAdj <= 0`), allowing UI task removal while preserving `:guardian` and never blocking explicit Settings Force Stop, Uninstall, emergency calls, alarms, or SOS review.
   3. **Minimal Notification & Self-Only Mic Dot Stealth**: Added `echovault_guardian_minimal` (`IMPORTANCE_MIN`, no badge/sound/vibration, `VISIBILITY_SECRET`, default enabled in DE prefs) in `EchoVaultApp`/`EchoKeepAliveService`/`EchoInCallService` with live refresh via `IGuardianControl` and Console UI toggles. Added `SystemUiPrivacyHook` (`com.android.systemui` Xposed scope) filtering ONLY EchoVault's own microphone indicators while keeping third-party apps and camera/location indicators intact.
   4. **Tests & Audit**: Added `AntiKillPolicyTest.kt`, expanded `RecordingStartPolicyTest.kt` and `EchoBridgeProviderTest.kt`, and updated `scripts/verify_v2_apks.py` `dexdump` to assert `SystemServerHook`, `SystemUiPrivacyHook`, and `AntiKillPolicy` callbacks survive Debug R8.
-* **Post-Final-Edit Host Verification (No ADB / Device Untouched)**:
-  * `sh -n magisk-module/customize.sh && sh -n magisk-module/service.sh && sh -n magisk-module/uninstall.sh` → exit `0`.
-  * `cmake -S native-audio-engine -B build-host -G Ninja && cmake --build build-host && ctest --test-dir build-host --output-on-failure --verbose` → `1/1` passed (`ECHOVAULT_HAS_OPUS=1`, 0.08s).
-  * `JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10 ./gradlew :xposed-module:compileDebugKotlin :xposed-module:testDebugUnitTest --rerun :app:testDebugUnitTest --rerun :app:lintDebug :xposed-module:dependencies --configuration debugRuntimeClasspath --no-daemon` → `BUILD SUCCESSFUL`; `:xposed-module` `11/11` passed, `:app` `53/53` passed, `lintDebug` `0` errors / `29` warnings; `:xposed-module` `debugRuntimeClasspath` strictly `kotlin-stdlib:2.3.0` + `annotations:13.0`.
-  * `JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10 ./gradlew -PechoInstallId=com.melonhu.echovault :app:packageMagiskModule --no-daemon` → `BUILD SUCCESSFUL` in `49s`.
-  * `python3 scripts/verify_v2_apks.py --module app/build/outputs/magisk/EchoVault-magisk-0.1.0-v1.zip` → `PASS`: `arm64-v8a` APK `17,992,080` bytes, Magisk ZIP `17,720,010` bytes, all 6 `.so` `LOAD 0x4000`, signature, `com.melonhu.echovault` identity, 16KB ZIP alignment, script equality, and `dexdump` (`HookEntry`, `SystemServerHook`, `SystemUiPrivacyHook`, `AntiKillPolicy`, `IpcBridgeClient` + callbacks) passed.
-* **Next Focus**: Optional on-device verification (`ksud module install` + `adb install -r` + Recents swipe test confirming `:guardian` survival, `.opus.enc` writing, minimal notification, and hidden self mic dot).
 
 ---
 
-### Previous `main` Handoff (`c2cc264`)
+### V3 Independent Audit & Completion (`V3-01`–`V3-10` ALL `DONE`) · 2026-12-13
+
+* **Independent Audit Bugfixes (`V3-01`, `V3-02`, `V3-05`, `V3-06`, `V3-08`)**:
+  * `V3-01`: Moved `ColdKeyCustody` `cipher.updateAAD(pub)` after `BiometricPrompt` auth (fixing Android KeyMint `KEY_USER_NOT_AUTHENTICATED`), added `KeyPermanentlyInvalidatedException` recovery and `cold.wrap` 60-byte validation, wiped intermediate entropy/mnemonic buffers, separated `idx_segments_tier` in `segment_schema.sql`, guarded `verifyArchive()` against missing `cold_offsets`, and normalized mnemonic whitespace + clean EOF/FD close in `scripts/read_cold_archive.mjs`.
+  * `V3-02`: Isolated per-day cold sync failures & auto-cleaned corrupt/missing unverified `cold_archives` + orphaned `cold/` files, canonicalized S3 SigV4 `Host` (`:443` / lowercase) + widened S3 access-key charset + trailing `/` WebDAV `MKCOL`, wiped `ColdConfig` `ByteArrayOutputStream.buf`, and added UID checks + `batchCancelled` flag across all `AiInferenceService` AIDL entrypoints.
+  * `V3-05`: Added `BLUETOOTH_CONNECT`, `MODIFY_AUDIO_SETTINGS`, `ACCESS_BACKGROUND_LOCATION`; added async BT SCO settle window in `AndroidMicCaptureSource`; separated rejected BT input from scene accessory matching; switched `EchoKeepAliveService.monitorAudioPolicy` to `supervisorScope` with per-monitor isolation; applied scene-only updates in-place via `nativeSetMode()` without wiping RAM Flashback/SOS rings; enabled Silero VAD for `"bt"`; fixed `SceneAutomationEngine.load()` double-read.
+  * `V3-06`: Fixed `SenseVoiceAsrEngine.infer()` checking `result == "corrupt"` before `writer.await()` so `EPIPE` no longer wedges `NightlyAiBatchWorker`; validated `SpeakerProfileStore.queue()` capacity/role and isolated invalid queue items; guarded `used < 16` in `AiInferenceService.recognize()`; released `live` `OfflineRecognizer` in `onDestroy()`; zeroed `enroll` PCM slice.
+  * `V3-08`: Fixed dead foreground semantic search via `IAiInference.embedQuery(text)` (screen-on, thermal-gated), rethrew `CancellationException` in `TimelineViewModel.load()` and cleared transient error status, switched `search.cpp` `libonnxruntime.so` to process-lifetime `std::call_once` + `RTLD_NODELETE`, isolated BGE errors in `NightlyAiBatchWorker`, and made `scripts/prepare_search.py` writes atomic.
+* **Completed `V3-03` (`DONE`)**: Added `LauncherDisguiseManager` + manifest `activity-alias` (`LauncherDefaultAlias` / `LauncherDisguiseAlias`), `DuressWipeManager` (salted Argon2id normal/duress PINs + 3-process vault/Keystore teardown via `IGuardianControl.stopAndWipeForDuress()` + `HotVaultKeyManager.clearCache()`), `androidx.biometric` + PIN lock overlay without unmounting SAF pickers, online/offline RFC 3161 TSA submission + manifest export, and generalized APK compaction in `compact_echo_debug.py` for both package IDs.
+* **Completed `V3-04` (`DONE`)**: Added `IVoipStreamSink.aidl`, defensive zero-pollution `VoipAudioHook` with `NonBlockingPcmRing` + `AudioAttributes` policy rewrite + `AudioTrack`/`AudioRecord` hooks + `xposed_scope` entries, UID+package-verified `EchoBridgeProvider.call("acquire_voip_sink", ...)`, `:guardian` `VoipCaptureReceiver` with `linkToDeath` feeding `NativeCaptureSink("voip")`, split `CommunicationBackoff` (`communicationModeActive`) from `VOIP_BYPASS` (`voipCallActive`), and extended `verify_v2_apks.py` `dexdump` to verify both `SystemServerHook` and `VoipAudioHook` callbacks.
+* **Completed `V3-07` (`DONE`)**: Upgraded SQLCipher to schema `v10` (`bruxism` column + `daily_health_metrics` `bruxism` & `exposure_ms`), added AudioSet bruxism + `>85 dB` SPL RMS estimation in `AudioHealthTagger`, paginated `pendingHealth()` with corrupt skipping & nocturnal fallback, and implemented zero-allocation live PCM `KwsTriggerDetector` (`SherpaLiveKwsBackend`) wired into `NativeCaptureSink` with `shred_recent` reset & `FLAG_INSPIRATION`.
+* **Completed `V3-09` (`DONE`)**: Fixed `LlmPolicy` charging+screen-off gate (removing impossible AOSP `isDeviceIdleMode` while charging), cached `llama_model` session in `llm.cpp` with repetition penalty + partial-output return + `releaseModel()`, added `CommunicationCoach` (fillers/CPM/interruptions), resilient digest parser, persisted `digest_action_items` + RFC 5545 `.ics` export + `classroom_notes` (`v10`), and `:guardian`-coordinated `Classroom` live captions + foreground 3B outline/quiz generation.
+* **Completed `V3-10` (`DONE`)**: Adaptive M3 `NavigationRail`/`NavigationBar` (zero nested `Scaffold`s, M3 1.4.0 per ADR-002), pure-Kotlin `OfflineQrMatrix` BIP-39 QR wizard, Conflict Radar `🔥` & `💡灵感` chips, voiceprint avatars & waveform bar, persistent todos + Markdown/ICS export + coaching + `>85 dB` dosimeter gauge, App Lock/Disguise/Duress/VoIP whitelist UI, MIUI/HyperOS keep-alive & `ApplicationExitInfo` diagnostics, Chinese localization, upgraded `scripts/verify_v3_device.sh`, and expanded `V3UiStateTest`.
+* **Post-Final-Edit Verification (Host Only; No ADB / Production `com.melonhu.echovault` Untouched)**:
+  * `cmake -S native-audio-engine -B build-host -G Ninja && cmake --build build-host && ctest --test-dir build-host --output-on-failure --verbose` → `1/1` passed (`ECHOVAULT_HAS_OPUS=1`, 0.09s).
+  * `sh -n magisk-module/customize.sh && sh -n magisk-module/service.sh && sh -n magisk-module/uninstall.sh && bash -n scripts/verify_v3_device.sh` → exit `0`.
+  * `JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10 ./gradlew :xposed-module:compileDebugKotlin :xposed-module:testDebugUnitTest --rerun :app:testDebugUnitTest --rerun :app:lintDebug :app:assembleDebug :xposed-module:dependencies --configuration debugRuntimeClasspath --no-daemon` → `BUILD SUCCESSFUL` in `1m 37s`; `app` `76/76` passed (0 failed, 0 skipped), `xposed-module` `9/9` passed (0 failed, 0 skipped); Lint `0` errors / `40` warnings; `:xposed-module` runtime classpath `kotlin-stdlib:2.3.0` + `annotations:13.0` only.
+  * `bash scripts/verify_v3_device.sh` → `PASS`: `arm64-v8a` `19,958,520` bytes, `x86_64` `19,750,300` bytes; all 8 `.so` per ABI `LOAD 0x4000`; signature, `com.melonhu.echodebug` identity, 16KB ZIP, `dexdump` (`SystemServerHook` + `VoipAudioHook` `beforeHookedMethod`/`afterHookedMethod`), and PC `read_cold_archive.mjs --public` vector passed.
+  * Live S3/WebDAV, BT SCO/BLE, 8GB+ 3B LLM memory peak, biometric hardware lifecycle, and UI checks remain `PENDING_DEVICE`; live `VoipAudioHook`, `InCallService`, and `system_server` checks remain `PENDING_PRIV_DEVICE`. `main` remains untouched at `c2cc264`.
+
+---
+
+### V3-10 · 2026-12-13 · PARTIAL (Pre-Audit Codex Snapshot)
+
+Single M3 navigation scaffold, Chinese console, pull-to-refresh and filters, real speaker
+labels, cold onboarding and recovery, biometric escrow, remote config, voice management,
+offline TSA picker, recent sound metrics, classroom and digest including Markdown export
+and session todo links. ADR-002 keeps M3 1.4.0. Some technical strings remain inline.
+No QR onboarding, waveform, automated OEM checks, classroom notes or calibrated gauge.
+See docs/V3_DEVICE_VERIFICATION.md for explicit exclusions and manual acceptance.
+
+Final CMake 0.329s, CTest 1/1 0.09s, sh syntax passed, Gradle BUILD SUCCESSFUL in 91s.
+App 73 and Xposed 6 passed, no skipped tests. Lint 0 errors 34 warnings. R8 emitted
+45 Kotlin metadata warnings. Runtime kotlin-stdlib 2.3.0 and annotations 13.0 only.
+Audit 1.608s, arm64-v8a 19393612 bytes, x86_64 19227872 bytes. All 8 libraries per
+ABI LOAD 0x4000, identity, signature, IPC, ZIP and dexdump passed. Additional commands
+`bash -n scripts/verify_v3_device.sh` and `bash scripts/verify_v3_device.sh` passed,
+host-only rerun 1.483s. No ADB. PENDING_DEVICE remote, UI, model and hardware tests.
+PENDING_PRIV_DEVICE system integration. Next focus independent EchoDebug device validation.
+Main remains c2cc264 and V2-11 remains PARTIAL.
+
+```bash
+export JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10
+export PATH="$JAVA_HOME/bin:$PATH"
+cmake -S native-audio-engine -B build-host -G Ninja && cmake --build build-host && ctest --test-dir build-host --output-on-failure --verbose
+sh -n magisk-module/customize.sh && sh -n magisk-module/service.sh && sh -n magisk-module/uninstall.sh
+./gradlew :xposed-module:compileDebugKotlin :xposed-module:testDebugUnitTest --rerun :app:testDebugUnitTest --rerun :app:lintDebug :app:assembleDebug :xposed-module:dependencies --configuration debugRuntimeClasspath --no-daemon
+python3 scripts/verify_v2_apks.py
+```
+
+### V3-09 · 2026-12-13 · PARTIAL
+
+CPU llama.cpp b4514, official Qwen2.5-3B Q4_K_M external asset, gated yesterday Markdown
+digest with source links, 3s opt-in ephemeral classroom captions. First 256 utterances,
+first 360 characters each. No persisted classroom notes, coaching or standalone export yet.
+Native build 43s. CMake 0.341s, CTest 1/1 0.09s, sh syntax passed, Gradle 97s,
+app 70 and Xposed 6 passed, lint 0 errors 33 warnings, stdlib and annotations only.
+Audit passed 1.626s, 8 libs per ABI 0x4000, 19248400 / 19096800 bytes.
+PENDING_DEVICE 8GB+ inference, pressure cancellation, actual live capture and quality.
+Next V3-10.
+
+```bash
+export JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10
+export PATH="$JAVA_HOME/bin:$PATH"
+cmake -S native-audio-engine -B build-host -G Ninja && cmake --build build-host && ctest --test-dir build-host --output-on-failure --verbose
+sh -n magisk-module/customize.sh && sh -n magisk-module/service.sh && sh -n magisk-module/uninstall.sh
+./gradlew :xposed-module:compileDebugKotlin :xposed-module:testDebugUnitTest --rerun :app:testDebugUnitTest --rerun :app:lintDebug :app:assembleDebug :xposed-module:dependencies --configuration debugRuntimeClasspath --no-daemon
+python3 scripts/verify_v2_apks.py
+```
+
+### V3-08 · 2026-12-13 · DONE
+
+Pinned sqlite-vec 0.1.9, ORT headers and external BGE assets. See ADR-021 for flat index
+and ARCHITECTURE for query fallback. Host synthetic SQLite with loaded vec0, 10k rows,
+20 warm FTS/cosine/RRF queries, P95 12.44 ms, ranking and cascade passed (python3 /tmp/echo-knn.py).
+CMake 0.355s, CTest 1/1 0.09s, sh syntax passed, Gradle 98s, app 67 and Xposed 6 passed,
+lint 0 errors 33 warnings, runtime stdlib and annotations only. Audit 1.600s passed 7 libs
+each 0x4000, 18683721 / 18576532 bytes. PENDING_DEVICE Android SQLCipher latency,
+BGE quality and spatial data. Next V3-09.
+
+```bash
+export JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10
+export PATH="$JAVA_HOME/bin:$PATH"
+cmake -S native-audio-engine -B build-host -G Ninja && cmake --build build-host && ctest --test-dir build-host --output-on-failure --verbose
+sh -n magisk-module/customize.sh && sh -n magisk-module/service.sh && sh -n magisk-module/uninstall.sh
+./gradlew :xposed-module:compileDebugKotlin :xposed-module:testDebugUnitTest --rerun :app:testDebugUnitTest --rerun :app:lintDebug :app:assembleDebug :xposed-module:dependencies --configuration debugRuntimeClasspath --no-daemon
+python3 scripts/verify_v2_apks.py
+```
+
+### V3-07 · 2026-12-13 · PARTIAL
+
+Pinned CED and WenetSpeech KWS, nightly segment tags, opt-in keyword pinning and SQL v7.
+No continuous KWS in Guardian under the mandatory child/power constraints. No calibrated
+SPL, grinding or apnea inference. PENDING_DEVICE for model accuracy, cancellation and HAL
+calibration. Host SQLite verified daily aggregation, NULL exposure and cascade.
+Host 5.227 s, CTest 1/1 1.04 s and shell exit 0. Gradle BUILD SUCCESSFUL in 1m 39s,
+app 65/65 Xposed 6/6 lint 0 errors / 33 warnings. Xposed stdlib and annotations only.
+EchoDebug audit PASS 1.619 s arm64 18654635 bytes and x86_64 18547781 bytes, all twelve
+ELF LOAD 0x4000, ZIP, signature, identity and dexdump passed. Next V3-08.
+
+```bash
+export JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10
+export PATH="$JAVA_HOME/bin:$PATH"
+cmake -S native-audio-engine -B build-host -G Ninja && cmake --build build-host && ctest --test-dir build-host --output-on-failure --verbose
+sh -n magisk-module/customize.sh && sh -n magisk-module/service.sh && sh -n magisk-module/uninstall.sh
+./gradlew :xposed-module:compileDebugKotlin :xposed-module:testDebugUnitTest --rerun :app:testDebugUnitTest --rerun :app:lintDebug :app:assembleDebug :xposed-module:dependencies --configuration debugRuntimeClasspath --no-daemon
+python3 scripts/verify_v2_apks.py
+```
+
+### V3-06 · 2026-12-13 · DONE
+
+External CAM++ model, queued authorized sample enrollment, optional known-only filter,
+encrypted profiles and speaker bubbles. No device access. PENDING_DEVICE real model
+inference, attribution quality, biometric consent workflow and SQLCipher upgrade.
+Host and shell exit 0 in 0.457 s, CTest 1/1 0.10 s. Gradle BUILD SUCCESSFUL in 1m 33s.
+App 63/63, Xposed 6/6, lint 0 errors / 33 warnings. Runtime stdlib and annotations only.
+APK audit PASS (duration unavailable after interruption), EchoDebug arm64 18641499 bytes,
+x86_64 18539589 bytes, all twelve ELF LOAD 0x4000, ZIP, signature, identity and dexdump passed.
+Next V3-07.
+
+```bash
+export JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10
+export PATH="$JAVA_HOME/bin:$PATH"
+cmake -S native-audio-engine -B build-host -G Ninja && cmake --build build-host && ctest --test-dir build-host --output-on-failure --verbose
+sh -n magisk-module/customize.sh && sh -n magisk-module/service.sh && sh -n magisk-module/uninstall.sh
+./gradlew :xposed-module:compileDebugKotlin :xposed-module:testDebugUnitTest --rerun :app:testDebugUnitTest --rerun :app:lintDebug :app:assembleDebug :xposed-module:dependencies --configuration debugRuntimeClasspath --no-daemon
+python3 scripts/verify_v2_apks.py
+```
+
+### V3-05 · 2026-12-12 · DONE
+
+Opt-in input routing, scene settings, sleep tagging, default fallback and hashed Wi-Fi
+privacy rules. No geolocation collection. PENDING_DEVICE for actual SCO/BLE, OEM fallback,
+sleep sensitivity, SSID visibility and transition gaps. No device access. Unconfirmed BT
+routes fail back to the system default. Scene changes can drop unsaved RAM history.
+Host and shell exit 0 (0.404 s), CTest 1/1 0.09 s. Gradle BUILD SUCCESSFUL in 1m 39s,
+app 61/61, Xposed 6/6, lint 0 errors / 33 warnings. Xposed stdlib and annotations only.
+EchoDebug APK audit PASS 1.507 s, arm64 18623123 and x86_64 18523205 bytes, all 12 ELF
+LOAD 0x4000, identity, ZIP, signature and dexdump passed. Next V3-06.
+
+Verification commands
+
+```bash
+cmake -S native-audio-engine -B build-host -G Ninja && cmake --build build-host && ctest --test-dir build-host --output-on-failure --verbose
+sh -n magisk-module/customize.sh && sh -n magisk-module/service.sh && sh -n magisk-module/uninstall.sh
+export JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10; export PATH="$JAVA_HOME/bin:$PATH"; ./gradlew :xposed-module:compileDebugKotlin :xposed-module:testDebugUnitTest --rerun :app:testDebugUnitTest --rerun :app:lintDebug :app:assembleDebug :xposed-module:dependencies --configuration debugRuntimeClasspath --no-daemon
+python3 scripts/verify_v2_apks.py
+```
+
+### V3-04 · 2026-12-12 · PARTIAL
+
+Communication backoff, bridge rejection tests and guarded hook dispatch. No third-party
+capture, capture-policy override or VoIP PCM transport per agreed partial scope.
+Host and shell exit 0 in 0.406 s, CTest 1/1 0.09 s. Gradle BUILD SUCCESSFUL in 1m 19s,
+app 59/59, Xposed 6/6, lint 0 errors / 31 warnings, runtime stdlib and annotations only.
+EchoDebug audit PASS 1.494 s arm64 18594807 and x86_64 18498629 bytes, all twelve ELF
+LOAD 0x4000, identity, ZIP, signature and dexdump including inert VoipAudioHook.
+PENDING_DEVICE communication backoff latency. PENDING_PRIV_DEVICE system callbacks.
+No device access. Next V3-05.
+
+Verification commands
+
+```bash
+cmake -S native-audio-engine -B build-host -G Ninja && cmake --build build-host && ctest --test-dir build-host --output-on-failure --verbose
+sh -n magisk-module/customize.sh && sh -n magisk-module/service.sh && sh -n magisk-module/uninstall.sh
+export JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10; export PATH="$JAVA_HOME/bin:$PATH"; ./gradlew :xposed-module:compileDebugKotlin :xposed-module:testDebugUnitTest --rerun :app:testDebugUnitTest --rerun :app:lintDebug :app:assembleDebug :xposed-module:dependencies --configuration debugRuntimeClasspath --no-daemon
+python3 scripts/verify_v2_apks.py
+```
+
+### V3-03 · 2026-12-12 · PARTIAL
+
+Foreground biometric lock and explicit timestamp preparation, acceptance and export API.
+OpenSSL ephemeral TSA fixture verified including nonce, imprint and signature failures.
+Launcher disguise and covert destructive PIN omitted per agreed partial scope. TSA transport,
+certificate selection and export UI outstanding. PENDING_DEVICE biometric lifecycle and
+SQLCipher v5 migration. No external TSA or device. Next V3-04 limited to safe boundaries.
+
+Verified official AAR/JAR SHA-256, fixed license collision and Fragment lint issue.
+Removed unused Compose tooling debug dependency. Initial x86_64 size 20405445 exceeded
+budget. Recompress only oversized EchoDebug APKs with DEFLATE 9 using the same debug
+identity, check identical payload hashes and certificate, realign and verify. The first
+attempt detected added v1 signing files and correctly failed. Matched AGP signing format.
+Host and sh exit 0 (0.340 s), CTest 1/1 0.09 s. Gradle BUILD SUCCESSFUL in 48s,
+app 57/57, Xposed 6/6, lint 0 errors / 31 warnings. Xposed stdlib and annotations only.
+Audit PASS 1.350 s, EchoDebug arm64 18592787 and x86_64 18498629 bytes, all twelve ELF
+LOAD 0x4000, identity, certificate, ZIP and dexdump passed.
+
+Verification commands
+
+```bash
+cmake -S native-audio-engine -B build-host -G Ninja && cmake --build build-host && ctest --test-dir build-host --output-on-failure --verbose
+sh -n magisk-module/customize.sh && sh -n magisk-module/service.sh && sh -n magisk-module/uninstall.sh
+export JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10; export PATH="$JAVA_HOME/bin:$PATH"; ./gradlew :xposed-module:compileDebugKotlin :xposed-module:testDebugUnitTest --rerun :app:testDebugUnitTest --rerun :app:lintDebug :app:assembleDebug :xposed-module:dependencies --configuration debugRuntimeClasspath --no-daemon
+python3 scripts/verify_v2_apks.py
+```
+
+### V3-02 · 2026-12-12 · DONE
+
+Platform HTTPS, S3 SigV4, DAV, child-process upload, SQLCipher v4 and Range playback.
+Replaced unavailable JDK HttpServer with ServerSocket. Loopback PUT/HEAD/GET, mismatched
+ETag, 500 and invalid 200 Range rejection passed. MKCOL callback simulated. No external
+network storage or phone used. Host and shell exit 0 in 0.323 s, CTest 1/1 in 0.08 s.
+Gradle BUILD SUCCESSFUL in 1m 4s, app 56/56, Xposed 6/6, lint 0 errors / 27 warnings.
+R8 Kotlin metadata warnings persist. Xposed stdlib 2.3.0 and annotations 13.0 only.
+APK audit PASS in 1.422 s, EchoDebug arm64 18058339 and x86_64 19870997 bytes,
+all 12 ELF LOAD 0x4000, ZIP, signature, identity, bridge and dexdump including VoIP stub.
+PENDING_DEVICE for external services, real MKCOL, process cancellation, hardware keys,
+SQLCipher upgrade and playback. PENDING_PRIV_DEVICE for privileged hooks. Next V3-03.
+
+Verification commands
+
+```bash
+cmake -S native-audio-engine -B build-host -G Ninja && cmake --build build-host && ctest --test-dir build-host --output-on-failure --verbose
+sh -n magisk-module/customize.sh && sh -n magisk-module/service.sh && sh -n magisk-module/uninstall.sh
+export JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10; export PATH="$JAVA_HOME/bin:$PATH"; ./gradlew :xposed-module:compileDebugKotlin :xposed-module:testDebugUnitTest --rerun :app:testDebugUnitTest --rerun :app:lintDebug :app:assembleDebug :xposed-module:dependencies --configuration debugRuntimeClasspath --no-daemon
+python3 scripts/verify_v2_apks.py
+```
+
+### V3-01 · 2026-12-12 · DONE on feat/v3-ai-and-cold-vault from c2cc264
+
+EVCOLD01, BIP-39, opt-in hardware escrow API, SQLCipher v3, permanent offset and retention
+checks. Host SQLite replayed the migration with populated FTS. Node independently decrypted
+a Kotlin archive. The first compile caught a duplicate worker and mixed array type, fixed
+before the final run. No device access. Next focus V3-02. V2-11 remains PARTIAL.
+
+```bash
+cmake -S native-audio-engine -B build-host -G Ninja && cmake --build build-host && ctest --test-dir build-host --output-on-failure --verbose
+sh -n magisk-module/customize.sh && sh -n magisk-module/service.sh && sh -n magisk-module/uninstall.sh
+export JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10; export PATH="$JAVA_HOME/bin:$PATH"; ./gradlew :xposed-module:compileDebugKotlin :xposed-module:testDebugUnitTest --rerun :app:testDebugUnitTest --rerun :app:lintDebug :app:assembleDebug :xposed-module:dependencies --configuration debugRuntimeClasspath --no-daemon
+python3 scripts/verify_v2_apks.py
+```
+
+Host and syntax exit 0 (0.307 s combined), CTest 1/1 in 0.08 s with Opus.
+Gradle BUILD SUCCESSFUL in 1m, app 53/53, Xposed 6/6. Lint 0 errors / 27 warnings.
+Kotlin metadata warnings persist. Runtime stdlib 2.3.0 and annotations 13.0 only.
+APK audit 1.335 s PASS EchoDebug arm64-v8a 18039183 bytes, x86_64 19851837 bytes,
+six ELF per ABI all LOAD 0x4000. Signature, ZIP, identity, bridge and dexdump including
+VoipAudioHook (stub), SystemServerHook callbacks and IpcBridgeClient passed.
+PENDING_DEVICE for biometric escrow, real SQLCipher upgrade and process contention.
+PENDING_PRIV_DEVICE for existing system hooks. No automatic upload or UI in this ticket.
+
+## Previous main handoff
 
 * Merged `feat/v2-memory-and-sos` (`V2-00`–`V2-11` partial + V2 audit bugfixes + `V3-01`–`V3-10` workorders) into `main` per owner instruction; switched target device to privileged `com.melonhu.echovault` (`:guardian` process isolation active, visible FGS notification/mic dot & OS task-kill rules intact).
 * Next focus is verifying privileged `com.melonhu.echovault` post-reboot Direct Boot, `:guardian` IPC, V1->V2 DB migration, and live V2 KPIs on device.

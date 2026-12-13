@@ -37,7 +37,7 @@ internal class StorageTierManager(
     private val ceRootDirProvider: () -> File,
     private val isUserUnlockedProvider: () -> Boolean
 ) {
-    private val deConfigDir get() = File(deRootDir, "de_files/config")
+    internal val deConfigDir get() = File(deRootDir, "de_files/config")
     private val deStagingDir get() = File(deRootDir, "de_files/staging")
 
     private val publicFile get() = File(deConfigDir, "sealing.pub")

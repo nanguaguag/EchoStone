@@ -27,7 +27,7 @@ internal object RetentionCleanerScheduler {
     }
 }
 
-/** V1 30-day rolling hot vault pruning. */
+/** Only verified remote copies permit hot payload eviction. */
 internal class RetentionCleanerWorker(
     appContext: Context,
     params: WorkerParameters
@@ -44,30 +44,6 @@ internal class RetentionCleanerWorker(
             Result.retry()
         } catch (_: SQLiteException) {
             Result.retry()
-        }
-    }
-
-    internal companion object {
-        fun pruneExpiredAudioFiles(
-            vaultAudioRoot: File,
-            nowEpochMs: Long,
-            maxAgeMs: Long,
-            protectedPaths: Set<String> = emptySet()
-        ): Int {
-            val cutoff = nowEpochMs - maxAgeMs
-            var deletedCount = 0
-            for (day in dayDirectories(vaultAudioRoot)) {
-                for (file in day.listFiles().orEmpty()) {
-                    val relative = "${day.name}/${file.name}"
-                    if (file.name.isAudioName() && relative !in protectedPaths &&
-                        Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS) && file.lastModified() < cutoff
-                    ) {
-                        if (Files.deleteIfExists(file.toPath())) deletedCount++
-                    }
-                }
-                removeEmptyDay(day)
-            }
-            return deletedCount
         }
     }
 }
@@ -98,7 +74,7 @@ internal class RetentionCleaner(
             if (!dateBucket.matches(day.name)) continue
             val tombstone = File(day, ".purge-${record.id}-${path.name}")
             locked {
-                val deleted = store.deleteIfExpired(record.id, cutoff) {
+                val deleted = store.evictIfVerified(record.id, cutoff) {
                     if (Files.exists(path.toPath(), LinkOption.NOFOLLOW_LINKS)) {
                         if (!Files.isRegularFile(path.toPath(), LinkOption.NOFOLLOW_LINKS)) {
                             throw IOException("Invalid segment payload")
@@ -111,10 +87,6 @@ internal class RetentionCleaner(
             }
         }
 
-        locked {
-            val protected = store.pathsInTier(StorageTier.CE_HOT_VAULT) + pendingPublicationPaths()
-            RetentionCleanerWorker.pruneExpiredAudioFiles(audioRoot, now, age, protected)
-        }
     }
 
     private fun recoverTombstones() {
@@ -124,22 +96,11 @@ internal class RetentionCleaner(
                 val id = match.groupValues[1].toLongOrNull() ?: continue
                 val original = File(day, match.groupValues[2])
                 val record = store.findById(id)
-                if (record == null) {
+                if (record == null || store.isEvicted(record.segmentUuid)) {
                     Files.deleteIfExists(file.toPath())
                 } else if (record.relativePath == "${day.name}/${original.name}" && !original.exists()) {
                     Files.move(file.toPath(), original.toPath(), StandardCopyOption.ATOMIC_MOVE)
                 }
-            }
-        }
-    }
-
-    private fun pendingPublicationPaths(): Set<String> = buildSet {
-        val spools = audioRoot.listFiles { entry -> entry.isDirectory && entry.name.startsWith(".capture-") }.orEmpty()
-        for (spool in spools) {
-            for (journal in spool.listFiles { file -> file.name.endsWith(".meta") && file.name.removeSuffix(".meta").isAudioName() }.orEmpty()) {
-                val source = File(spool, journal.name.removeSuffix(".meta"))
-                val record = SegmentSidecar.read(source)
-                if (record?.storageTier == StorageTier.CE_HOT_VAULT) add(record.relativePath)
             }
         }
     }

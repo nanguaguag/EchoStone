@@ -25,7 +25,7 @@ class TranscriptSearchContractTest {
                 VALUES (5,'x','x.opus','CE_HOT','amb',100,3000,16000,1,200,'notes'),
                        (9,'y','y.opus','CE_HOT','amb',50,3000,16000,1,200,'chat');
                 ALTER TABLE audio_segments RENAME TO legacy;
-                ${statements.joinToString("\n")}
+                ${statements.takeWhile { !it.contains("cold_archives") }.joinToString("\n")}
                 BEGIN;
                 INSERT INTO audio_segments SELECT * FROM legacy;
                 COMMIT;
@@ -34,6 +34,12 @@ class TranscriptSearchContractTest {
                 VALUES ('x',0,123,800,'会议记录 something long'), ('y',0,456,900,'会议记录会议记录');
                 ${TranscriptStore.INDEX.replace("?", "'x'")};
                 ${TranscriptStore.INDEX.replace("?", "'y'")};
+                PRAGMA user_version=2;
+                BEGIN;
+                ${statements.joinToString("\n")}
+                PRAGMA user_version=3;
+                COMMIT;
+                SELECT count(*) FROM cold_archives;
                 $ranked;
                 $filtered;
                 DELETE FROM audio_segments WHERE id=9;
@@ -50,7 +56,7 @@ class TranscriptSearchContractTest {
         }
         val output = process.inputStream.bufferedReader().readLines()
         assertEquals(output.toString(), 0, process.waitFor())
-        assertEquals(listOf("0", "y|0|456", "x|0|123", "x|0|123", "x|0|123", "1"),
+        assertEquals(listOf("0", "0", "y|0|456", "x|0|123", "x|0|123", "x|0|123", "1"),
             output.map { it.split('|').take(3).joinToString("|") })
         assertEquals("\"ab\"\"cd\"", TranscriptStore.quotePhrase("ab\"cd"))
     }

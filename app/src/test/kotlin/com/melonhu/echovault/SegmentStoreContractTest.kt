@@ -100,6 +100,20 @@ class SegmentStoreContractTest {
         assertEquals(record, SegmentSidecar.read(audio))
     }
 
+    @Test
+    fun schemaAssetSeparatesAllDdlStatements() {
+        val schema = File("src/main/assets/segment_schema.sql").readText()
+        val statements = com.melonhu.echovault.storage.SqlcipherSegmentStore.schemaStatements(schema)
+        assertTrue(statements.any { it.contains("idx_segments_start_ms") })
+        assertTrue(statements.any { it.contains("idx_segments_tier") })
+        for (stmt in statements) {
+            if (!stmt.uppercase().startsWith("CREATE TRIGGER")) {
+                assertEquals("Each non-trigger DDL chunk must hold exactly one statement: $stmt",
+                    1, stmt.count { it == ';' })
+            }
+        }
+    }
+
     private fun ceRecord(uuid: String, start: Long) = deRecord(uuid, start).copy(
         storageTier = StorageTier.CE_HOT_VAULT,
         relativePath = "2026-12-12/003411_000_call_${start.toString().padStart(4, '0')}.opus"
@@ -156,11 +170,16 @@ internal class InMemorySegmentStore : SegmentStore {
     override fun pathsInTier(tier: StorageTier): Set<String> =
         records.values.filter { it.storageTier == tier }.map { it.relativePath }.toSet()
 
-    override fun deleteIfExpired(id: Long, cutoffMs: Long, preparePayload: () -> Unit): Boolean {
+    val verified = mutableSetOf<String>()
+    private val evicted = mutableSetOf<String>()
+    override fun isEvicted(uuid: String) = uuid in evicted
+
+    override fun evictIfVerified(id: Long, cutoffMs: Long, preparePayload: () -> Unit): Boolean {
         val record = queryExpired(cutoffMs).firstOrNull { it.id == id } ?: return false
+        if (record.segmentUuid !in verified || isEvicted(record.segmentUuid)) return false
         preparePayload()
         if (rejectAfterPayloadPrepare) throw IOException("Simulated rollback")
-        records.remove(record.segmentUuid)
+        evicted.add(record.segmentUuid)
         return true
     }
 

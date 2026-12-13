@@ -15,4 +15,9 @@ interface IGuardianControl {
     void clearSosReview();
     boolean setMinimalNotification(boolean enabled);
     boolean setStealthMode(boolean enabled);
+    boolean stopAndWipeForDuress();
+    void setVoipHookPackages(in String[] packages);
+    String[] getVoipHookPackages();
+    void setLiveKwsPhrase(String phrase);
+    void setClassroomMicActive(boolean active);
 }

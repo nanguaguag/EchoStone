@@ -37,6 +37,7 @@ internal data class GuardianSnapshot(
     val available: Boolean = false,
     val recording: Boolean = false,
     val review: Boolean = false,
+    val voipActive: Boolean = false,
     val queued: List<String> = emptyList(),
     val minimalNotification: Boolean = true,
     val stealthMode: Boolean = false
@@ -60,7 +61,8 @@ internal data class GuardianSnapshot(
             bridge = b.getInt("bridge").takeIf { it > 0 }, ramEnabled = b.getBoolean("ramEnabled"),
             ramActive = b.getBoolean("ramActive"), sosEnabled = b.getBoolean("sosEnabled"),
             available = b.getBoolean("available"), recording = b.getBoolean("recording"),
-            review = b.getBoolean("review"), queued = b.getStringArray("queue").orEmpty().toList(),
+            review = b.getBoolean("review"), voipActive = b.getBoolean("voipActive"),
+            queued = b.getStringArray("queue").orEmpty().toList(),
             minimalNotification = b.getBoolean("minimalNotification", true),
             stealthMode = b.getBoolean("stealthMode", false)
         )

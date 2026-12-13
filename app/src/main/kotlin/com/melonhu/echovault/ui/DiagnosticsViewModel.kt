@@ -64,9 +64,12 @@ internal data class VaultSummary(
 internal data class DiagnosticsUiState(
     val pid: Int = 0,
     val mic: Boolean = false,
+    val voipActive: Boolean = false,
     val ramActive: Boolean = false,
     val sosReviewPending: Boolean = false,
     val dozeExempt: Boolean = false,
+    val backgroundRestricted: Boolean = false,
+    val lastExitSummary: String = "暂无异常终止记录",
     val dashcam: Boolean = false,
     val guardianArmed: Boolean = false,
     val serviceRunning: Boolean = false,
@@ -88,6 +91,8 @@ internal data class DiagnosticsUiState(
 class DiagnosticsViewModel(application: Application) : AndroidViewModel(application) {
     private val client = GuardianControlClient(application)
     private val dozeExempt = MutableStateFlow(false)
+    private val bgRestricted = MutableStateFlow(false)
+    private val lastExit = MutableStateFlow("暂无异常终止记录")
     private val privilegeFlow = MutableStateFlow(PrivilegeSnapshot())
     private val vaultFlow = MutableStateFlow(VaultSummary())
     private val checkRunning = MutableStateFlow(false)
@@ -102,9 +107,9 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
         }
     }.flowOn(Dispatchers.IO).map { snapshot ->
         DiagnosticsUiState(
-            pid = snapshot.pid, mic = snapshot.mic, dashcam = snapshot.ramEnabled, ramActive = snapshot.ramActive,
-            sosReviewPending = snapshot.review, serviceRunning = snapshot.running, guardianArmed = snapshot.armed,
-            activeMode = snapshot.mode, speakerAntiPollutionEnabled = snapshot.speaker,
+            pid = snapshot.pid, mic = snapshot.mic, voipActive = snapshot.voipActive, dashcam = snapshot.ramEnabled,
+            ramActive = snapshot.ramActive, sosReviewPending = snapshot.review, serviceRunning = snapshot.running,
+            guardianArmed = snapshot.armed, activeMode = snapshot.mode, speakerAntiPollutionEnabled = snapshot.speaker,
             minimalNotification = snapshot.minimalNotification, stealthMode = snapshot.stealthMode,
             nativeLoaded = snapshot.loaded, littleCoresPinned = snapshot.pinned, nativeMetrics = snapshot.metrics,
             bridgeApiVersion = snapshot.bridge, events = snapshot.events
@@ -115,8 +120,13 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
         runtime, privilegeFlow, vaultFlow, checkRunning, checkResult
     ) { state, privileges, vault, checking, result ->
         state.copy(privileges = privileges, vault = vault, nativeCheckRunning = checking, nativeCheckResult = result)
-    }.combine(dozeExempt) { state, exempt -> state.copy(dozeExempt = exempt) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(replayExpirationMillis = 0), DiagnosticsUiState())
+    }.combine(combine(dozeExempt, bgRestricted, lastExit) { d, b, e -> Triple(d, b, e) }) { state, keepAlive ->
+        state.copy(
+            dozeExempt = keepAlive.first,
+            backgroundRestricted = keepAlive.second,
+            lastExitSummary = keepAlive.third
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(replayExpirationMillis = 0), DiagnosticsUiState())
 
     fun setDashcam(enabled: Boolean) {
         viewModelScope.launch { client.call { it.setRamMode(enabled) } }
@@ -131,6 +141,23 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
             val context = getApplication<Application>()
             dozeExempt.value = context.getSystemService(android.os.PowerManager::class.java)
                 ?.isIgnoringBatteryOptimizations(context.packageName) == true
+            val am = context.getSystemService(android.app.ActivityManager::class.java)
+            bgRestricted.value = am?.isBackgroundRestricted == true
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && am != null) {
+                val latestExit = runCatching {
+                    am.getHistoricalProcessExitReasons(context.packageName, 0, 5)
+                        .firstOrNull { it.processName.endsWith(":guardian") }
+                }.getOrNull()
+                lastExit.value = when (latestExit?.reason) {
+                    null -> "暂无异常终止记录"
+                    android.app.ApplicationExitInfo.REASON_LOW_MEMORY -> "最近因低内存 (LMK) 被回收"
+                    android.app.ApplicationExitInfo.REASON_ANR -> "最近因 ANR 终止"
+                    android.app.ApplicationExitInfo.REASON_USER_REQUESTED -> "最近由用户手动停止"
+                    android.app.ApplicationExitInfo.REASON_CRASH,
+                    android.app.ApplicationExitInfo.REASON_CRASH_NATIVE -> "最近发生异常退出"
+                    else -> "最近退出代码 ${latestExit.reason}"
+                }
+            }
             val appFlags = context.applicationInfo.flags
             privilegeFlow.value = PrivilegeSnapshot(
                 recordAudioGranted = hasPermission(Manifest.permission.RECORD_AUDIO),
@@ -225,14 +252,14 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
     private fun runNativeCheck(freezeRam: Boolean) {
         if (!checkRunning.compareAndSet(expect = false, update = true)) return
         viewModelScope.launch(Dispatchers.IO) {
-            val label = if (freezeRam) "RAM freeze" else "Opus write"
+            val label = if (freezeRam) "内存回溯" else "Opus 写入"
             try {
                 val passed = performNativeCheck(freezeRam)
-                val result = if (passed) "$label passed" else "$label failed"
+                val result = if (passed) "${label}通过" else "${label}失败"
                 checkResult.value = result
                 Log.i("EchoVaultVerify", result)
             } catch (_: IOException) {
-                checkResult.value = "$label storage unavailable"
+                checkResult.value = "${label}存储不可用"
             } finally {
                 checkRunning.value = false
             }

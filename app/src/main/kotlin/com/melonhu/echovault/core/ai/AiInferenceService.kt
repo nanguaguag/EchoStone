@@ -1,6 +1,9 @@
 package com.melonhu.echovault.core.ai
 
 import android.app.Service
+import android.os.Bundle
+import com.melonhu.echovault.core.sync.ColdRemote
+import com.melonhu.echovault.core.sync.Destination
 import android.app.Application
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -41,6 +44,7 @@ internal object SenseVoiceParser {
 /** Bound-only service. Remote AIDL calls execute on a Binder worker in :ai. */
 internal class AiInferenceService : Service() {
     private val running = AtomicBoolean()
+    private val batchCancelled = AtomicBoolean()
     private val powerChanged = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) = abortInference()
     }
@@ -48,6 +52,7 @@ internal class AiInferenceService : Service() {
     // The native decoder cannot interrupt an in-flight ONNX call. Only this dedicated
     // child process may terminate itself. The app retains all pending database rows.
     private fun abortInference() {
+        batchCancelled.set(true)
         if (running.get() && Application.getProcessName() == "$packageName:ai") {
             Process.killProcess(Process.myPid())
         }
@@ -60,20 +65,212 @@ internal class AiInferenceService : Service() {
     }
 
     override fun onDestroy() {
+        runCatching { live?.release() }
+        live = null
+        runCatching { LocalLlmEngine.release() }
         unregisterReceiver(powerChanged)
         super.onDestroy()
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level != android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            runCatching { LocalLlmEngine.release() }
+            abortInference()
+        }
+    }
+
+    private var live: OfflineRecognizer? = null
+
     private val binder = object : IAiInference.Stub() {
-        override fun cancelBatch() = abortInference()
+        @Synchronized
+        override fun syncCold(sealedFile: ParcelFileDescriptor, options: Bundle): Boolean {
+            batchCancelled.set(false)
+            running.set(true)
+            return try {
+                ParcelFileDescriptor.AutoCloseInputStream(sealedFile).use { input ->
+                    check(android.os.Binder.getCallingUid() == Process.myUid())
+                    check(Application.getProcessName() == "$packageName:ai")
+                    check(!batchCancelled.get())
+                    val destination = Destination(
+                        options.getString("base")!!, options.getString("user")!!,
+                        options.getString("password")!!, options.getString("region")!!
+                    )
+                    ColdRemote(destination) {
+                        check(!batchCancelled.get() && AiBatchPolicy.eligible(this@AiInferenceService))
+                    }.upload(
+                        options.getString("key")!!, options.getLong("size"), options.getByteArray("digest")!!, input
+                    )
+                    true
+                }
+            } catch (_: Exception) {
+                false
+            } finally {
+                running.set(false)
+            }
+        }
 
         @Synchronized
-        override fun transcribe(audio: ParcelFileDescriptor): String {
+        override fun embed(texts: Array<String>): FloatArray {
+            batchCancelled.set(false)
+            running.set(true)
+            return try {
+                check(android.os.Binder.getCallingUid() == Process.myUid())
+                check(Application.getProcessName() == "$packageName:ai")
+                require(texts.size in 1..32 && texts.all { it.length <= 2048 })
+                check(!batchCancelled.get() && AiBatchPolicy.eligible(this@AiInferenceService))
+                val manager = ModelManager(StorageTierManager.create(this@AiInferenceService))
+                TextEmbeddingEngine(manager).use { engine ->
+                    val result = FloatArray(texts.size * 512)
+                    for ((i, text) in texts.withIndex()) {
+                        check(!batchCancelled.get() && AiBatchPolicy.eligible(this@AiInferenceService))
+                        engine.encode(text).copyInto(result, i * 512)
+                    }
+                    result
+                }
+            } catch (_: Exception) {
+                FloatArray(0)
+            } catch (_: LinkageError) {
+                FloatArray(0)
+            } finally {
+                running.set(false)
+            }
+        }
+
+        @Synchronized
+        override fun embedQuery(text: String): FloatArray {
+            return try {
+                check(android.os.Binder.getCallingUid() == Process.myUid())
+                check(Application.getProcessName() == "$packageName:ai")
+                val trimmed = text.trim()
+                require(trimmed.length in 1..256)
+                val power = getSystemService(android.os.PowerManager::class.java)
+                check(power?.isInteractive == true &&
+                    power.currentThermalStatus < android.os.PowerManager.THERMAL_STATUS_SEVERE)
+                val manager = ModelManager(StorageTierManager.create(this@AiInferenceService))
+                TextEmbeddingEngine(manager).use { engine -> engine.encode(trimmed) }
+            } catch (_: Exception) {
+                FloatArray(0)
+            } catch (_: LinkageError) {
+                FloatArray(0)
+            }
+        }
+
+        @Synchronized
+        override fun generate(prompt: String): String {
+            batchCancelled.set(false)
+            running.set(true)
+            return try {
+                check(android.os.Binder.getCallingUid() == Process.myUid())
+                check(Application.getProcessName() == "$packageName:ai")
+                check(!batchCancelled.get() && LlmPolicy.eligible(this@AiInferenceService))
+                val manager = ModelManager(StorageTierManager.create(this@AiInferenceService))
+                LocalLlmEngine.run(this@AiInferenceService, manager, prompt)
+            } catch (_: Exception) {
+                ""
+            } catch (_: LinkageError) {
+                ""
+            } finally {
+                running.set(false)
+            }
+        }
+
+        @Synchronized
+        override fun generateForeground(prompt: String): String {
+            return try {
+                check(android.os.Binder.getCallingUid() == Process.myUid())
+                check(Application.getProcessName() == "$packageName:ai")
+                check(LlmPolicy.foregroundEligible(this@AiInferenceService))
+                val manager = ModelManager(StorageTierManager.create(this@AiInferenceService))
+                LocalLlmEngine.runForeground(this@AiInferenceService, manager, prompt)
+            } catch (_: Exception) {
+                ""
+            } catch (_: LinkageError) {
+                ""
+            }
+        }
+
+        @Synchronized
+        override fun finishGenerate() {
+            check(android.os.Binder.getCallingUid() == Process.myUid())
+            LocalLlmEngine.release()
+        }
+
+        @Synchronized
+        override fun finishCaptions() {
+            check(android.os.Binder.getCallingUid() == Process.myUid())
+            live?.release()
+            live = null
+        }
+
+        @Synchronized
+        override fun caption(samples: FloatArray): String {
+            check(android.os.Binder.getCallingUid() == Process.myUid())
+            require(samples.size == 48000)
+            val context = this@AiInferenceService
+            check(context.getSystemService(android.os.PowerManager::class.java)?.isInteractive == true)
+            val recognizer = live ?: run {
+                val manager = ModelManager(StorageTierManager.create(context))
+                val config = OfflineRecognizerConfig().apply {
+                    modelConfig.senseVoice.model = manager.verified(ModelManager.sense).path
+                    modelConfig.tokens = manager.verified(ModelManager.tokens).path
+                    modelConfig.numThreads = 2
+                    modelConfig.modelType = "sense_voice"
+                    modelConfig.debug = false
+                }
+                OfflineRecognizer(null, config).also { live = it }
+            }
+            val stream = recognizer.createStream()
+            return try {
+                stream.acceptWaveform(samples, 16000)
+                recognizer.decode(stream)
+                SenseVoiceParser.parse(recognizer.getResult(stream).text).text.take(1024)
+            } finally {
+                stream.release()
+                samples.fill(0f)
+            }
+        }
+
+        override fun cancelBatch() {
+            if (android.os.Binder.getCallingUid() == Process.myUid()) abortInference()
+        }
+
+        @Synchronized
+        override fun transcribe(audio: ParcelFileDescriptor, options: Bundle): String {
+            batchCancelled.set(false)
             running.set(true)
             return try {
                 ParcelFileDescriptor.AutoCloseInputStream(audio).use { input ->
-                    check(AiBatchPolicy.eligible(this@AiInferenceService))
+                    check(android.os.Binder.getCallingUid() == Process.myUid())
+                    check(Application.getProcessName() == "$packageName:ai")
+                    check(!batchCancelled.get() && AiBatchPolicy.eligible(this@AiInferenceService))
                     val manager = ModelManager(StorageTierManager.create(this@AiInferenceService))
+                    if (options.getBoolean("health")) {
+                        return AudioHealthTagger(manager) {
+                            check(!batchCancelled.get() && AiBatchPolicy.eligible(this@AiInferenceService))
+                        }.analyze(input, options.getBoolean("sleep"), options.getString("phrase").orEmpty())
+                    }
+                    if (options.getBoolean("enroll")) {
+                        val sample = FloatArray(64000)
+                        var used = 0
+                        var slice: FloatArray? = null
+                        try {
+                            OpusStream.decode(input) { pcm, count ->
+                                val n = minOf(count, sample.size - used)
+                                pcm.copyInto(sample, used, 0, n)
+                                used += n
+                            }
+                            check(!batchCancelled.get() && AiBatchPolicy.eligible(this@AiInferenceService))
+                            slice = sample.copyOf(used)
+                            val vector = SpeakerDiarization(manager, options).use {
+                                checkNotNull(it.extract(slice))
+                            }
+                            return JSONArray(vector).toString()
+                        } finally {
+                            slice?.fill(0f)
+                            sample.fill(0f)
+                        }
+                    }
                     val config = OfflineRecognizerConfig().apply {
                         modelConfig.senseVoice.model = manager.verified(ModelManager.sense).path
                         modelConfig.senseVoice.language = "auto"
@@ -86,7 +283,8 @@ internal class AiInferenceService : Service() {
                     check(AiBatchPolicy.eligible(this@AiInferenceService))
                     val recognizer = OfflineRecognizer(null, config)
                     try {
-                        recognize(input, recognizer)
+                        check(AiBatchPolicy.eligible(this@AiInferenceService))
+                        SpeakerDiarization(manager, options).use { recognize(input, recognizer, it) }
                     } finally {
                         recognizer.release()
                     }
@@ -104,27 +302,38 @@ internal class AiInferenceService : Service() {
 
     override fun onBind(intent: Intent) = binder
 
-    private fun recognize(input: InputStream, recognizer: OfflineRecognizer): String {
+    private fun recognize(input: InputStream, recognizer: OfflineRecognizer, speakers: SpeakerDiarization): String {
         val result = JSONArray()
-        val block = FloatArray(16000 * 20)
+        val block = FloatArray(16000 * speakers.windowSeconds)
         var used = 0
         var start = 0L
         fun submit() {
-            if (used == 0) return
-            check(AiBatchPolicy.eligible(this))
+            if (used < 16) {
+                start += used
+                used = 0
+                return
+            }
+            check(!batchCancelled.get() && AiBatchPolicy.eligible(this))
             val stream = recognizer.createStream()
             try {
-                stream.acceptWaveform(if (used == block.size) block else block.copyOf(used), 16000)
-                check(AiBatchPolicy.eligible(this))
+                val samples = if (used == block.size) block else block.copyOf(used)
+                val speaker = speakers.identify(samples)
+                if (speaker == null) {
+                    start += used
+                    used = 0
+                    return
+                }
+                stream.acceptWaveform(samples, 16000)
+                check(!batchCancelled.get() && AiBatchPolicy.eligible(this))
                 recognizer.decode(stream)
                 val raw = recognizer.getResult(stream)
                 val row = SenseVoiceParser.parse(raw.text, raw.lang, raw.emotion, raw.event)
                 if (row.text.isNotEmpty() || row.event.isNotEmpty()) {
                     val first = raw.timestamps.firstOrNull()?.times(1000)?.toLong() ?: 0L
-                    val end = SenseVoiceParser.millis(start + used)
+                    val end = SenseVoiceParser.millis(start + used).coerceAtLeast(1L)
                     val begin = (SenseVoiceParser.millis(start) + first).coerceIn(0L, end - 1)
                     result.put(JSONObject().put("start", begin).put("end", end).put("text", row.text)
-                        .put("language", row.language).put("emotion", row.emotion).put("events", row.event))
+                        .put("speaker", speaker).put("language", row.language).put("emotion", row.emotion).put("events", row.event))
                 }
                 start += used
                 used = 0
@@ -144,7 +353,7 @@ internal class AiInferenceService : Service() {
                 }
             }
             submit()
-            return result.toString().also { require(it.length < 200000) }
+            return result.toString().also { require(it.length < 180000) }
         } finally {
             block.fill(0f)
         }

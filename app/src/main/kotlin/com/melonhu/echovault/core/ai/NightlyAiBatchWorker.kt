@@ -30,13 +30,90 @@ internal class NightlyAiBatchWorker(context: Context, params: WorkerParameters) 
             val start = VerificationMetrics.now()
             var processedMs = 0L
             val models = ModelManager(storage)
-            models.verified(ModelManager.sense)
-            models.verified(ModelManager.tokens)
             val engine = SenseVoiceAsrEngine(context, storage)
             SqlcipherSegmentStore(context, storage).use { store ->
+                if (models.installed(ModelManager.camp)) {
+                    for ((uuid, relative) in store.speakers.pending()) {
+                        if (!allowed()) return@withContext Result.retry()
+                        val file = File(storage.ceAudioRoot(), relative)
+                        if (!file.isFile) continue
+                        val sample = try {
+                            engine.enroll(file)
+                        } catch (cancel: CancellationException) {
+                            throw cancel
+                        } catch (_: Exception) {
+                            continue
+                        }
+                        try {
+                            if (!allowed()) return@withContext Result.retry()
+                            store.speakers.complete(uuid, sample)
+                        } catch (_: IllegalArgumentException) {
+                            store.speakers.dropQueued(uuid)
+                        } finally {
+                            sample.fill(0f)
+                        }
+                    }
+                }
+                if (models.installed(ModelManager.ced) && models.installed(ModelManager.labels)) {
+                    val phrase = context.getSharedPreferences("kws", 0).getString("phrase", "").orEmpty()
+                    var healthPasses = 0
+                    while (allowed() && healthPasses < 16) {
+                        val batch = store.pendingHealth()
+                        if (batch.isEmpty()) break
+                        healthPasses++
+                        for (row in batch) {
+                            if (!allowed()) return@withContext Result.retry()
+                            val file = File(storage.ceAudioRoot(), row.relativePath)
+                            if (!file.isFile || file.length() != row.sizeBytes) {
+                                store.health.skipCorrupt(row.segmentUuid)
+                                continue
+                            }
+                            try {
+                                val hour = java.time.Instant.ofEpochMilli(row.startEpochMs)
+                                    .atZone(java.time.ZoneId.systemDefault()).hour
+                                val sleep = (row.flags and com.melonhu.echovault.storage.SegmentRecord.FLAG_SLEEP != 0) ||
+                                    hour >= 22 || hour < 7
+                                val result = engine.health(file, sleep, phrase)
+                                if (!allowed()) return@withContext Result.retry()
+                                store.health.commit(row.segmentUuid, result)
+                            } catch (cancel: CancellationException) {
+                                throw cancel
+                            } catch (_: CorruptAudioException) {
+                                if (allowed()) store.health.skipCorrupt(row.segmentUuid)
+                            } catch (_: Exception) {
+                                // Keep transient failures pending independently of ASR.
+                            }
+                        }
+                    }
+                }
+                models.verified(ModelManager.sense)
+                models.verified(ModelManager.tokens)
                 while (allowed()) {
                     val batch = store.pendingAsr()
                     if (batch.isEmpty()) {
+                        if (models.installed(ModelManager.bge) && models.installed(ModelManager.vocab)) {
+                            try {
+                                while (allowed()) {
+                                    val pending = store.vectors.pending()
+                                    if (pending.isEmpty()) break
+                                    val vectors = engine.embed(pending.map { it.text })
+                                    if (!allowed()) return@withContext Result.retry()
+                                    store.vectors.insert(pending, vectors)
+                                }
+                            } catch (cancel: CancellationException) {
+                                throw cancel
+                            } catch (_: Exception) {
+                                // Keep vector indexing isolated so digest and metrics still run.
+                            }
+                        }
+                        val yesterday = java.time.LocalDate.now().minusDays(1).toString()
+                        if (LlmPolicy.eligible(context) && models.installed(ModelManager.qwen) &&
+                            !store.digests.hasDigest(yesterday)
+                        ) {
+                            runCatching {
+                                DailyDigestWorker(context, engine, store.digests).summarizeDay(yesterday)
+                            }
+                        }
                         if (processedMs > 0) {
                             VerificationMetrics.record(
                                 context, "asr_audio_ms", processedMs, "asr_wall_ms" to (VerificationMetrics.now() - start)

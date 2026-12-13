@@ -46,6 +46,7 @@ internal class GuardianControlService : Service() {
             putBoolean("available", Sos.available.value)
             putBoolean("recording", Sos.recording.value)
             putBoolean("review", Sos.review.value)
+            putBoolean("voipActive", com.melonhu.echovault.audio.VoipCaptureReceiver.isVoipActive)
             putStringArray("queue", Sos.queued.value.toTypedArray())
             putBoolean("minimalNotification", RecordingStartPolicy.isMinimalNotificationInDePrefs(applicationContext))
             putBoolean("stealthMode", RecordingStartPolicy.isStealthModeInDePrefs(applicationContext))
@@ -102,6 +103,41 @@ internal class GuardianControlService : Service() {
             val saved = RecordingStartPolicy.setStealthModeInDePrefs(applicationContext, enabled)
             if (saved) Runtime.recordEvent("Stealth", "Mic indicator stealth=$enabled")
             return saved
+        }
+
+        override fun stopAndWipeForDuress(): Boolean = runCatching {
+            RecordingStartPolicy.setGuardianArmedInDePrefs(applicationContext, false)
+            stopService(Intent(applicationContext, EchoKeepAliveService::class.java))
+            runBlocking { runCatching { CaptureControls.shredActive() } }
+            Sos.queued.value = emptyList()
+            Sos.review.value = false
+            com.melonhu.echovault.crypto.HotVaultKeyManager.clearCache()
+            val storage = com.melonhu.echovault.storage.StorageTierManager.create(applicationContext)
+            storage.withPublicationLock {
+                storage.stagingRoot().walkBottomUp().forEach {
+                    if (it.isFile) runCatching { com.melonhu.echovault.storage.RecentAudioShredder.wipe(it) }
+                }
+                val sealingPub = java.io.File(storage.deConfigDir, "sealing.pub")
+                if (sealingPub.isFile) runCatching { com.melonhu.echovault.storage.RecentAudioShredder.wipe(sealingPub) }
+            }
+            true
+        }.getOrDefault(false)
+
+        override fun setVoipHookPackages(packages: Array<String>) {
+            val clean = packages.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+            EchoBridgeProvider.setEnabledVoipPackages(applicationContext, clean)
+        }
+
+        override fun getVoipHookPackages(): Array<String> =
+            EchoBridgeProvider.enabledVoipPackages(applicationContext).sorted().toTypedArray()
+
+        override fun setLiveKwsPhrase(phrase: String) {
+            val prefs = applicationContext.createDeviceProtectedStorageContext().getSharedPreferences("live_kws", 0)
+            prefs.edit().putString("phrase", phrase.trim()).commit()
+        }
+
+        override fun setClassroomMicActive(active: Boolean) {
+            Runtime.arbitrator.updateSignals { it.copy(classroomMicActive = active) }
         }
     }
 

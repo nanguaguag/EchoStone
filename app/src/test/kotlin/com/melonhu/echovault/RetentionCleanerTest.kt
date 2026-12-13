@@ -8,7 +8,6 @@ import com.melonhu.echovault.storage.StorageTierManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -26,7 +25,7 @@ class RetentionCleanerTest {
     private val cutoff = now - Duration.ofDays(30).toMillis()
 
     @Test
-    fun deletesExpiredPayloadsAndRowsButPreservesPinnedRecentAndPendingData() {
+    fun keepsIndexAndUnverifiedAudioEvenAfterExpiry() {
         val root = temp.newFolder("vault")
         val store = InMemorySegmentStore()
         val expired = record("2026-10-01/expired.opus", cutoff - 1)
@@ -45,16 +44,19 @@ class RetentionCleanerTest {
 
         RetentionCleaner(root, store, StorageTierManager(temp.root, { root }, { true })) { now }.prune()
 
-        assertNull(store.findById(ids.getValue(expired)))
+        assertTrue(File(root, expired.relativePath).exists())
+        store.verified.addAll(records.map { it.segmentUuid })
+        RetentionCleaner(root, store, StorageTierManager(temp.root, { root }, { true })) { now }.prune()
+        assertNotNull(store.findById(ids.getValue(expired)))
         assertFalse(File(root, "2026-10-01").exists())
-        assertFalse(orphan.exists())
-        assertFalse(orphan.parentFile?.exists() ?: true)
+        assertTrue(orphan.exists())
+        assertTrue(orphan.parentFile?.exists() ?: true)
         assertTrue(pendingFile.exists())
         for (record in listOf(pin, frozen, recent)) {
             assertNotNull(store.findById(ids.getValue(record)))
             assertTrue(File(root, record.relativePath).exists())
         }
-        assertEquals(3L, store.countByTier(StorageTier.CE_HOT_VAULT))
+        assertEquals(4L, store.countByTier(StorageTier.CE_HOT_VAULT))
     }
 
     @Test
@@ -66,6 +68,7 @@ class RetentionCleanerTest {
         val payload = file(root, expired.relativePath, expired.startEpochMs)
         val cleaner = RetentionCleaner(root, store, StorageTierManager(temp.root, { root }, { true })) { now }
 
+        store.verified.add(expired.segmentUuid)
         store.rejectAfterPayloadPrepare = true
         assertThrows(IOException::class.java, cleaner::prune)
         assertFalse(payload.exists())

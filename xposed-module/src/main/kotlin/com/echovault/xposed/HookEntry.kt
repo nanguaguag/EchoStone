@@ -10,7 +10,7 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage.LoadPackageParam
  */
 class HookEntry : IXposedHookLoadPackage {
 
-    override fun handleLoadPackage(lpparam: LoadPackageParam) {
+    override fun handleLoadPackage(lpparam: LoadPackageParam) = guardCallback {
         when (lpparam.packageName) {
             SYSTEM_SERVER_PKG -> SystemServerHook.init(lpparam)
             SYSTEM_UI_PKG -> SystemUiPrivacyHook.init(lpparam)
@@ -24,7 +24,9 @@ class HookEntry : IXposedHookLoadPackage {
         private val VOIP_TARGET_PACKAGES = setOf(
             "com.tencent.mm",
             "com.tencent.mobileqq",
-            "org.telegram.messenger"
+            "org.telegram.messenger",
+            "org.telegram.messenger.web",
+            "com.whatsapp"
         )
 
         internal fun log(message: String) {

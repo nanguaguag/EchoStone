@@ -12,7 +12,8 @@ internal interface SegmentStore : AutoCloseable {
     fun setFlags(id: Long, flags: Int): Boolean
     fun findById(id: Long): SegmentRecord?
     fun pathsInTier(tier: StorageTier): Set<String>
-    fun deleteIfExpired(id: Long, cutoffMs: Long, preparePayload: () -> Unit): Boolean
+    fun isEvicted(uuid: String): Boolean
+    fun evictIfVerified(id: Long, cutoffMs: Long, preparePayload: () -> Unit): Boolean
 
     override fun close() = Unit
 }

@@ -8,20 +8,33 @@ import androidx.lifecycle.viewModelScope
 import com.melonhu.echovault.core.ai.ModelAsset
 import com.melonhu.echovault.core.ai.ModelManager
 import com.melonhu.echovault.playback.EncryptedOpusPlayer
+import com.melonhu.echovault.playback.ColdPlayback
+import com.melonhu.echovault.core.sync.ColdConfig
+import com.melonhu.echovault.core.sync.ColdRemote
+import com.melonhu.echovault.crypto.ColdKeyCustody
 import com.melonhu.echovault.storage.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import java.io.File
 
 internal data class SearchFilters(
-    val term: String = "", val source: String? = null, val emotion: String? = null, val anchor: String? = null
-)
+    val term: String = "", val source: String? = null, val emotion: String? = null, val anchor: String? = null,
+    val speaker: String? = null, val cell: String? = null, val hybrid: Boolean = true,
+    val inspirationOnly: Boolean = false
+) {
+    val related get() = term.isNotBlank() && hybrid && this == SearchFilters(term = term)
+}
 
 internal data class TimelineState(
     val filters: SearchFilters = SearchFilters(),
     val hits: List<Triple<SegmentRecord, String, Long>> = emptyList(),
+    val conflicts: Set<String> = emptySet(),
+    val speakers: List<String> = emptyList(),
+    val cells: List<String> = emptyList(),
+    val refreshing: Boolean = false,
     val anchors: List<String> = emptyList(),
     val selected: SegmentRecord? = null,
+    val selectedNeedsColdUnlock: Boolean = false,
     val turns: List<Utterance> = emptyList(),
     val playing: Boolean = false,
     val positionMs: Long = 0,
@@ -31,7 +44,9 @@ internal data class TimelineState(
     fun withFlags(id: Long, flags: Int) =
         if (selected?.id == id) copy(selected = selected.copy(flags = flags)) else this
 
-    fun clearedSelection() = copy(selected = null, turns = emptyList(), positionMs = 0, playing = false)
+    fun clearedSelection() = copy(
+        selected = null, selectedNeedsColdUnlock = false, turns = emptyList(), positionMs = 0, playing = false
+    )
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -54,34 +69,75 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
 
     fun filters(value: SearchFilters) = mutable.update { it.copy(filters = value) }
 
-    private fun load(filter: SearchFilters) {
+    private suspend fun load(filter: SearchFilters) {
         try {
             val start = VerificationMetrics.now()
             val term = filter.term.trim()
-            val results = store.timeline(term, filter.source, filter.emotion, filter.anchor)
+            val lexical = store.timeline(
+                term, filter.source, filter.emotion, filter.anchor, filter.speaker, filter.cell, filter.inspirationOnly
+            )
+            val results = if (filter.related) {
+                val models = ModelManager(storage)
+                val query = if (models.installed(ModelManager.bge) && models.installed(ModelManager.vocab)) {
+                    runCatching {
+                        com.melonhu.echovault.core.ai.SenseVoiceAsrEngine(app, storage).embedQuery(term)
+                    }.getOrNull()
+                } else null
+                currentCoroutineContext().ensureActive()
+                runCatching { store.related(lexical, query) }.getOrDefault(lexical)
+            } else lexical
             val elapsed = VerificationMetrics.now() - start
             if (term.codePointCount(0, term.length) >= 3) {
                 VerificationMetrics.record(app, "search_ms", elapsed)
             }
             val anchors = store.anchors()
-            mutable.update { if (it.filters == filter) it.copy(hits = results, anchors = anchors) else it }
+            val speakers = store.facets(true)
+            val cells = store.facets(false)
+            val conflicts = store.conflictUuids()
+            mutable.update {
+                if (it.filters == filter) {
+                    val clearedStatus = if (it.status == "暂时无法读取加密索引") "" else it.status
+                    it.copy(
+                        hits = results, conflicts = conflicts, anchors = anchors,
+                        speakers = speakers, cells = cells, status = clearedStatus
+                    )
+                } else it
+            }
+        } catch (cancel: CancellationException) {
+            throw cancel
         } catch (_: Exception) {
             mutable.update { it.copy(status = "暂时无法读取加密索引") }
         }
     }
 
     fun refresh() {
-        viewModelScope.launch(Dispatchers.IO) { load(state.value.filters) }
+        viewModelScope.launch(Dispatchers.IO) {
+            mutable.update { it.copy(refreshing = true) }
+            try { load(state.value.filters) } finally { mutable.update { it.copy(refreshing = false) } }
+        }
+    }
+
+    fun jump(uuid: String, offset: Long) {
+        viewModelScope.launch {
+            val row = withContext(Dispatchers.IO) { runCatching { store.byUuid(uuid) }.getOrNull() }
+            if (row != null) open(row, offset)
+            else mutable.update { it.copy(status = "来源已不可用") }
+        }
     }
 
     fun open(row: SegmentRecord, offset: Long) {
         detail?.cancel()
         pause()
-        mutable.update { it.copy(selected = row, positionMs = offset, turns = emptyList(), status = "") }
+        mutable.update {
+            it.copy(selected = row, selectedNeedsColdUnlock = false, positionMs = offset, turns = emptyList(), status = "")
+        }
         detail = viewModelScope.launch(Dispatchers.IO) {
             val turns = runCatching { store.transcripts.utterancesForSegment(row.segmentUuid) }.getOrDefault(emptyList())
+            val needsCold = !File(storage.ceAudioRoot(), row.relativePath).exists() && row.coldArchiveKey != null
             ensureActive()
-            mutable.update { if (it.selected?.id == row.id) it.copy(turns = turns) else it }
+            mutable.update {
+                if (it.selected?.id == row.id) it.copy(turns = turns, selectedNeedsColdUnlock = needsCold) else it
+            }
         }
         seekTo(offset)
     }
@@ -98,15 +154,38 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
         refresh()
     }
 
-    fun seekTo(offset: Long) {
+    fun recoverAndPlay(words: List<String>, password: String) = seekTo(state.value.positionMs) {
+        ColdKeyCustody(storage, app).recover(words, password) { it.copyOf() }
+    }
+
+    fun biometricPlay(cipher: javax.crypto.Cipher) = seekTo(state.value.positionMs) {
+        ColdKeyCustody(storage, app).unlock(cipher) { it.copyOf() }
+    }
+
+    fun seekTo(offset: Long) = seekTo(offset, null)
+
+    private fun seekTo(offset: Long, recover: (() -> ByteArray)?) {
         val row = state.value.selected ?: return
         pause()
         val start = offset.coerceIn(0, row.durationMs)
         mutable.update { it.copy(positionMs = start, playing = true, status = "") }
         playback = viewModelScope.launch(Dispatchers.IO) {
+            var secret: ByteArray? = null
             audioLock.lock()
             try {
-                EncryptedOpusPlayer.play(storage, row, start) { ms ->
+                val current = checkNotNull(store.findById(row.id))
+                val remote = !File(storage.ceAudioRoot(), current.relativePath).exists() &&
+                    current.coldArchiveKey != null
+                if (remote && recover == null) {
+                    mutable.update { it.copy(playing = false, status = "请先解锁冷归档") }
+                    return@launch
+                }
+                if (remote) secret = requireNotNull(recover).invoke()
+                val cold = secret?.let {
+                    val config = checkNotNull(ColdConfig(storage).load())
+                    ColdPlayback(store, ColdRemote(config) { ensureActive() }, it)
+                }
+                EncryptedOpusPlayer.play(storage, current, start, cold) { ms ->
                     if (isActive) mutable.update { it.copy(positionMs = ms.coerceAtMost(row.durationMs)) }
                 }
                 ensureActive()
@@ -116,8 +195,20 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
             } catch (_: Exception) {
                 if (isActive) mutable.update { it.copy(playing = false, status = "无法解密或播放此片段") }
             } finally {
+                secret?.fill(0)
                 audioLock.unlock()
             }
+        }
+    }
+
+    fun enroll(label: String, self: Boolean) {
+        val row = state.value.selected ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            val success = runCatching {
+                require(row.flags and SegmentRecord.FLAG_PINNED != 0 && row.durationMs >= 1000)
+                store.speakers.queue(row.segmentUuid, label.trim(), self)
+            }.isSuccess
+            mutable.update { it.copy(status = if (success) "已加入夜间声纹登记队列" else "无法登记此片段") }
         }
     }
 
@@ -144,6 +235,17 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
         }
     }
 
+    fun keyword(phrase: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val clean = phrase.trim()
+            val ok = app.getSharedPreferences("kws", 0).edit().putString("phrase", clean).commit()
+            runCatching {
+                com.melonhu.echovault.ipc.GuardianControlClient(app).call { it.setLiveKwsPhrase(clean) }
+            }
+            mutable.update { it.copy(status = if (ok) "灵感关键词已更新" else "无法保存设置") }
+        }
+    }
+
     fun models(asset: ModelAsset? = null, uri: Uri? = null, delete: Boolean = false) {
         viewModelScope.launch(Dispatchers.IO) {
             mutable.update { it.copy(status = "正在校验本地模型…") }
@@ -160,6 +262,13 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
                 mutable.update { it.copy(status = "操作失败，请检查文件版本、完整性和可用空间") }
             }
         }
+    }
+
+    fun closeStoreForDuress() {
+        playback?.cancel()
+        detail?.cancel()
+        runCatching { store.close() }
+        mutable.value = TimelineState()
     }
 
     override fun onCleared() {

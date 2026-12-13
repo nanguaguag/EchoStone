@@ -140,3 +140,33 @@ Supersedes the process-priority and self-microphone-indicator restrictions in AD
    status-bar microphone dot via `system_server` / `com.android.systemui` hooks when explicitly
    enabled, without suppressing any third-party app's privacy indicators. Android emergency
    calls, alarms, and visible user-confirmed SOS review remain untouched.
+
+## ADR-020 — V3-01 local archive and recovery
+
+Use a versioned EVCOLD01 container with independent ChaCha20-Poly1305 blocks and ephemeral
+X25519. The companion Node reader supplies interoperability. Standard age readers cannot
+open this container. Bouncy Castle lightweight primitives run without registering a provider.
+The catalog pins the Maven Central jar and preBuild verifies its SHA-256.
+
+Keep only the recipient in CE by default. Explicit escrow uses per-operation authenticated
+hardware Android Keystore AES-GCM. Recovery words remain essential if the hardware key is
+invalidated. This format reveals the recipient, record UUIDs, lengths and order. Anyone
+with the recipient can construct a fresh archive. Trust the local SQLCipher manifest for
+object identity. Independent recovery requires a trusted copy of the archive digest.
+
+## ADR-021 — V3-08 vector retrieval
+
+Use the sqlite-vec cosine kernel in a separate JNI library. Keep a flat index of fixed-size
+vectors in SQLCipher to retain foreign keys and avoid runtime extension loading in Android.
+Lookup cost is linear. Measure cursor and JNI costs on device before scaling the corpus.
+Reuse the installed ONNX runtime in :ai with matching headers. Fetch pinned source and
+headers via scripts/prepare_search.py, never bundle model weights.
+
+## ADR-022 — V3-09 bounded local generation
+
+Build CPU-only llama.cpp b4514 from the SHA-256 pinned source archive in the version
+catalog. Only :ai loads the JNI entry point, with a verified external Qwen2.5-3B-Instruct
+Q4_K_M GGUF. In addition to the existing batch gates require device idle, total physical
+memory >= 7,500,000,000 bytes and no low-memory signal. This intersection can prevent
+runs on devices that never idle on a charger. No automatic relaxation. Abort the isolated
+worker on power disconnect, screen on or memory pressure. Do not execute model output.

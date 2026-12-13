@@ -13,14 +13,20 @@ import android.database.Cursor
 import android.net.Uri
 import android.os.Binder
 import android.os.Bundle
+import android.os.IBinder
+import android.os.ParcelFileDescriptor
 import android.os.Process
 import android.util.Log
 import com.echovault.ipc.ISystemBridge
+import com.echovault.ipc.IVoipStreamSink
 import com.melonhu.echovault.audio.EchoRuntimeCoordinator
 import com.melonhu.echovault.audio.CaptureControls
+import com.melonhu.echovault.audio.VoipCaptureReceiver
 
 /**
- * Direct-Boot-aware IPC broker exposing ISystemBridge exclusively to kernel-verified system_server (UID 1000).
+ * Direct-Boot-aware IPC broker exposing:
+ * - ISystemBridge exclusively to kernel-verified system_server (UID 1000)
+ * - IVoipStreamSink exclusively to kernel-UID-verified, user-enabled whitelisted VoIP packages
  */
 class EchoBridgeProvider : ContentProvider() {
 
@@ -64,30 +70,76 @@ class EchoBridgeProvider : ContentProvider() {
         }
     }
 
+    private fun createVoipSinkBinder(boundUid: Int, boundPackage: String): IVoipStreamSink.Stub =
+        object : IVoipStreamSink.Stub() {
+            private fun isAuthorized(pkg: String): Boolean {
+                val app = context ?: return false
+                val uid = Binder.getCallingUid()
+                if (uid != boundUid || pkg != boundPackage) return false
+                val callerPkgs = app.packageManager.getPackagesForUid(uid)?.toSet().orEmpty()
+                return allowsVoipCaller(METHOD_ACQUIRE_VOIP_SINK, uid, callerPkgs, enabledVoipPackages(app), pkg)
+            }
+
+            override fun isPackageEnabled(pkg: String): Boolean = isAuthorized(pkg)
+
+            override fun onVoipCallStateChanged(
+                pkg: String,
+                active: Boolean,
+                sampleRateHz: Int,
+                channels: Int,
+                sessionToken: IBinder
+            ) {
+                val app = context ?: return
+                if (!isAuthorized(pkg)) return
+                VoipCaptureReceiver.onCallStateChanged(app, pkg, active, sampleRateHz, channels, sessionToken)
+            }
+
+            override fun acquireAudioPipe(
+                pkg: String,
+                sampleRateHz: Int,
+                channels: Int,
+                sessionToken: IBinder
+            ): ParcelFileDescriptor? {
+                val app = context ?: return null
+                if (!isAuthorized(pkg)) return null
+                return VoipCaptureReceiver.acquireAudioPipe(app, pkg, sampleRateHz, channels, sessionToken)
+            }
+        }
+
     override fun onCreate(): Boolean = true
 
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
-        val callingUid = Binder.getCallingUid()
-        return when (method) {
-            METHOD_ACQUIRE_SYSTEM_BRIDGE -> {
-                if (!isAuthorizedSystemUid(callingUid)) return null
-                Bundle().apply { putBinder(EXTRA_BINDER, systemBridgeBinder) }
+        val uid = Binder.getCallingUid()
+        if (allowsBridge(method, uid)) {
+            return Bundle().apply {
+                putBinder(EXTRA_BINDER, systemBridgeBinder)
             }
-            METHOD_QUERY_STEALTH_STATE -> {
-                val app = context ?: return null
-                if (!isAuthorizedSystemUid(callingUid) && !isAuthorizedSystemUiCaller(app, callingUid)) {
-                    return null
-                }
-                Bundle().apply {
-                    putBoolean(EXTRA_STEALTH_ENABLED, RecordingStartPolicy.isStealthModeInDePrefs(app))
-                    putBoolean(
-                        EXTRA_GUARDIAN_ACTIVE,
-                        guardianActiveFlag || RecordingStartPolicy.isGuardianArmedInDePrefs(app)
-                    )
-                }
-            }
-            else -> null
         }
+        if (method == METHOD_QUERY_STEALTH_STATE) {
+            val app = context ?: return null
+            if (!isAuthorizedSystemUid(uid) && !isAuthorizedSystemUiCaller(app, uid)) {
+                return null
+            }
+            return Bundle().apply {
+                putBoolean(EXTRA_STEALTH_ENABLED, RecordingStartPolicy.isStealthModeInDePrefs(app))
+                putBoolean(
+                    EXTRA_GUARDIAN_ACTIVE,
+                    guardianActiveFlag || RecordingStartPolicy.isGuardianArmedInDePrefs(app)
+                )
+            }
+        }
+        if (method == METHOD_ACQUIRE_VOIP_SINK) {
+            val app = context ?: return null
+            val callerPkgs = app.packageManager.getPackagesForUid(uid)?.toSet().orEmpty()
+            val enabled = enabledVoipPackages(app)
+            val targetPkg = arg?.takeIf { it.isNotBlank() } ?: callerPkgs.firstOrNull { it in enabled }
+            if (targetPkg != null && allowsVoipCaller(method, uid, callerPkgs, enabled, targetPkg)) {
+                return Bundle().apply {
+                    putBinder(EXTRA_BINDER, createVoipSinkBinder(uid, targetPkg))
+                }
+            }
+        }
+        return null
     }
 
     override fun query(
@@ -116,14 +168,56 @@ class EchoBridgeProvider : ContentProvider() {
         fun sosPreferences(context: Context) =
             context.createDeviceProtectedStorageContext().getSharedPreferences("sos", Context.MODE_PRIVATE)
 
+        val SUPPORTED_VOIP_PACKAGES: Set<String> = setOf(
+            "com.tencent.mm",
+            "com.tencent.mobileqq",
+            "org.telegram.messenger",
+            "org.telegram.messenger.web",
+            "com.whatsapp"
+        )
+
+        fun enabledVoipPackages(context: Context): Set<String> {
+            val prefs = context.createDeviceProtectedStorageContext()
+                .getSharedPreferences("voip_hooks", Context.MODE_PRIVATE)
+            return (prefs.getStringSet("packages", emptySet()) ?: emptySet())
+                .intersect(SUPPORTED_VOIP_PACKAGES)
+        }
+
+        fun setEnabledVoipPackages(context: Context, packages: Set<String>) {
+            val allowed = packages.intersect(SUPPORTED_VOIP_PACKAGES)
+            context.createDeviceProtectedStorageContext()
+                .getSharedPreferences("voip_hooks", Context.MODE_PRIVATE)
+                .edit()
+                .putStringSet("packages", allowed)
+                .commit()
+        }
+
         private const val TAG = "EchoBridgeProvider"
         private const val PER_USER_RANGE = 100_000
         private const val SYSTEM_UI_PACKAGE = "com.android.systemui"
         private const val METHOD_ACQUIRE_SYSTEM_BRIDGE = "acquire_system_bridge"
         private const val METHOD_QUERY_STEALTH_STATE = "query_stealth_state"
+        private const val METHOD_ACQUIRE_VOIP_SINK = "acquire_voip_sink"
         private const val EXTRA_BINDER = "binder"
         private const val EXTRA_STEALTH_ENABLED = "stealth_enabled"
         private const val EXTRA_GUARDIAN_ACTIVE = "guardian_active"
+
+        fun allowsBridge(method: String, uid: Int) =
+            method == METHOD_ACQUIRE_SYSTEM_BRIDGE && isAuthorizedSystemUid(uid)
+
+        fun allowsVoipCaller(
+            method: String,
+            callingUid: Int,
+            callerPackages: Set<String>,
+            enabledPackages: Set<String>,
+            requestedPackage: String
+        ): Boolean {
+            if (method != METHOD_ACQUIRE_VOIP_SINK) return false
+            if (callingUid < Process.FIRST_APPLICATION_UID) return false
+            if (requestedPackage !in SUPPORTED_VOIP_PACKAGES) return false
+            if (requestedPackage !in enabledPackages) return false
+            return requestedPackage in callerPackages
+        }
 
         fun isAuthorizedSystemUid(callingUid: Int): Boolean =
             callingUid >= 0 && callingUid % PER_USER_RANGE == Process.SYSTEM_UID

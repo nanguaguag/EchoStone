@@ -42,11 +42,12 @@ internal class SenseVoiceAsrEngine(
             val relative = file.relativeTo(root).invariantSeparatorsPath
             SqlcipherSegmentStore(context, storage).use { store ->
                 val uuid = store.uuidForPath(relative) ?: throw IOException("Missing segment")
-                val results = JSONArray(infer(file))
+                val known = context.getSharedPreferences("speaker", 0).getBoolean("knownOnly", false)
+                val results = JSONArray(infer(file, store.speakers.options(known)))
                 val rows = List(results.length()) { i ->
                     val row = results.getJSONObject(i)
                     Utterance(uuid, i, row.getLong("start"), row.getLong("end"), row.getString("text"),
-                        emotion = row.getString("emotion"), events = row.getString("events"))
+                        speaker = row.getString("speaker"), emotion = row.getString("emotion"), events = row.getString("events"))
                 }
                 currentCoroutineContext().ensureActive()
                 check(AiBatchPolicy.eligible(context))
@@ -64,7 +65,43 @@ internal class SenseVoiceAsrEngine(
         }
     }
 
-    private suspend fun infer(file: File): String = coroutineScope {
+    suspend fun enroll(file: File): FloatArray {
+        check(AiBatchPolicy.eligible(context))
+        val root = storage.ceAudioRoot().canonicalFile
+        require(file.canonicalFile.parentFile?.parentFile == root && file.name.endsWith(".opus.enc"))
+        val values = JSONArray(infer(file, android.os.Bundle().apply { putBoolean("enroll", true) }))
+        require(values.length() in 1..1024)
+        return FloatArray(values.length()) { values.getDouble(it).toFloat() }
+    }
+
+    suspend fun health(file: File, sleep: Boolean, phrase: String): JSONArray {
+        check(AiBatchPolicy.eligible(context))
+        require(file.canonicalFile.parentFile?.parentFile == storage.ceAudioRoot().canonicalFile)
+        val options = android.os.Bundle().apply {
+            putBoolean("health", true)
+            putBoolean("sleep", sleep)
+            putString("phrase", phrase)
+        }
+        return JSONArray(infer(file, options))
+    }
+
+    suspend fun embed(texts: List<String>): FloatArray = withContext(Dispatchers.IO) {
+        check(AiBatchPolicy.eligible(context))
+        bound { remote ->
+            val request = async(Dispatchers.IO) { remote.embed(texts.map { it.take(2048) }.toTypedArray()) }
+            try {
+                while (!request.isCompleted) {
+                    delay(250)
+                    check(AiBatchPolicy.eligible(context))
+                }
+                request.await().also { check(it.size == texts.size * 512 && AiBatchPolicy.eligible(context)) }
+            } finally {
+                if (!request.isCompleted) runCatching { remote.cancelBatch() }
+            }
+        }
+    }
+
+    internal suspend fun <T> bound(call: suspend (IAiInference) -> T): T {
         val connected = CompletableDeferred<IAiInference>()
         val connection = object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName, service: IBinder) {
@@ -77,7 +114,22 @@ internal class SenseVoiceAsrEngine(
         val intent = Intent(context, AiInferenceService::class.java)
         check(context.bindService(intent, connection, Context.BIND_AUTO_CREATE))
         try {
-            val remote = withTimeout(15000) { connected.await() }
+            return call(withTimeout(15000) { connected.await() })
+        } finally {
+            context.unbindService(connection)
+        }
+    }
+
+    suspend fun embedQuery(text: String): FloatArray = withContext(Dispatchers.IO) {
+        val trimmed = text.trim().take(256)
+        require(trimmed.isNotEmpty())
+        bound { remote ->
+            remote.embedQuery(trimmed).also { check(it.size == 512) }
+        }
+    }
+
+    private suspend fun infer(file: File, options: android.os.Bundle): String = bound { remote ->
+        coroutineScope {
             val (read, write) = ParcelFileDescriptor.createReliablePipe()
             val writer = async(Dispatchers.IO) {
                 ParcelFileDescriptor.AutoCloseOutputStream(write).use { output ->
@@ -91,7 +143,7 @@ internal class SenseVoiceAsrEngine(
                     }
                 }
             }
-            val request = async(Dispatchers.IO) { read.use { remote.transcribe(it) } }
+            val request = async(Dispatchers.IO) { read.use { remote.transcribe(it, options) } }
             val result = try {
                 while (!request.isCompleted) {
                     delay(250)
@@ -101,12 +153,20 @@ internal class SenseVoiceAsrEngine(
             } finally {
                 if (!request.isCompleted) runCatching { remote.cancelBatch() }
             }
+            if (result == "corrupt") {
+                writer.cancel()
+                val writerError = runCatching { writer.await() }.exceptionOrNull()
+                if (writerError is AEADBadTagException) throw writerError
+                throw CorruptAudioException()
+            }
+            if (result.isNullOrEmpty()) {
+                writer.cancel()
+                val writerError = runCatching { writer.await() }.exceptionOrNull()
+                if (writerError is AEADBadTagException) throw writerError
+                throw IOException("No inference response")
+            }
             writer.await()
-            if (result == "corrupt") throw CorruptAudioException()
-            if (result.isNullOrEmpty()) throw IOException("No inference response")
             result
-        } finally {
-            context.unbindService(connection)
         }
     }
 }

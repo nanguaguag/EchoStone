@@ -1,6 +1,6 @@
 id=echovault
 name=EchoVault Privileged Core
-version=v0.1.0-v1
-versionCode=1
+version=v0.3.0-v3
+versionCode=3
 author=melonhu
-description=Mounts EchoVault as /system/priv-app with CAPTURE_AUDIO_OUTPUT and CONTROL_INCALL_EXPERIENCE for cellular VOICE_CALL recording and Direct Boot support (Magisk/KernelSU/APatch).
+description=Mounts EchoVault (V1+V2+V3) as /system/priv-app with CAPTURE_AUDIO_OUTPUT, CAPTURE_AUDIO_HOTWORD, CONTROL_INCALL_EXPERIENCE, and START_FOREGROUND_SERVICES_FROM_BACKGROUND for Direct Boot, :guardian auto-start, and cellular VOICE_CALL recording (Magisk/KernelSU/APatch).

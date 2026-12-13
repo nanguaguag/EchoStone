@@ -1,0 +1,135 @@
+package com.melonhu.echovault.audio
+
+import com.k2fsa.sherpa.onnx.KeywordSpotter
+import com.k2fsa.sherpa.onnx.KeywordSpotterConfig
+import com.k2fsa.sherpa.onnx.OnlineStream
+import com.melonhu.echovault.core.ai.ModelManager
+import com.melonhu.echovault.storage.SegmentRecord
+import com.melonhu.echovault.storage.StorageTier
+import com.melonhu.echovault.storage.StorageTierManager
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+internal interface LiveKwsBackend : AutoCloseable {
+    fun acceptSamples(samples: FloatArray, count: Int): String?
+    fun resetStream()
+}
+
+/**
+ * Sherpa-ONNX offline KWS backend running strictly on already-captured 16 kHz mono PCM bursts.
+ * Never opens a second AudioRecord stream.
+ */
+internal class SherpaLiveKwsBackend(
+    private val spotter: KeywordSpotter,
+    private val stream: OnlineStream
+) : LiveKwsBackend {
+    override fun acceptSamples(samples: FloatArray, count: Int): String? {
+        if (count <= 0) return null
+        val chunk = if (count == samples.size) samples else samples.copyOf(count)
+        stream.acceptWaveform(chunk, 16000)
+        var matched: String? = null
+        while (spotter.isReady(stream)) {
+            spotter.decode(stream)
+            val keyword = spotter.getResult(stream).keyword
+            if (keyword.isNotEmpty()) {
+                matched = keyword
+                spotter.reset(stream)
+            }
+        }
+        return matched
+    }
+
+    override fun resetStream() {
+        spotter.reset(stream)
+    }
+
+    override fun close() {
+        runCatching { stream.release() }
+        runCatching { spotter.release() }
+    }
+
+    companion object {
+        fun tryOpen(storage: StorageTierManager, customKeywords: String = ""): SherpaLiveKwsBackend? {
+            if (storage.currentTier() != StorageTier.CE_HOT_VAULT) return null
+            return runCatching {
+                val models = ModelManager(storage)
+                val spotter = KeywordSpotter(null, KeywordSpotterConfig().apply {
+                    modelConfig.transducer.encoder = models.verified(ModelManager.encoder).path
+                    modelConfig.transducer.decoder = models.verified(ModelManager.decoder).path
+                    modelConfig.transducer.joiner = models.verified(ModelManager.joiner).path
+                    modelConfig.tokens = models.verified(ModelManager.kwsTokens).path
+                    modelConfig.debug = false
+                    modelConfig.numThreads = 1
+                    keywordsFile = models.verified(ModelManager.keywords).path
+                })
+                val stream = spotter.createStream(customKeywords)
+                SherpaLiveKwsBackend(spotter, stream)
+            }.getOrNull()
+        }
+    }
+}
+
+/**
+ * Opt-in offline KWS trigger detector for hands-free inspiration bookmarking (FLAG_INSPIRATION).
+ * Uses a pre-allocated float scratch buffer to avoid hot-path allocations when fed PCM16 bursts.
+ */
+internal class KwsTriggerDetector(
+    private val phrase: String,
+    private val backend: LiveKwsBackend? = null,
+    maxBurstSamples: Int = 16000
+) : AutoCloseable {
+    private val scratch = FloatArray(maxBurstSamples)
+
+    @Volatile
+    var flags: Int = 0
+        private set
+
+    fun observe(word: String) {
+        val cleanPhrase = phrase.trim()
+        val cleanWord = word.trim()
+        if (cleanPhrase.isNotEmpty() && (cleanWord == cleanPhrase || cleanWord.contains(cleanPhrase))) {
+            flags = SegmentRecord.FLAG_INSPIRATION or SegmentRecord.FLAG_PINNED
+        }
+    }
+
+    /** Zero-allocation PCM16 little-endian ingestion on the capture owner thread. */
+    fun feedPcm16(buffer: ByteBuffer, byteLength: Int): Boolean {
+        val engine = backend ?: return false
+        if (phrase.isBlank() || byteLength < 2) return false
+        val totalSamples = byteLength / 2
+        val view = buffer.duplicate().order(ByteOrder.LITTLE_ENDIAN)
+        view.position(0)
+        var remaining = totalSamples
+        var triggered = false
+        while (remaining > 0) {
+            val chunk = minOf(remaining, scratch.size)
+            for (i in 0 until chunk) {
+                scratch[i] = view.short.toFloat() / 32768.0f
+            }
+            val detected = engine.acceptSamples(scratch, chunk)
+            if (detected != null) {
+                observe(detected)
+                if (flags != 0) triggered = true
+            }
+            remaining -= chunk
+        }
+        return triggered
+    }
+
+    fun consumeFlags(): Int {
+        val current = flags
+        flags = 0
+        return current
+    }
+
+    fun reset() {
+        flags = 0
+        scratch.fill(0f)
+        runCatching { backend?.resetStream() }
+    }
+
+    override fun close() {
+        reset()
+        runCatching { backend?.close() }
+    }
+}

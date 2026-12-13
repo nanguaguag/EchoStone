@@ -1,6 +1,7 @@
 package com.melonhu.echovault.storage
 
 import android.content.ContentValues
+import com.melonhu.echovault.crypto.ColdArchiveFormat
 import android.content.Context
 import android.database.DatabaseUtils
 import android.database.Cursor
@@ -15,6 +16,52 @@ import java.nio.file.Files
 internal class SqlcipherSegmentStore(context: Context, private val storage: StorageTierManager) : SegmentStore {
     private val connection = lazy { open(context.applicationContext) }
     val transcripts by lazy { TranscriptStore(::readable) }
+    val vectors by lazy { VectorSearchStore(::readable) }
+    val digests by lazy { DigestStore(::readable) }
+
+    fun soundMap(cell: String, fromMs: Long, untilMs: Long) = query(
+        "cell_id=? AND start_epoch_ms>=? AND start_epoch_ms<? AND (flags & 4)=0",
+        arrayOf(cell, fromMs.toString(), untilMs.toString()), "start_epoch_ms DESC", "100"
+    )
+
+    fun related(
+        lexical: List<Triple<SegmentRecord, String, Long>>, embedding: FloatArray?
+    ): List<Triple<SegmentRecord, String, Long>> {
+        val seed = embedding ?: lexical.firstOrNull()?.let { hit ->
+            readable().rawQuery(
+                "SELECT embedding FROM utterance_vec JOIN transcript_segments t ON t.id=utterance_id " +
+                    "WHERE segment_uuid=? AND start_offset_ms=? LIMIT 1",
+                arrayOf(hit.first.segmentUuid, hit.third.toString())
+            ).use { cursor ->
+                if (!cursor.moveToFirst()) null else FloatArray(512).also {
+                    java.nio.ByteBuffer.wrap(cursor.getBlob(0)).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                        .asFloatBuffer().get(it)
+                }
+            }
+        } ?: return lexical
+        val ranked = vectors.nearest(seed)
+        if (ranked.isEmpty()) return lexical
+        val sql = "SELECT a.*,t.id AS utterance_id,t.text,t.start_offset_ms FROM transcript_segments t " +
+            "JOIN audio_segments a USING(segment_uuid) WHERE a.storage_tier='CE_HOT' AND (a.flags & 4)=0 " +
+            "AND t.id IN (" + ranked.joinToString(",") { "?" } + ")"
+        val hits = readable().rawQuery(sql, ranked.map(Long::toString).toTypedArray()).use { c ->
+            buildMap {
+                while (c.moveToNext()) put(c.getLong(c.getColumnIndexOrThrow("utterance_id")),
+                    Triple(c.toRecord(), c.getString(c.getColumnIndexOrThrow("text")),
+                        c.getLong(c.getColumnIndexOrThrow("start_offset_ms"))))
+            }
+        }
+        return HybridSearchEngine.fuse(lexical, ranked.mapNotNull(hits::get))
+    }
+
+    val health by lazy { HealthTelemetryStore(::readable) }
+    fun pendingHealth() = query(
+        "storage_tier='CE_HOT' AND (flags & 5)=0 AND segment_uuid NOT IN (SELECT segment_uuid FROM health_events) " +
+            "AND segment_uuid NOT IN (SELECT segment_uuid FROM cold_entries WHERE evicted=1)",
+        null, "start_epoch_ms DESC", "32"
+    )
+
+    val speakers by lazy { SpeakerProfileStore(::readable) }
 
     private fun readable(): SQLiteDatabase {
         storage.requireCeAvailable()
@@ -51,7 +98,8 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
             arrayOf(startInclusiveMs.toString(), endExclusiveMs.toString()), "start_epoch_ms ASC, id ASC")
 
     override fun queryExpired(beforeMs: Long): List<SegmentRecord> = query(
-        EXPIRED_FILTER, expiryArgs(beforeMs),
+        "$EXPIRED_FILTER AND segment_uuid NOT IN (SELECT segment_uuid FROM cold_entries WHERE evicted=1)",
+        expiryArgs(beforeMs),
         "start_epoch_ms ASC, id ASC"
     )
 
@@ -64,21 +112,157 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
         buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) }
     }
 
-    override fun deleteIfExpired(id: Long, cutoffMs: Long, preparePayload: () -> Unit): Boolean {
+    data class Evidence(val audio: ByteArray, val imprint: ByteArray, val request: ByteArray?, val response: ByteArray?)
+
+    fun evidence(uuid: String): Evidence = readable().rawQuery(
+        "SELECT audio_digest,imprint,request,response FROM evidence_proofs WHERE segment_uuid=?", arrayOf(uuid)
+    ).use {
+        check(it.moveToFirst())
+        Evidence(it.getBlob(0), it.getBlob(1), if (it.isNull(2)) null else it.getBlob(2),
+            if (it.isNull(3)) null else it.getBlob(3))
+    }
+
+    fun saveEvidence(uuid: String, sealed: String, audio: ByteArray, request: ByteArray? = null) {
+        val db = writable()
+        db.beginTransaction()
+        try {
+            val raw = sealed.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+            val imprint = com.melonhu.echovault.core.sync.sha256(raw + audio)
+            check(db.update(TABLE, ContentValues().apply { put("sha256_hex", sealed) },
+                "segment_uuid=? AND (sha256_hex IS NULL OR sha256_hex=?)", arrayOf(uuid, sealed)) == 1)
+            db.execSQL("INSERT OR IGNORE INTO evidence_proofs(segment_uuid,audio_digest,imprint,request) VALUES(?,?,?,?)",
+                arrayOf<Any?>(uuid, audio, imprint, request))
+            if (request != null) {
+                db.update("evidence_proofs", ContentValues().apply { put("request", request) },
+                    "segment_uuid=? AND response IS NULL", arrayOf(uuid))
+            }
+            check(evidence(uuid).imprint.contentEquals(imprint))
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun saveToken(uuid: String, imprint: ByteArray, request: ByteArray, response: ByteArray) {
+        check(evidence(uuid).imprint.contentEquals(imprint))
+        check(writable().update("evidence_proofs", ContentValues().apply {
+            put("request", request)
+            put("response", response)
+        }, "segment_uuid=?", arrayOf(uuid)) == 1)
+    }
+
+    data class ColdObject(val key: String, val size: Long, val digest: ByteArray, val header: ByteArray)
+
+    fun coldObject(key: String, verified: Boolean): ColdObject? = readable().rawQuery(
+        "SELECT object_size,digest,header FROM cold_archives WHERE object_key=? AND verified=?",
+        arrayOf(key, if (verified) "1" else "0")
+    ).use { if (it.moveToFirst()) ColdObject(key, it.getLong(0), it.getBlob(1), it.getBlob(2)) else null }
+
+    fun pendingObject(day: String): String? = readable().rawQuery(
+        "SELECT e.object_key FROM cold_entries e JOIN cold_archives c USING(object_key) " +
+            "JOIN audio_segments a USING(segment_uuid) WHERE c.verified=0 AND a.relative_path LIKE ? LIMIT 1",
+        arrayOf("$day/%")
+    ).use { if (it.moveToFirst()) it.getString(0) else null }
+
+    fun dropUnverifiedArchive(key: String) = storage.withPublicationLock {
+        val db = writable()
+        db.beginTransaction()
+        try {
+            if (coldObject(key, false) != null) {
+                db.execSQL("DELETE FROM cold_entries WHERE object_key=?", arrayOf(key))
+                db.execSQL("DELETE FROM cold_archives WHERE object_key=? AND verified=0", arrayOf(key))
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun pendingArchiveKeys(): Set<String> = readable().rawQuery(
+        "SELECT object_key FROM cold_archives WHERE verified=0", emptyArray<String>()
+    ).use { c -> buildSet { while (c.moveToNext()) add(c.getString(0)) } }
+
+    fun verifyArchive(obj: ColdObject) = storage.withPublicationLock {
+        val db = writable()
+        db.beginTransaction()
+        try {
+            val current = checkNotNull(coldObject(obj.key, false))
+            check(current.size == obj.size && current.digest.contentEquals(obj.digest))
+            val missingOffsets = db.rawQuery(
+                "SELECT count(*) FROM cold_entries e LEFT JOIN cold_offsets o USING(segment_uuid) " +
+                    "WHERE e.object_key=? AND (o.byte_offset IS NULL OR o.byte_length IS NULL)",
+                arrayOf(obj.key)
+            ).use { it.moveToFirst(); it.getLong(0) }
+            check(missingOffsets == 0L) { "Missing cold offsets for staged archive" }
+            db.execSQL(
+                "UPDATE audio_segments SET cold_archive_key=?, " +
+                    "cold_byte_offset=(SELECT byte_offset FROM cold_offsets e WHERE " +
+                    "e.segment_uuid=audio_segments.segment_uuid), " +
+                    "cold_byte_length=(SELECT byte_length FROM cold_offsets e WHERE " +
+                    "e.segment_uuid=audio_segments.segment_uuid) WHERE segment_uuid IN " +
+                    "(SELECT segment_uuid FROM cold_entries WHERE object_key=?)", arrayOf(obj.key, obj.key)
+            )
+            db.execSQL("UPDATE cold_archives SET verified=1 WHERE object_key=?", arrayOf(obj.key))
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun stageArchive(key: String, manifest: ColdArchiveFormat.Manifest, digest: ByteArray, cutoff: Long) =
+        storage.withPublicationLock {
+            val db = writable()
+            db.beginTransaction()
+            try {
+                val last = manifest.entries.last()
+                db.execSQL(
+                    "INSERT INTO cold_archives(object_key,header,object_size,digest) VALUES(?,?,?,?)",
+                    arrayOf(key, manifest.header, Math.addExact(last.offset, last.length), digest)
+                )
+                for (entry in manifest.entries) {
+                    val uuid = entry.uuid.toString()
+                    val row = db.query(
+                        TABLE, arrayOf("id"), "segment_uuid=? AND cold_archive_key IS NULL AND $EXPIRED_FILTER",
+                        arrayOf(uuid) + expiryArgs(cutoff), null, null, null
+                    )
+                    row.use { check(it.moveToFirst()) }
+                    db.execSQL(
+                        "INSERT INTO cold_entries(segment_uuid,object_key,plain_size) VALUES(?,?,?)",
+                        arrayOf<Any>(uuid, key, entry.size)
+                    )
+                    db.execSQL(
+                        "INSERT INTO cold_offsets VALUES(?,?,?)",
+                        arrayOf<Any>(uuid, entry.offset, entry.length)
+                    )
+                }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+        }
+
+    override fun evictIfVerified(id: Long, cutoffMs: Long, preparePayload: () -> Unit): Boolean {
         val database = writable()
         database.beginTransaction()
         try {
-            val deleted = database.delete(TABLE, "id = ? AND $EXPIRED_FILTER", arrayOf(id.toString()) + expiryArgs(cutoffMs))
-            if (deleted == 1) {
-                database.execSQL(TranscriptStore.PRUNE)
-                preparePayload()
-            }
+            val where = "evicted=0 AND object_key IN (SELECT object_key FROM cold_archives WHERE verified=1) " +
+                "AND segment_uuid IN (SELECT segment_uuid FROM audio_segments WHERE id=? AND $EXPIRED_FILTER " +
+                "AND cold_archive_key=cold_entries.object_key AND cold_byte_offset>=72 AND cold_byte_length>24)"
+            val changed = database.update(
+                "cold_entries", ContentValues().apply { put("evicted", 1) }, where,
+                arrayOf(id.toString()) + expiryArgs(cutoffMs)
+            )
+            if (changed == 1) preparePayload()
             database.setTransactionSuccessful()
-            return deleted == 1
+            return changed == 1
         } finally {
             database.endTransaction()
         }
     }
+
+    override fun isEvicted(uuid: String): Boolean = readable().rawQuery(
+        "SELECT 1 FROM cold_entries WHERE segment_uuid=? AND evicted=1", arrayOf(uuid)
+    ).use { it.moveToFirst() }
 
     override fun deleteByIds(ids: Collection<Long>): Int {
         if (ids.isEmpty()) return 0
@@ -110,20 +294,40 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
                 cursor.getLong(0)
             }
 
+    fun byUuid(uuid: String) =
+        query("segment_uuid=? AND (flags & 4)=0", arrayOf(uuid), "id", "1").firstOrNull()
+
+    fun facets(speakers: Boolean): List<String> {
+        val source = if (speakers) "speaker_label FROM transcript_segments WHERE speaker_label"
+            else "cell_id FROM audio_segments WHERE cell_id"
+        return readable().rawQuery(
+            "SELECT DISTINCT $source IS NOT NULL ORDER BY 1 LIMIT 24", emptyArray<String>()
+        ).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
+    }
+
+    fun conflictUuids(): Set<String> = readable().rawQuery(
+        "SELECT DISTINCT segment_uuid FROM transcript_segments WHERE emotion_tag='ANGRY' LIMIT 200",
+        emptyArray<String>()
+    ).use { c -> buildSet { while (c.moveToNext()) add(c.getString(0)) } }
+
     fun timeline(
-        term: String, source: String?, emotion: String?, anchor: String?
+        term: String, source: String?, emotion: String?, anchor: String?,
+        speaker: String? = null, cell: String? = null, inspirationOnly: Boolean = false
     ): List<Triple<SegmentRecord, String, Long>> {
         val args = mutableListOf<String>()
         val fts = term.codePointCount(0, term.length) >= 3
         val sql = buildString {
             append("SELECT a.*,t.text,t.start_offset_ms FROM audio_segments a ")
-            if (term.isBlank() && emotion == null) {
+            if (term.isBlank() && emotion == null && speaker == null) {
                 append("LEFT JOIN transcript_segments t ON t.segment_uuid=a.segment_uuid AND t.utterance_index=0 ")
             } else {
                 append("JOIN transcript_segments t ON t.segment_uuid=a.segment_uuid ")
             }
             if (fts) append("JOIN transcript_fts ON transcript_fts.rowid=t.id ")
             append("WHERE a.storage_tier='CE_HOT' AND (a.flags & 4)=0 ")
+            if (inspirationOnly) {
+                append("AND (a.flags & ${SegmentRecord.FLAG_INSPIRATION})!=0 ")
+            }
             if (term.isNotBlank()) {
                 append(if (fts) "AND transcript_fts MATCH ? " else "AND instr(lower(t.text),lower(?))>0 ")
                 args.add(if (fts) TranscriptStore.quotePhrase(term) else term)
@@ -135,6 +339,14 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
             if (emotion != null) {
                 append("AND t.emotion_tag=? ")
                 args.add(emotion)
+            }
+            if (speaker != null) {
+                append("AND t.speaker_label=? ")
+                args.add(speaker)
+            }
+            if (cell != null) {
+                append("AND a.cell_id=? ")
+                args.add(cell)
             }
             if (anchor != null) {
                 append("AND (a.foreground_app_pkg=? OR a.bt_device_name=?) ")
@@ -213,7 +425,7 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
                         val schema = context.assets.open("segment_schema.sql").bufferedReader().use { it.readText() }
                         schemaStatements(schema).forEach { db.execSQL(it) }
                         if (legacy.exists()) importRows(legacy, db)
-                        db.version = 2
+                        db.version = 10
                         db.setTransactionSuccessful()
                     } finally {
                         db.endTransaction()
@@ -224,7 +436,36 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
             }
             val db = connect(target, key)
             try {
-                if (db.version != 2) throw IOException("Unsupported encrypted schema")
+                if (db.version in 2..9) {
+                    db.beginTransaction()
+                    try {
+                        val schema = context.assets.open("segment_schema.sql").bufferedReader().use { it.readText() }
+                        schemaStatements(schema).forEach { db.execSQL(it) }
+                        val hasBruxism = db.rawQuery("PRAGMA table_info(health_events)", emptyArray<String>()).use { c ->
+                            var found = false
+                            while (c.moveToNext()) {
+                                if (c.getString(1) == "bruxism") found = true
+                            }
+                            found
+                        }
+                        if (!hasBruxism) {
+                            db.execSQL("ALTER TABLE health_events ADD COLUMN bruxism INTEGER NOT NULL DEFAULT 0")
+                        }
+                        db.execSQL("DROP VIEW IF EXISTS daily_health_metrics")
+                        db.execSQL(
+                            "CREATE VIEW daily_health_metrics AS " +
+                                "SELECT substr(relative_path,1,10) AS day, sum(snore) AS snore, sum(cough) AS cough, " +
+                                "sum(sneeze) AS sneeze, sum(gaps) AS gaps, sum(bruxism) AS bruxism, " +
+                                "coalesce(sum(exposure_ms), 0) AS exposure_ms " +
+                                "FROM health_events JOIN audio_segments USING(segment_uuid) GROUP BY day"
+                        )
+                        db.version = 10
+                        db.setTransactionSuccessful()
+                    } finally {
+                        db.endTransaction()
+                    }
+                }
+                if (db.version != 10) throw IOException("Unsupported encrypted schema")
                 if (legacy.exists() && !LegacyDatabase.deleteDatabase(legacy)) {
                     throw IOException("Legacy database cleanup failed")
                 }

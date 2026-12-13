@@ -9,14 +9,21 @@ import java.nio.ByteBuffer
 /** All methods and the native handle are confined to one capture worker. */
 internal class NativeCaptureSink private constructor(
     private val handle: Long,
+    private val sourceTag: String,
     private val publisher: SegmentPublisher,
     private val contextAnchors: ContextAnchorProvider,
     private val controls: CaptureControls.Owner,
     private val peer: PeerMetadata?
 ) : PcmCaptureSink, AutoCloseable {
     var sos: SosBuffer? = null
+    var kws: KwsTriggerDetector? = null
+    private val pendingScene = java.util.concurrent.atomic.AtomicReference<Scene?>()
     private var firstBurst = true
     private var lastStats = LongArray(5)
+
+    fun updateScene(scene: Scene) {
+        pendingScene.set(scene)
+    }
 
     override fun process(buffer: ByteBuffer, length: Int, timestampMs: Long): Boolean {
         if (handleShred()) {
@@ -24,7 +31,12 @@ internal class NativeCaptureSink private constructor(
             while (buffer.hasRemaining()) buffer.put(0)
             return true
         }
+        pendingScene.getAndSet(null)?.let { updated ->
+            publisher.sleep = updated.sleep
+            NativeAudioEngine.nativeSetMode(handle, sourceTag, updated.bitrate)
+        }
         sos?.feed(buffer, length, timestampMs)
+        kws?.feedPcm16(buffer, length)
         val result = NativeAudioEngine.nativeProcessPcmDirect(handle, buffer, length, timestampMs)
         if (controls.consumeFreeze()) {
             NativeAudioEngine.nativeFreezeRamFlashback(handle, publisher.captureDir.path, System.currentTimeMillis())
@@ -42,6 +54,7 @@ internal class NativeCaptureSink private constructor(
         val response = controls.request.getAndSet(null) ?: return false
         controls.consumeFreeze()
         sos?.clear()
+        kws?.reset()
         response.complete(NativeAudioEngine.nativeShredRecent(handle) == 0)
         return true
     }
@@ -64,13 +77,16 @@ internal class NativeCaptureSink private constructor(
     private fun pollCompletions() {
         while (true) {
             val segment = NativeAudioEngine.nativePollCompletedSegment(handle) ?: return
-            val stored = publisher.publish(segment, contextAnchors.snapshot(), peer)
+            val extraFlags = kws?.consumeFlags() ?: 0
+            val stored = publisher.publish(segment, contextAnchors.snapshot(), peer, extraFlags)
             EchoRuntimeCoordinator.recordEvent("Storage", if (stored) "Segment stored" else "Segment publication pending")
             Log.i("EchoVaultCapture", "Opus completed durationMs=${segment.durationMs} indexed=$stored")
         }
     }
 
     override fun close() {
+        kws?.close()
+        kws = null
         sos?.close()
         controls.close()
         handleShred()
@@ -85,11 +101,12 @@ internal class NativeCaptureSink private constructor(
             publisher: SegmentPublisher,
             contextAnchors: ContextAnchorProvider,
             peer: PeerMetadata? = null,
-            ramOnly: Boolean = false
+            ramOnly: Boolean = false,
+            scene: Scene? = null
         ): NativeCaptureSink? {
             if (!NativeAudioEngine.ensureLoaded()) return null
             if (!publisher.prepare()) return null
-            val model = if (sampleRateHz == 16000 && channels == 1 && sourceTag == "amb") {
+            val model = if (sampleRateHz == 16000 && channels == 1 && (sourceTag == "amb" || sourceTag == "bt")) {
                 publisher.sileroModel()
             } else null
             val handle = NativeAudioEngine.nativeCreate(
@@ -97,18 +114,22 @@ internal class NativeCaptureSink private constructor(
                 channels = channels,
                 bitrateBps = if (channels == 2) 32000 else 24000,
                 hpfCutoffHz = 120.0f,
-                energyThresholdDbfs = -42.0f,
+                energyThresholdDbfs = if (scene?.sleep == true) -48.0f else -42.0f,
                 preRollSeconds = 3,
                 outputDir = publisher.captureDir.absolutePath,
                 sourceTag = sourceTag
             )
             if (handle != 0L && model != null) NativeAudioEngine.nativeInstallSilero(handle, model)
             if (handle == 0L) return null
+            if (scene != null && NativeAudioEngine.nativeSetMode(handle, sourceTag, scene.bitrate) != 0) {
+                NativeAudioEngine.nativeDestroy(handle)
+                return null
+            }
             if (ramOnly && NativeAudioEngine.nativeSetRamFlashbackMode(handle, true, 11 * 512 * 1024) != 0) {
                 NativeAudioEngine.nativeDestroy(handle)
                 return null
             }
-            return NativeCaptureSink(handle, publisher, contextAnchors, CaptureControls.Owner(ramOnly), peer)
+            return NativeCaptureSink(handle, sourceTag, publisher, contextAnchors, CaptureControls.Owner(ramOnly), peer)
         }
     }
 }

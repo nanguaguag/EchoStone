@@ -150,3 +150,24 @@ if(NOT ANDROID AND ECHOVAULT_BUILD_TESTS)
 
     add_test(NAME echovault_dsp_host_tests COMMAND echovault_host_tests)
 endif()
+
+if(ANDROID)
+    add_library(echovault_search SHARED jni/search.cpp jni/vec_distance.c)
+    target_include_directories(echovault_search SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../.gradle/search")
+    target_compile_options(echovault_search PRIVATE -fvisibility=hidden -ffunction-sections -fdata-sections -O2
+        $<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic>)
+    target_link_libraries(echovault_search PRIVATE dl)
+    target_link_options(echovault_search PRIVATE "-Wl,--gc-sections" "-Wl,-z,max-page-size=16384")
+endif()
+
+if(ANDROID)
+    foreach(flag BUILD_SHARED_LIBS LLAMA_BUILD_COMMON LLAMA_BUILD_EXAMPLES LLAMA_BUILD_SERVER
+        LLAMA_BUILD_TESTS GGML_OPENMP GGML_NATIVE GGML_LLAMAFILE GGML_AVX GGML_AVX2 GGML_FMA GGML_F16C)
+        set(${flag} OFF CACHE BOOL "" FORCE)
+    endforeach()
+    add_compile_options(-Oz -fvisibility=hidden -ffunction-sections -fdata-sections)
+    add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../.gradle/search/llama" llm EXCLUDE_FROM_ALL)
+    add_library(echovault_llm SHARED jni/llm.cpp)
+    target_link_libraries(echovault_llm PRIVATE llama log)
+    target_link_options(echovault_llm PRIVATE "-Wl,--exclude-libs,ALL" "-Wl,--gc-sections" "-Wl,-z,max-page-size=16384")
+endif()
