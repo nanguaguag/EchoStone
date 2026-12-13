@@ -91,6 +91,30 @@ internal class AiInferenceService : Service() {
             }
         }
 
+        @Synchronized
+        override fun embed(texts: Array<String>): FloatArray {
+            running.set(true)
+            return try {
+                require(texts.size in 1..32 && texts.all { it.length <= 2048 })
+                check(AiBatchPolicy.eligible(this@AiInferenceService))
+                val manager = ModelManager(StorageTierManager.create(this@AiInferenceService))
+                TextEmbeddingEngine(manager).use { engine ->
+                    val result = FloatArray(texts.size * 512)
+                    for ((i, text) in texts.withIndex()) {
+                        check(AiBatchPolicy.eligible(this@AiInferenceService))
+                        engine.encode(text).copyInto(result, i * 512)
+                    }
+                    result
+                }
+            } catch (_: Exception) {
+                FloatArray(0)
+            } catch (_: LinkageError) {
+                FloatArray(0)
+            } finally {
+                running.set(false)
+            }
+        }
+
         override fun cancelBatch() = abortInference()
 
         @Synchronized

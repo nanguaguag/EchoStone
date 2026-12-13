@@ -150,3 +150,12 @@ if(NOT ANDROID AND ECHOVAULT_BUILD_TESTS)
 
     add_test(NAME echovault_dsp_host_tests COMMAND echovault_host_tests)
 endif()
+
+if(ANDROID)
+    add_library(echovault_search SHARED jni/search.cpp jni/vec_distance.c)
+    target_include_directories(echovault_search SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../.gradle/search")
+    target_compile_options(echovault_search PRIVATE -fvisibility=hidden -ffunction-sections -fdata-sections -O2
+        $<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic>)
+    target_link_libraries(echovault_search PRIVATE dl)
+    target_link_options(echovault_search PRIVATE "-Wl,--gc-sections" "-Wl,-z,max-page-size=16384")
+endif()

@@ -85,7 +85,23 @@ internal class SenseVoiceAsrEngine(
         return JSONArray(infer(file, options))
     }
 
-    private suspend fun infer(file: File, options: android.os.Bundle): String = coroutineScope {
+    suspend fun embed(texts: List<String>): FloatArray = withContext(Dispatchers.IO) {
+        check(AiBatchPolicy.eligible(context))
+        bound { remote ->
+            val request = async(Dispatchers.IO) { remote.embed(texts.map { it.take(2048) }.toTypedArray()) }
+            try {
+                while (!request.isCompleted) {
+                    delay(250)
+                    check(AiBatchPolicy.eligible(context))
+                }
+                request.await().also { check(it.size == texts.size * 512 && AiBatchPolicy.eligible(context)) }
+            } finally {
+                if (!request.isCompleted) runCatching { remote.cancelBatch() }
+            }
+        }
+    }
+
+    internal suspend fun <T> bound(call: suspend (IAiInference) -> T): T {
         val connected = CompletableDeferred<IAiInference>()
         val connection = object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName, service: IBinder) {
@@ -98,7 +114,14 @@ internal class SenseVoiceAsrEngine(
         val intent = Intent(context, AiInferenceService::class.java)
         check(context.bindService(intent, connection, Context.BIND_AUTO_CREATE))
         try {
-            val remote = withTimeout(15000) { connected.await() }
+            return call(withTimeout(15000) { connected.await() })
+        } finally {
+            context.unbindService(connection)
+        }
+    }
+
+    private suspend fun infer(file: File, options: android.os.Bundle): String = bound { remote ->
+        coroutineScope {
             val (read, write) = ParcelFileDescriptor.createReliablePipe()
             val writer = async(Dispatchers.IO) {
                 ParcelFileDescriptor.AutoCloseOutputStream(write).use { output ->
@@ -126,8 +149,6 @@ internal class SenseVoiceAsrEngine(
             if (result == "corrupt") throw CorruptAudioException()
             if (result.isNullOrEmpty()) throw IOException("No inference response")
             result
-        } finally {
-            context.unbindService(connection)
         }
     }
 }

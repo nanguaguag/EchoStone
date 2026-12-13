@@ -53,7 +53,11 @@ internal class ModelManager(private val storage: StorageTierManager) {
         val keywords = ModelAsset("keywords.txt", 286,
             "46de8c6834da501b0a2e39a2691b17fd74ea707930dd30fbc7cc69b3d396b93f")
         val kws = listOf(encoder, decoder, joiner, kwsTokens, keywords)
-        val assets = listOf(sense, tokens, silero, camp, ced, labels) + kws
+        val bge = ModelAsset("bge.quantized.onnx", 24010842,
+            "15b717c382bcb518ba457b93ea6850ede7f4f1cd8937454aa06972366cd19bcc")
+        val vocab = ModelAsset("bge.vocab.txt", 109540,
+            "45bbac6b341c319adc98a532532882e91a9cefc0329aa57bac9ae761c27b291c")
+        val assets = listOf(sense, tokens, silero, camp, ced, labels, bge, vocab) + kws
 
         @Synchronized
         fun importVerified(dir: File, asset: ModelAsset, source: () -> InputStream) {

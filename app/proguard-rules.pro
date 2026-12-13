@@ -14,3 +14,4 @@
 -keep class com.melonhu.echovault.crypto.ColdArchiveFormat { *; }
 -keep class com.melonhu.echovault.storage.ColdArchiveStager { *; }
 -keep class com.melonhu.echovault.crypto.EvidenceAnchorManager { *; }
+-keep class com.melonhu.echovault.core.ai.SearchNative { *; }

@@ -95,3 +95,10 @@ CREATE VIEW IF NOT EXISTS daily_health_metrics AS
 SELECT substr(relative_path,1,10) AS day, sum(snore) AS snore, sum(cough) AS cough, sum(sneeze) AS sneeze,
        sum(gaps) AS gaps, sum(exposure_ms) AS exposure_ms
 FROM health_events JOIN audio_segments USING(segment_uuid) GROUP BY day;
+
+CREATE TABLE IF NOT EXISTS utterance_vec (
+    utterance_id INTEGER PRIMARY KEY REFERENCES transcript_segments(id) ON DELETE CASCADE,
+    embedding BLOB NOT NULL CHECK(length(embedding)=2048)
+);
+
+CREATE INDEX IF NOT EXISTS idx_cell_time ON audio_segments(cell_id,start_epoch_ms);

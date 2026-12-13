@@ -257,7 +257,10 @@ private fun Models(state: TimelineState, vm: TimelineViewModel) {
                     Text(if (state.models[asset.name] == true) "已验证" else "未安装或不匹配")
                     Row {
                         TextButton({
-                            val url = if (asset in ModelManager.kws) {
+                            val url = if (asset == ModelManager.bge || asset == ModelManager.vocab) {
+                                "https://huggingface.co/Xenova/bge-small-zh-v1.5/tree/" +
+                                    "75c43b069aac4d136ba6bc1122f995fedcfd2781"
+                            } else if (asset in ModelManager.kws) {
                                 "https://github.com/k2-fsa/sherpa-onnx/releases/tag/kws-models"
                             } else if (asset == ModelManager.ced || asset == ModelManager.labels) {
                                 "https://github.com/k2-fsa/sherpa-onnx/releases/tag/audio-tagging-models"

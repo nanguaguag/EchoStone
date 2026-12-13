@@ -75,6 +75,15 @@ internal class NightlyAiBatchWorker(context: Context, params: WorkerParameters) 
                 while (allowed()) {
                     val batch = store.pendingAsr()
                     if (batch.isEmpty()) {
+                        if (models.installed(ModelManager.bge) && models.installed(ModelManager.vocab)) {
+                            while (allowed()) {
+                                val pending = store.vectors.pending()
+                                if (pending.isEmpty()) break
+                                val vectors = engine.embed(pending.map { it.text })
+                                if (!allowed()) return@withContext Result.retry()
+                                store.vectors.insert(pending, vectors)
+                            }
+                        }
                         if (processedMs > 0) {
                             VerificationMetrics.record(
                                 context, "asr_audio_ms", processedMs, "asr_wall_ms" to (VerificationMetrics.now() - start)

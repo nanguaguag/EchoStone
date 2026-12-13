@@ -4,6 +4,25 @@
 
 ## Current Status
 
+### V3-08 · 2026-12-13 · DONE
+
+Pinned sqlite-vec 0.1.9, ORT headers and external BGE assets. See ADR-021 for flat index
+and ARCHITECTURE for query fallback. Host synthetic SQLite with loaded vec0, 10k rows,
+20 warm FTS/cosine/RRF queries, P95 12.44 ms, ranking and cascade passed (python3 /tmp/echo-knn.py).
+CMake 0.355s, CTest 1/1 0.09s, sh syntax passed, Gradle 98s, app 67 and Xposed 6 passed,
+lint 0 errors 33 warnings, runtime stdlib and annotations only. Audit 1.600s passed 7 libs
+each 0x4000, 18683721 / 18576532 bytes. PENDING_DEVICE Android SQLCipher latency,
+BGE quality and spatial data. Next V3-09.
+
+```bash
+export JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10
+export PATH="$JAVA_HOME/bin:$PATH"
+cmake -S native-audio-engine -B build-host -G Ninja && cmake --build build-host && ctest --test-dir build-host --output-on-failure --verbose
+sh -n magisk-module/customize.sh && sh -n magisk-module/service.sh && sh -n magisk-module/uninstall.sh
+./gradlew :xposed-module:compileDebugKotlin :xposed-module:testDebugUnitTest --rerun :app:testDebugUnitTest --rerun :app:lintDebug :app:assembleDebug :xposed-module:dependencies --configuration debugRuntimeClasspath --no-daemon
+python3 scripts/verify_v2_apks.py
+```
+
 ### V3-07 · 2026-12-13 · PARTIAL
 
 Pinned CED and WenetSpeech KWS, nightly segment tags, opt-in keyword pinning and SQL v7.

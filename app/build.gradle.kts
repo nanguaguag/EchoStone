@@ -239,3 +239,10 @@ tasks.matching { it.name == "packageDebug" }.configureEach {
         }
     }
 }
+
+val prepareSearch by tasks.registering(Exec::class) {
+    commandLine("python3", rootProject.file("scripts/prepare_search.py").path)
+}
+tasks.matching { it.name.startsWith("configureCMake") || it.name == "preBuild" }.configureEach {
+    dependsOn(prepareSearch)
+}

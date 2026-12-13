@@ -494,3 +494,10 @@ Import model.int8.onnx into the ced.int8.onnx slot. Use the non-mobile 2024-01-0
 [WenetSpeech KWS](https://github.com/k2-fsa/sherpa-onnx/releases/tag/kws-models) epoch
 99 int8 files, keywords.txt and tokens.txt (kws.tokens.txt slot). All digests and sizes
 are pinned in ModelManager. Keyword selection affects future pending analysis only.
+
+### V3-08
+
+Schema 8 utterance_vec stores 512 little-endian floats per transcript row with cascading
+delete. IAiInference.embed accepts up to 32 inputs of up to 2048 code units and returns
+flattened vectors in input order. Fuse up to 100 hits per list with RRF k=60.
+Sound map filters existing cell IDs by time and never requests location.

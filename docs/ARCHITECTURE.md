@@ -361,3 +361,7 @@ The constrained worker requests a separate bounded telemetry pass over authentic
 Ogg in :ai. No second microphone or live keyword inference runs. A stream has one
 segment lifetime. In-flight results cannot recreate a shredded parent under SQL foreign
 keys. A CED installation is required for this pass. Keyword recognition is opt-in.
+
+V3-08 keeps WordPiece and BGE inference behind the :ai power gate. Ineligible interactive
+search uses the first indexed lexical hit as a similarity seed when available. No lexical
+match means no seed. SQLCipher owns the index in the main process per ADR-021.

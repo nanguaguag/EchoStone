@@ -16,6 +16,43 @@ import java.nio.file.Files
 internal class SqlcipherSegmentStore(context: Context, private val storage: StorageTierManager) : SegmentStore {
     private val connection = lazy { open(context.applicationContext) }
     val transcripts by lazy { TranscriptStore(::readable) }
+    val vectors by lazy { VectorSearchStore(::readable) }
+
+    fun soundMap(cell: String, fromMs: Long, untilMs: Long) = query(
+        "cell_id=? AND start_epoch_ms>=? AND start_epoch_ms<? AND (flags & 4)=0",
+        arrayOf(cell, fromMs.toString(), untilMs.toString()), "start_epoch_ms DESC", "100"
+    )
+
+    fun related(
+        lexical: List<Triple<SegmentRecord, String, Long>>, embedding: FloatArray?
+    ): List<Triple<SegmentRecord, String, Long>> {
+        val seed = embedding ?: lexical.firstOrNull()?.let { hit ->
+            readable().rawQuery(
+                "SELECT embedding FROM utterance_vec JOIN transcript_segments t ON t.id=utterance_id " +
+                    "WHERE segment_uuid=? AND start_offset_ms=? LIMIT 1",
+                arrayOf(hit.first.segmentUuid, hit.third.toString())
+            ).use { cursor ->
+                if (!cursor.moveToFirst()) null else FloatArray(512).also {
+                    java.nio.ByteBuffer.wrap(cursor.getBlob(0)).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                        .asFloatBuffer().get(it)
+                }
+            }
+        } ?: return lexical
+        val ranked = vectors.nearest(seed)
+        if (ranked.isEmpty()) return lexical
+        val sql = "SELECT a.*,t.id AS utterance_id,t.text,t.start_offset_ms FROM transcript_segments t " +
+            "JOIN audio_segments a USING(segment_uuid) WHERE a.storage_tier='CE_HOT' AND (a.flags & 4)=0 " +
+            "AND t.id IN (" + ranked.joinToString(",") { "?" } + ")"
+        val hits = readable().rawQuery(sql, ranked.map(Long::toString).toTypedArray()).use { c ->
+            buildMap {
+                while (c.moveToNext()) put(c.getLong(c.getColumnIndexOrThrow("utterance_id")),
+                    Triple(c.toRecord(), c.getString(c.getColumnIndexOrThrow("text")),
+                        c.getLong(c.getColumnIndexOrThrow("start_offset_ms"))))
+            }
+        }
+        return HybridSearchEngine.fuse(lexical, ranked.mapNotNull(hits::get))
+    }
+
     val health by lazy { HealthTelemetryStore(::readable) }
     fun pendingHealth() = query(
         "storage_tier='CE_HOT' AND (flags & 5)=0 AND segment_uuid NOT IN (SELECT segment_uuid FROM health_events) " +
@@ -331,7 +368,7 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
                         val schema = context.assets.open("segment_schema.sql").bufferedReader().use { it.readText() }
                         schemaStatements(schema).forEach { db.execSQL(it) }
                         if (legacy.exists()) importRows(legacy, db)
-                        db.version = 7
+                        db.version = 8
                         db.setTransactionSuccessful()
                     } finally {
                         db.endTransaction()
@@ -342,18 +379,18 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
             }
             val db = connect(target, key)
             try {
-                if (db.version in 2..6) {
+                if (db.version in 2..7) {
                     db.beginTransaction()
                     try {
                         val schema = context.assets.open("segment_schema.sql").bufferedReader().use { it.readText() }
                         schemaStatements(schema).forEach { db.execSQL(it) }
-                        db.version = 7
+                        db.version = 8
                         db.setTransactionSuccessful()
                     } finally {
                         db.endTransaction()
                     }
                 }
-                if (db.version != 7) throw IOException("Unsupported encrypted schema")
+                if (db.version != 8) throw IOException("Unsupported encrypted schema")
                 if (legacy.exists() && !LegacyDatabase.deleteDatabase(legacy)) {
                     throw IOException("Legacy database cleanup failed")
                 }
