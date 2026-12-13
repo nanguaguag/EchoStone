@@ -6,6 +6,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -21,6 +23,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -72,10 +75,23 @@ internal fun MemoryScreen(
     if (confirm) {
         AlertDialog(
             onDismissRequest = { confirm = false },
+            icon = {
+                Icon(
+                    Icons.Outlined.Delete,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error
+                )
+            },
             title = { Text("删除最近 15 分钟？") },
-            text = { Text("与这段时间重叠的整条录音、收藏和转写会被删除，全部内存回溯也会清空。无法撤销。") },
+            text = { Text("与这段时间重叠的整条录音、收藏和转写会被永久删除，全部内存回溯也会清空。该操作无法撤销。") },
             confirmButton = {
-                TextButton({ confirm = false; vm.shred() }) { Text("永久删除", color = MaterialTheme.colorScheme.error) }
+                Button(
+                    onClick = { confirm = false; vm.shred() },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    )
+                ) { Text("永久删除") }
             },
             dismissButton = { TextButton({ confirm = false }) { Text("取消") } }
         )
@@ -92,18 +108,31 @@ internal fun MemoryScreen(
         stringResource(R.string.models) to Icons.Outlined.Memory,
         stringResource(R.string.console) to Icons.Outlined.Tune
     )
+    val navDividerColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 600.dp
         Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
             bottomBar = {
                 if (!wide) {
-                    NavigationBar {
+                    NavigationBar(
+                        modifier = Modifier.drawBehind {
+                            drawLine(
+                                color = navDividerColor,
+                                start = Offset(0f, 0f),
+                                end = Offset(size.width, 0f),
+                                strokeWidth = 1.dp.toPx()
+                            )
+                        },
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        tonalElevation = 0.dp
+                    ) {
                         navItems.forEachIndexed { i, item ->
                             NavigationBarItem(
                                 selected = tab == i,
                                 onClick = { tab = i },
-                                icon = { Icon(item.second, null) },
-                                label = { Text(item.first) }
+                                icon = { Icon(item.second, contentDescription = null) },
+                                label = { Text(item.first, maxLines = 1, softWrap = false) }
                             )
                         }
                     }
@@ -112,19 +141,27 @@ internal fun MemoryScreen(
         ) { padding ->
             Row(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
                 if (wide) {
-                    NavigationRail {
+                    NavigationRail(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                    ) {
+                        Spacer(Modifier.height(12.dp))
                         navItems.forEachIndexed { i, item ->
                             NavigationRailItem(
                                 selected = tab == i,
                                 onClick = { tab = i },
-                                icon = { Icon(item.second, null) },
-                                label = { Text(item.first) }
+                                icon = { Icon(item.second, contentDescription = null) },
+                                label = { Text(item.first, maxLines = 1, softWrap = false) }
                             )
                         }
                     }
+                    VerticalDivider(thickness = 1.dp, color = navDividerColor)
                 }
                 Box(Modifier.weight(1f).fillMaxHeight()) {
-                    androidx.compose.animation.Crossfade(tab, label = "页面切换") { page ->
+                    Crossfade(
+                        targetState = tab,
+                        animationSpec = tween(160),
+                        label = "页面切换"
+                    ) { page ->
                         when (page) {
                             0 -> Timeline(state, vm, review)
                             1 -> Briefing(vm)

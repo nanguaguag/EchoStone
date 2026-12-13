@@ -10,19 +10,39 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.LockOpen
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -31,9 +51,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
@@ -41,7 +64,14 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.melonhu.echovault.R
 import com.melonhu.echovault.sos.SosActivity
+import com.melonhu.echovault.ui.components.BadgeTone
+import com.melonhu.echovault.ui.components.EmptyStateCard
+import com.melonhu.echovault.ui.components.InlineStatusBanner
+import com.melonhu.echovault.ui.components.TonalSectionCard
+import com.melonhu.echovault.ui.components.VaultDivider
+import com.melonhu.echovault.ui.components.VaultSurfaceTone
 import com.melonhu.echovault.ui.theme.EchoVaultTheme
+import com.melonhu.echovault.ui.theme.VaultDimens
 
 open class MainActivity : FragmentActivity() {
 
@@ -199,52 +229,130 @@ open class MainActivity : FragmentActivity() {
 private fun LockOverlay(gate: AppLockGate) {
     var pin by remember { mutableStateOf("") }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        Column(
-            Modifier.fillMaxSize().padding(28.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
-            horizontalAlignment = Alignment.CenterHorizontally
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .systemBarsPadding()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 32.dp),
+            contentAlignment = Alignment.Center
         ) {
-            Text(stringResource(R.string.app_lock_title), style = MaterialTheme.typography.headlineSmall)
-            if (gate.message.isNotEmpty()) {
-                Text(gate.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
-            }
-            if (gate.ready) {
-                Button({ gate.authenticate(false) }) { Text(stringResource(R.string.app_lock_biometric_button)) }
-                if (gate.pinConfigured) {
-                    OutlinedTextField(
-                        value = pin,
-                        onValueChange = { if (it.length <= 12 && it.all(Char::isDigit)) pin = it },
-                        label = { Text(stringResource(R.string.app_lock_pin_label)) },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                        modifier = Modifier.fillMaxWidth()
+            TonalSectionCard(
+                modifier = Modifier.widthIn(max = 420.dp),
+                tone = VaultSurfaceTone.Low,
+                shape = MaterialTheme.shapes.extraLarge,
+                contentPadding = VaultDimens.HeroPadding,
+                contentSpacing = 16.dp
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(64.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Lock,
+                            contentDescription = null,
+                            modifier = Modifier.size(30.dp),
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                    Text(
+                        text = stringResource(R.string.app_lock_title),
+                        style = MaterialTheme.typography.headlineSmall,
+                        textAlign = TextAlign.Center
                     )
-                    OutlinedButton(
-                        onClick = {
-                            val entered = pin
-                            pin = ""
-                            gate.submitPin(entered)
-                        },
-                        enabled = pin.length >= 4
-                    ) { Text(stringResource(R.string.app_lock_pin_submit)) }
+                    Text(
+                        text = "本地声学档案已受硬件密钥与应用锁保护，请验证身份后继续。",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                }
+                if (gate.message.isNotEmpty()) {
+                    InlineStatusBanner(
+                        message = gate.message,
+                        icon = Icons.Outlined.Info,
+                        tone = BadgeTone.Error
+                    )
+                }
+                if (gate.ready) {
+                    Button(
+                        onClick = { gate.authenticate(false) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Outlined.LockOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.size(8.dp))
+                        Text(stringResource(R.string.app_lock_biometric_button))
+                    }
+                    if (gate.pinConfigured) {
+                        VaultDivider()
+                        OutlinedTextField(
+                            value = pin,
+                            onValueChange = { if (it.length <= 12 && it.all(Char::isDigit)) pin = it },
+                            label = { Text(stringResource(R.string.app_lock_pin_label)) },
+                            supportingText = { Text("支持 4–12 位数字口令") },
+                            singleLine = true,
+                            shape = MaterialTheme.shapes.medium,
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.NumberPassword,
+                                imeAction = ImeAction.Done
+                            ),
+                            keyboardActions = KeyboardActions(onDone = {
+                                if (pin.length >= 4) {
+                                    val entered = pin
+                                    pin = ""
+                                    gate.submitPin(entered)
+                                }
+                            }),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        FilledTonalButton(
+                            onClick = {
+                                val entered = pin
+                                pin = ""
+                                gate.submitPin(entered)
+                            },
+                            enabled = pin.length >= 4,
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text(stringResource(R.string.app_lock_pin_submit)) }
+                    }
                 }
             }
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DecoyEmptyScreen() {
-    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        Column(
-            Modifier.fillMaxSize().padding(28.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
-            horizontalAlignment = Alignment.CenterHorizontally
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            TopAppBar(
+                title = { Text(stringResource(R.string.disguise_app_name)) }
+            )
+        }
+    ) { padding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+            contentAlignment = Alignment.Center
         ) {
-            Text(stringResource(R.string.disguise_app_name), style = MaterialTheme.typography.headlineSmall)
-            Text(stringResource(R.string.decoy_empty_message), style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            EmptyStateCard(
+                icon = Icons.Outlined.Tune,
+                title = stringResource(R.string.decoy_empty_message),
+                subtitle = "系统运行状态正常，暂无待处理的本地日志。"
+            )
         }
     }
 }
