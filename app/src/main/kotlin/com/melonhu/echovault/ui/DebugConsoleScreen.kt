@@ -50,6 +50,8 @@ internal fun DebugConsoleScreen(
     state: DiagnosticsUiState,
     onToggleGuardian: (Boolean) -> Unit,
     onToggleSpeakerAntiPollution: (Boolean) -> Unit,
+    onToggleMinimalNotification: (Boolean) -> Unit,
+    onToggleStealthMode: (Boolean) -> Unit,
     onRunNativeSmoke: () -> Unit,
     onRunRamFreeze: () -> Unit,
     onRequestPermissions: () -> Unit,
@@ -80,7 +82,15 @@ internal fun DebugConsoleScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 8.dp, bottom = 24.dp)
         ) {
-            item { CaptureControls(state, onToggleGuardian, onToggleSpeakerAntiPollution) }
+            item {
+                CaptureControls(
+                    state,
+                    onToggleGuardian,
+                    onToggleSpeakerAntiPollution,
+                    onToggleMinimalNotification,
+                    onToggleStealthMode
+                )
+            }
             item {
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp)) {
@@ -129,7 +139,9 @@ internal fun DebugConsoleScreen(
 private fun CaptureControls(
     state: DiagnosticsUiState,
     onToggleGuardian: (Boolean) -> Unit,
-    onToggleSpeakerAntiPollution: (Boolean) -> Unit
+    onToggleSpeakerAntiPollution: (Boolean) -> Unit,
+    onToggleMinimalNotification: (Boolean) -> Unit,
+    onToggleStealthMode: (Boolean) -> Unit
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -164,6 +176,38 @@ private fun CaptureControls(
                     checked = state.speakerAntiPollutionEnabled,
                     onCheckedChange = onToggleSpeakerAntiPollution,
                     modifier = Modifier.semantics { contentDescription = "Speaker anti-pollution" }
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Minimal notification", style = MaterialTheme.typography.bodyMedium)
+                    Text("IMPORTANCE_MIN · collapsed, silent, no badge", style = MaterialTheme.typography.bodySmall)
+                }
+                Switch(
+                    checked = state.minimalNotification,
+                    onCheckedChange = onToggleMinimalNotification,
+                    enabled = state.pid > 0,
+                    modifier = Modifier.semantics { contentDescription = "Minimal notification" }
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Stealth mic indicator", style = MaterialTheme.typography.bodyMedium)
+                    Text("Hide only EchoVault mic dot via LSPosed", style = MaterialTheme.typography.bodySmall)
+                }
+                Switch(
+                    checked = state.stealthMode,
+                    onCheckedChange = onToggleStealthMode,
+                    enabled = state.pid > 0,
+                    modifier = Modifier.semantics { contentDescription = "Stealth mic indicator" }
                 )
             }
         }
@@ -251,6 +295,7 @@ private fun PrivilegeAudit(state: DiagnosticsUiState, requestPermissions: () -> 
         LabelValue("Microphone", grantLabel(privileges.recordAudioGranted))
         LabelValue("Call audio output", grantLabel(privileges.captureAudioOutputGranted))
         LabelValue("Telecom control", grantLabel(privileges.controlInCallGranted))
+        LabelValue("Background FGS boot", grantLabel(privileges.privilegedBgFgsGranted))
         LabelValue("Notifications", grantLabel(privileges.notificationsGranted))
         LabelValue("Usage access", grantLabel(privileges.usageAccessGranted))
         LabelValue("LITTLE cores", when (state.littleCoresPinned) {

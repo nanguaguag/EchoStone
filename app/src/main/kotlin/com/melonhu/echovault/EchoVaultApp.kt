@@ -1,6 +1,7 @@
 package com.melonhu.echovault
 
 import android.app.Application
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
@@ -45,7 +46,11 @@ class EchoVaultApp : Application() {
 
     companion object {
         const val CHANNEL_GUARDIAN = "echovault_guardian"
+        const val CHANNEL_GUARDIAN_MINIMAL = "echovault_guardian_minimal"
         const val CHANNEL_BOOT_PROMPT = "echovault_boot_prompt"
+
+        fun guardianChannelId(minimal: Boolean): String =
+            if (minimal) CHANNEL_GUARDIAN_MINIMAL else CHANNEL_GUARDIAN
 
         fun ensureNotificationChannels(context: Context) {
             val nm = context.getSystemService(NotificationManager::class.java) ?: return
@@ -56,6 +61,21 @@ class EchoVaultApp : Application() {
             ).apply {
                 description = context.getString(R.string.channel_guardian_desc)
                 setShowBadge(false)
+                enableLights(false)
+                enableVibration(false)
+                setSound(null, null)
+            }
+            val minimalGuardianChannel = NotificationChannel(
+                CHANNEL_GUARDIAN_MINIMAL,
+                context.getString(R.string.channel_guardian_minimal_name),
+                NotificationManager.IMPORTANCE_MIN
+            ).apply {
+                description = context.getString(R.string.channel_guardian_minimal_desc)
+                setShowBadge(false)
+                enableLights(false)
+                enableVibration(false)
+                setSound(null, null)
+                lockscreenVisibility = Notification.VISIBILITY_SECRET
             }
             val bootChannel = NotificationChannel(
                 CHANNEL_BOOT_PROMPT,
@@ -65,6 +85,7 @@ class EchoVaultApp : Application() {
                 description = context.getString(R.string.channel_boot_prompt_desc)
             }
             nm.createNotificationChannel(guardianChannel)
+            nm.createNotificationChannel(minimalGuardianChannel)
             nm.createNotificationChannel(bootChannel)
         }
     }

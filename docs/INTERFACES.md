@@ -361,11 +361,18 @@ calls run on I/O workers. The binding timeout does not interrupt in-flight Binde
 * `snapshot()` returns a Bundle every 500 ms while observed. pid 0 means disconnected.
   Fields are pid, armed, running, mode, mic, foreground, speaker, native, optional pinned
   and bridge, metrics (five native counters in JNI order), events (id, time, source,
-  message), ramEnabled, ramActive, sosEnabled, available, recording, review and queue
-  (up to ten relative vault paths). No audio bytes or transcript text cross this channel.
+  message), ramEnabled, ramActive, sosEnabled, available, recording, review, queue
+  (up to ten relative vault paths), `minimalNotification`, and `stealthMode`. No audio
+  bytes or transcript text cross this channel.
 * `setArmed` persists the DE setting and stops on disable. A visible UI starts the
   service after successful opt-in. `setSpeakerAntiPollution`, `setRamMode`,
-  `requestRamFreeze` and `setSosEnabled` target the guardian owner.
+  `requestRamFreeze`, `setSosEnabled`, `setMinimalNotification` (live-refreshes FGS
+  notification channel `echovault_guardian_minimal` vs `echovault_guardian`), and
+  `setStealthMode` target the guardian owner.
+* `ISystemBridge.aidl` appends UID-1000-verified `isAntiKillProtected()` and
+  `isStealthModeEnabled()`. `EchoBridgeProvider` also exposes `query_stealth_state`
+  for kernel-verified `UID 1000` or system-signed `com.android.systemui` callers,
+  returning `stealth_enabled` and `guardian_active` without exposing SOS/control Binders.
 * `shredActiveCapture` waits up to 5000 ms for native owners. Failure or disconnect
   prevents the UI from starting file deletion. The guardian notification path calls
   the same owner directly. A successful reset clears the SOS queue.

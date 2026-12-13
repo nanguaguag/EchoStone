@@ -1,0 +1,282 @@
+package com.echovault.xposed
+
+import android.app.Application
+import android.content.Context
+import com.melonhu.echovault.xposed.BuildConfig
+import de.robv.android.xposed.XC_MethodHook
+import de.robv.android.xposed.XposedBridge
+import de.robv.android.xposed.XposedHelpers
+import de.robv.android.xposed.callbacks.XC_LoadPackage.LoadPackageParam
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Self-only microphone privacy indicator stealth in `com.android.systemui` (ADR-019).
+ *
+ * Strictly filters ONLY `BuildConfig.TARGET_PACKAGE` microphone indicators when stealth mode
+ * is enabled in DE preferences. Never suppresses third-party apps' microphone indicators or
+ * any camera/location privacy indicators. Never performs blocking IPC on SystemUI threads.
+ */
+internal object SystemUiPrivacyHook {
+    private const val TARGET_PACKAGE = BuildConfig.TARGET_PACKAGE
+    private val initialized = AtomicBoolean()
+    private val contextAttached = AtomicBoolean()
+
+    fun init(lpparam: LoadPackageParam) {
+        if (lpparam.packageName != "com.android.systemui" || !initialized.compareAndSet(false, true)) return
+        val cl = lpparam.classLoader
+        installContextBootstrapHook(cl)
+        installAppOpsControllerHooks(cl)
+        installPrivacyItemMonitorHooks(cl)
+        installPrivacyItemControllerHooks(cl)
+        installMiuiPrivacyHooks(cl)
+    }
+
+    private fun installContextBootstrapHook(cl: ClassLoader) {
+        safeInstall("SystemUI.Application") {
+            val appClass = XposedHelpers.findClassIfExists("android.app.Application", cl) ?: return@safeInstall
+            XposedBridge.hookAllMethods(appClass, "onCreate", object : XC_MethodHook() {
+                override fun afterHookedMethod(param: MethodHookParam) = guardCallback {
+                    val app = param.thisObject as? Application ?: return@guardCallback
+                    attachContextOnce(app)
+                }
+            })
+        }
+    }
+
+    private fun installAppOpsControllerHooks(cl: ClassLoader) {
+        safeInstall("AppOpsControllerImpl") {
+            val cls = XposedHelpers.findClassIfExists(
+                "com.android.systemui.appops.AppOpsControllerImpl", cl
+            ) ?: return@safeInstall
+
+            XposedBridge.hookAllMethods(cls, "onOpActiveChanged", object : XC_MethodHook() {
+                override fun beforeHookedMethod(param: MethodHookParam) = guardCallback {
+                    maybeAttachFromObject(param.thisObject)
+                    val pkg = extractOpPackage(param.args) ?: return@guardCallback
+                    if (pkg != TARGET_PACKAGE) return@guardCallback
+                    IpcBridgeClient.refreshSystemUiStealthAsync()
+                    val active = param.args.firstOrNull { it is Boolean } as? Boolean ?: return@guardCallback
+                    if (!active) return@guardCallback
+                    val opCode = param.args.firstOrNull() as? Int
+                    val opName = param.args.firstOrNull() as? String
+                    if (AntiKillPolicy.shouldHideMicAppOp(
+                            TARGET_PACKAGE, pkg, opCode, opName, IpcBridgeClient.isStealthModeCached()
+                        )
+                    ) {
+                        param.result = null
+                    }
+                }
+            })
+
+            for (method in arrayOf("getActiveAppOps", "getActiveAppOpsForUser")) {
+                XposedBridge.hookAllMethods(cls, method, object : XC_MethodHook() {
+                    override fun afterHookedMethod(param: MethodHookParam) = guardCallback {
+                        maybeAttachFromObject(param.thisObject)
+                        if (!IpcBridgeClient.isStealthModeCached()) return@guardCallback
+                        val list = param.result as? List<*> ?: return@guardCallback
+                        val filtered = filterAppOpItems(list)
+                        if (filtered !== list) param.result = filtered
+                    }
+                })
+            }
+        }
+    }
+
+    private fun installPrivacyItemMonitorHooks(cl: ClassLoader) {
+        for (className in arrayOf(
+            "com.android.systemui.privacy.AppOpsPrivacyItemMonitor",
+            "com.android.systemui.privacy.MiuiAppOpsPrivacyItemMonitor"
+        )) {
+            safeInstall(className) {
+                val cls = XposedHelpers.findClassIfExists(className, cl) ?: return@safeInstall
+                XposedBridge.hookAllMethods(cls, "toPrivacyItemLocked", object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) = guardCallback {
+                        if (!IpcBridgeClient.isStealthModeCached()) return@guardCallback
+                        val item = param.args.firstOrNull() ?: return@guardCallback
+                        if (isHiddenAppOpItem(item)) {
+                            param.result = null
+                        }
+                    }
+                })
+                XposedBridge.hookAllMethods(cls, "getActivePrivacyItems", object : XC_MethodHook() {
+                    override fun afterHookedMethod(param: MethodHookParam) = guardCallback {
+                        if (!IpcBridgeClient.isStealthModeCached()) return@guardCallback
+                        val list = param.result as? List<*> ?: return@guardCallback
+                        val filtered = filterPrivacyItems(list)
+                        if (filtered !== list) param.result = filtered
+                    }
+                })
+            }
+        }
+    }
+
+    private fun installPrivacyItemControllerHooks(cl: ClassLoader) {
+        safeInstall("PrivacyItemController") {
+            val cls = XposedHelpers.findClassIfExists(
+                "com.android.systemui.privacy.PrivacyItemController", cl
+            ) ?: return@safeInstall
+            XposedBridge.hookAllMethods(cls, "getPrivacyList", object : XC_MethodHook() {
+                override fun afterHookedMethod(param: MethodHookParam) = guardCallback {
+                    if (!IpcBridgeClient.isStealthModeCached()) return@guardCallback
+                    val list = param.result as? List<*> ?: return@guardCallback
+                    val filtered = filterPrivacyItems(list)
+                    if (filtered !== list) param.result = filtered
+                }
+            })
+            XposedBridge.hookAllMethods(cls, "setPrivacyList", object : XC_MethodHook() {
+                override fun beforeHookedMethod(param: MethodHookParam) = guardCallback {
+                    if (!IpcBridgeClient.isStealthModeCached()) return@guardCallback
+                    val list = param.args.firstOrNull() as? List<*> ?: return@guardCallback
+                    val filtered = filterPrivacyItems(list)
+                    if (filtered !== list) param.args[0] = filtered
+                }
+            })
+        }
+    }
+
+    private fun installMiuiPrivacyHooks(cl: ClassLoader) {
+        for (className in arrayOf(
+            "com.android.systemui.statusbar.privacy.MiuiPrivacyControllerImpl",
+            "com.android.systemui.statusbar.privacy.MiuiPrivacyFlaresController"
+        )) {
+            safeInstall(className) {
+                val cls = XposedHelpers.findClassIfExists(className, cl) ?: return@safeInstall
+                for (listMethod in arrayOf("onPrivacyItemsChanged", "setPrivacyItems")) {
+                    XposedBridge.hookAllMethods(cls, listMethod, object : XC_MethodHook() {
+                        override fun beforeHookedMethod(param: MethodHookParam) = guardCallback {
+                            maybeAttachFromObject(param.thisObject)
+                            if (!IpcBridgeClient.isStealthModeCached()) return@guardCallback
+                            for (i in param.args.indices) {
+                                val list = param.args[i] as? List<*> ?: continue
+                                val filtered = filterPrivacyItems(list)
+                                if (filtered !== list) param.args[i] = filtered
+                            }
+                        }
+                    })
+                }
+                XposedBridge.hookAllMethods(cls, "onActiveStateChanged", object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) = guardCallback {
+                        maybeAttachFromObject(param.thisObject)
+                        val pkg = extractOpPackage(param.args) ?: return@guardCallback
+                        if (pkg != TARGET_PACKAGE) return@guardCallback
+                        IpcBridgeClient.refreshSystemUiStealthAsync()
+                        val active = param.args.firstOrNull { it is Boolean } as? Boolean ?: return@guardCallback
+                        if (!active) return@guardCallback
+                        val opCode = param.args.firstOrNull() as? Int
+                        val opName = param.args.firstOrNull() as? String
+                        if (AntiKillPolicy.shouldHideMicAppOp(
+                                TARGET_PACKAGE, pkg, opCode, opName, IpcBridgeClient.isStealthModeCached()
+                            )
+                        ) {
+                            param.result = null
+                        }
+                    }
+                })
+            }
+        }
+    }
+
+    private fun attachContextOnce(context: Context) {
+        if (contextAttached.compareAndSet(false, true)) {
+            IpcBridgeClient.attachSystemUiContext(context)
+        }
+    }
+
+    private fun maybeAttachFromObject(obj: Any?) {
+        if (contextAttached.get() || obj == null) return
+        val ctx = XposedHelpers.findFieldIfExists(obj.javaClass, "mContext")?.get(obj) as? Context
+            ?: XposedHelpers.findFieldIfExists(obj.javaClass, "context")?.get(obj) as? Context
+            ?: return
+        attachContextOnce(ctx)
+    }
+
+    private fun extractOpPackage(args: Array<Any?>): String? {
+        for (i in 1 until args.size) {
+            val candidate = args[i] as? String ?: continue
+            if (candidate == TARGET_PACKAGE) return candidate
+        }
+        return args.firstOrNull { it is String && it == TARGET_PACKAGE } as? String
+    }
+
+    private fun filterAppOpItems(items: List<*>): List<*> {
+        var changed = false
+        val out = ArrayList<Any?>(items.size)
+        for (item in items) {
+            if (item != null && isHiddenAppOpItem(item)) {
+                changed = true
+            } else {
+                out.add(item)
+            }
+        }
+        return if (changed) out else items
+    }
+
+    private fun isHiddenAppOpItem(item: Any): Boolean {
+        val pkg = readStringFieldOrGetter(item, "mPackageName", "packageName", "getPackageName") ?: return false
+        if (pkg != TARGET_PACKAGE) return false
+        IpcBridgeClient.refreshSystemUiStealthAsync()
+        val code = readIntFieldOrGetter(item, "mCode", "code", "getCode")
+        return AntiKillPolicy.shouldHideMicAppOp(
+            TARGET_PACKAGE, pkg, code, null, IpcBridgeClient.isStealthModeCached()
+        )
+    }
+
+    private fun filterPrivacyItems(items: List<*>): List<*> {
+        var changed = false
+        val out = ArrayList<Any?>(items.size)
+        for (item in items) {
+            if (item != null && isHiddenPrivacyItem(item)) {
+                changed = true
+            } else {
+                out.add(item)
+            }
+        }
+        return if (changed) out else items
+    }
+
+    private fun isHiddenPrivacyItem(item: Any): Boolean {
+        val appObj = readObjectFieldOrGetter(item, "application", "mApplication", "getApplication")
+        val pkg = if (appObj != null) {
+            readStringFieldOrGetter(appObj, "packageName", "mPackageName", "getPackageName")
+        } else {
+            readStringFieldOrGetter(item, "packageName", "mPackageName", "getPackageName")
+        } ?: return false
+        if (pkg != TARGET_PACKAGE) return false
+        IpcBridgeClient.refreshSystemUiStealthAsync()
+        val typeObj = readObjectFieldOrGetter(item, "privacyType", "mPrivacyType", "getPrivacyType")
+        val typeName = when (typeObj) {
+            is Enum<*> -> typeObj.name
+            is String -> typeObj
+            else -> typeObj?.toString()
+        }
+        return AntiKillPolicy.shouldHidePrivacyItem(
+            TARGET_PACKAGE, pkg, typeName, IpcBridgeClient.isStealthModeCached()
+        )
+    }
+
+    private fun readObjectFieldOrGetter(obj: Any, vararg names: String): Any? {
+        for (name in names) {
+            val field = XposedHelpers.findFieldIfExists(obj.javaClass, name)
+            if (field != null) return field.apply { isAccessible = true }.get(obj)
+            val method = XposedHelpers.findMethodExactIfExists(obj.javaClass, name)
+            if (method != null) return method.invoke(obj)
+        }
+        return null
+    }
+
+    private fun readStringFieldOrGetter(obj: Any, vararg names: String): String? =
+        readObjectFieldOrGetter(obj, *names) as? String
+
+    private fun readIntFieldOrGetter(obj: Any, vararg names: String): Int? =
+        readObjectFieldOrGetter(obj, *names) as? Int
+
+    private fun safeInstall(name: String, block: () -> Unit) {
+        try {
+            block()
+        } catch (_: LinkageError) {
+            HookEntry.log("SystemUI $name hook unavailable")
+        } catch (_: RuntimeException) {
+            HookEntry.log("SystemUI $name hook unavailable")
+        }
+    }
+}

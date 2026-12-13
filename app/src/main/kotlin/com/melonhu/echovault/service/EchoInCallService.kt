@@ -76,14 +76,27 @@ class EchoInCallService : InCallService() {
     }
 
     private fun showForeground() {
+        EchoVaultApp.ensureNotificationChannels(this)
         val pendingIntent = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
         )
-        val notification = NotificationCompat.Builder(this, EchoVaultApp.CHANNEL_GUARDIAN)
+        val minimal = RecordingStartPolicy.isMinimalNotificationInDePrefs(this)
+        val notification = NotificationCompat.Builder(this, EchoVaultApp.guardianChannelId(minimal))
             .setContentTitle(getString(R.string.call_recording_notification))
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentIntent(pendingIntent)
             .setOngoing(true)
+            .setSilent(true)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .apply {
+                if (minimal) {
+                    setPriority(NotificationCompat.PRIORITY_MIN)
+                    setShowWhen(false)
+                    setVisibility(NotificationCompat.VISIBILITY_SECRET)
+                } else {
+                    setPriority(NotificationCompat.PRIORITY_LOW)
+                }
+            }
             .build()
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE

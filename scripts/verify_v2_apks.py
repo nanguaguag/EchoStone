@@ -63,23 +63,40 @@ def audit(abi, apk, identity=IDENTITY):
                 with subprocess.Popen([TOOLS / "dexdump", dex], stdout=subprocess.PIPE,
                                       text=True, errors="replace") as process:
                     hook = False
+                    ui_hook = False
                     for line in process.stdout:
                         if "Class descriptor" in line:
                             hook = "Lcom/echovault/xposed/SystemServerHook$" in line
+                            ui_hook = "Lcom/echovault/xposed/SystemUiPrivacyHook$" in line
                             if "Lcom/echovault/xposed/HookEntry;" in line:
                                 callbacks.add("entry")
                             if "Lcom/echovault/xposed/SystemServerHook;" in line:
                                 callbacks.add("server")
+                            if "Lcom/echovault/xposed/SystemUiPrivacyHook;" in line:
+                                callbacks.add("systemui")
+                            if "Lcom/echovault/xposed/AntiKillPolicy;" in line:
+                                callbacks.add("antikill")
                             if "Lcom/echovault/xposed/IpcBridgeClient;" in line:
                                 callbacks.add("client")
                         elif hook and "name " in line:
                             for method in ("beforeHookedMethod", "afterHookedMethod"):
                                 if f"'{method}'" in line:
                                     callbacks.add(method)
+                        elif ui_hook and "name " in line:
+                            for method in ("beforeHookedMethod", "afterHookedMethod"):
+                                if f"'{method}'" in line:
+                                    callbacks.add("ui_" + method)
                     require(process.wait() == 0, "dexdump")
     require({"libechovault_jni.so", "libc++_shared.so", "libsqlcipher.so", "libsherpa-onnx-jni.so",
              "libonnxruntime.so"} <= libraries, "required libraries missing")
-    require(callbacks == {"entry", "server", "client", "beforeHookedMethod", "afterHookedMethod"}, "Xposed callback missing")
+    require(
+        callbacks == {
+            "entry", "server", "systemui", "antikill", "client",
+            "beforeHookedMethod", "afterHookedMethod",
+            "ui_beforeHookedMethod", "ui_afterHookedMethod",
+        },
+        f"Xposed callback missing: {sorted(callbacks)}",
+    )
     print(f"PASS {abi} {size} bytes, {len(libraries)} libraries, signature, identity, ZIP and Xposed")
 
 

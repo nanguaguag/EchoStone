@@ -47,6 +47,8 @@ internal class GuardianControlService : Service() {
             putBoolean("recording", Sos.recording.value)
             putBoolean("review", Sos.review.value)
             putStringArray("queue", Sos.queued.value.toTypedArray())
+            putBoolean("minimalNotification", RecordingStartPolicy.isMinimalNotificationInDePrefs(applicationContext))
+            putBoolean("stealthMode", RecordingStartPolicy.isStealthModeInDePrefs(applicationContext))
         }
 
         override fun setArmed(enabled: Boolean): Boolean {
@@ -80,6 +82,26 @@ internal class GuardianControlService : Service() {
         override fun clearSosReview() {
             Sos.review.value = false
             getSystemService(NotificationManager::class.java)?.cancel(Sos.NOTIFICATION)
+        }
+
+        override fun setMinimalNotification(enabled: Boolean): Boolean {
+            val saved = RecordingStartPolicy.setMinimalNotificationInDePrefs(applicationContext, enabled)
+            if (saved && Runtime.serviceRunning.value) {
+                runCatching {
+                    startService(
+                        Intent(applicationContext, EchoKeepAliveService::class.java)
+                            .setAction(EchoKeepAliveService.ACTION_REFRESH_NOTIFICATION)
+                    )
+                }
+            }
+            if (saved) Runtime.recordEvent("Service", "Minimal notification=$enabled")
+            return saved
+        }
+
+        override fun setStealthMode(enabled: Boolean): Boolean {
+            val saved = RecordingStartPolicy.setStealthModeInDePrefs(applicationContext, enabled)
+            if (saved) Runtime.recordEvent("Stealth", "Mic indicator stealth=$enabled")
+            return saved
         }
     }
 

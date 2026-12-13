@@ -100,9 +100,17 @@ class EchoKeepAliveService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            stopSelf()
-            return START_NOT_STICKY
+        when (intent?.action) {
+            ACTION_STOP -> {
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            ACTION_REFRESH_NOTIFICATION -> {
+                if (EchoRuntimeCoordinator.serviceRunning.value) {
+                    EchoVaultApp.ensureNotificationChannels(this)
+                    RecordingStartPolicy.tryStartForeground(::promoteToForeground)
+                }
+            }
         }
         return START_STICKY
     }
@@ -219,7 +227,9 @@ class EchoKeepAliveService : Service() {
         val pending = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
         )
-        return NotificationCompat.Builder(this, EchoVaultApp.CHANNEL_GUARDIAN)
+        val minimal = RecordingStartPolicy.isMinimalNotificationInDePrefs(this)
+        val channelId = EchoVaultApp.guardianChannelId(minimal)
+        return NotificationCompat.Builder(this, channelId)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentTitle(getString(R.string.guardian_notification_title))
             .setContentText(getString(R.string.guardian_notification_text))
@@ -228,7 +238,18 @@ class EchoKeepAliveService : Service() {
                 PendingIntent.FLAG_IMMUTABLE
             ))
             .setOngoing(true)
+            .setSilent(true)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setContentIntent(pending)
+            .apply {
+                if (minimal) {
+                    setPriority(NotificationCompat.PRIORITY_MIN)
+                    setShowWhen(false)
+                    setVisibility(NotificationCompat.VISIBILITY_SECRET)
+                } else {
+                    setPriority(NotificationCompat.PRIORITY_LOW)
+                }
+            }
             .build()
     }
 
@@ -238,5 +259,6 @@ class EchoKeepAliveService : Service() {
         private const val CHANNELS = 1
         private const val SOURCE_TAG = "amb"
         val ACTION_STOP = "${BuildConfig.APPLICATION_ID}.action.STOP_GUARDIAN"
+        val ACTION_REFRESH_NOTIFICATION = "${BuildConfig.APPLICATION_ID}.action.REFRESH_NOTIFICATION"
     }
 }

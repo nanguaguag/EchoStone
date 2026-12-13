@@ -62,6 +62,8 @@ open class MainActivity : ComponentActivity() {
                         state = state,
                         onToggleGuardian = ::handleGuardianToggle,
                         onToggleSpeakerAntiPollution = viewModel::setSpeakerAntiPollution,
+                        onToggleMinimalNotification = viewModel::setMinimalNotification,
+                        onToggleStealthMode = viewModel::setStealthMode,
                         onRunNativeSmoke = viewModel::runNativeSmokeCheck,
                         onRunRamFreeze = viewModel::runRamFreezeCheck,
                         onRequestPermissions = ::requestRequiredPermissions,

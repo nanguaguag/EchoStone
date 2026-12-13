@@ -13,4 +13,6 @@ interface IGuardianControl {
     void beginSosRecording(IBinder owner);
     void stopSosRecording(IBinder owner);
     void clearSosReview();
+    boolean setMinimalNotification(boolean enabled);
+    boolean setStealthMode(boolean enabled);
 }

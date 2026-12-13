@@ -13,12 +13,14 @@ class HookEntry : IXposedHookLoadPackage {
     override fun handleLoadPackage(lpparam: LoadPackageParam) {
         when (lpparam.packageName) {
             SYSTEM_SERVER_PKG -> SystemServerHook.init(lpparam)
+            SYSTEM_UI_PKG -> SystemUiPrivacyHook.init(lpparam)
             in VOIP_TARGET_PACKAGES -> VoipAudioHook.init(lpparam)
         }
     }
 
     companion object {
         private const val SYSTEM_SERVER_PKG = "android"
+        private const val SYSTEM_UI_PKG = "com.android.systemui"
         private val VOIP_TARGET_PACKAGES = setOf(
             "com.tencent.mm",
             "com.tencent.mobileqq",

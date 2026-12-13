@@ -1,5 +1,6 @@
 package com.melonhu.echovault
 
+import com.melonhu.echovault.EchoVaultApp
 import com.melonhu.echovault.boot.BootStartAction
 import com.melonhu.echovault.boot.ForegroundGuardianAction
 import com.melonhu.echovault.boot.RecordingStartPolicy
@@ -18,6 +19,47 @@ class RecordingStartPolicyTest {
             val expected = if (sdk >= 34) BootStartAction.PROMPT else BootStartAction.START
             assertEquals(expected, policy.decideBootStartAction(sdk, true, false))
         }
+    }
+
+    @Test
+    fun privilegedBackgroundFgsStartsDirectlyAcrossApi29To36() {
+        for (sdk in 29..36) {
+            assertEquals(
+                BootStartAction.START,
+                RecordingStartPolicy.decideBootStartAction(
+                    sdkInt = sdk,
+                    guardianArmed = true,
+                    alreadyRunning = false,
+                    hasPrivilegedBackgroundStart = true
+                )
+            )
+            assertEquals(
+                BootStartAction.SKIP,
+                RecordingStartPolicy.decideBootStartAction(
+                    sdkInt = sdk,
+                    guardianArmed = false,
+                    alreadyRunning = false,
+                    hasPrivilegedBackgroundStart = true
+                )
+            )
+            assertEquals(
+                BootStartAction.SKIP,
+                RecordingStartPolicy.decideBootStartAction(
+                    sdkInt = sdk,
+                    guardianArmed = true,
+                    alreadyRunning = true,
+                    hasPrivilegedBackgroundStart = true
+                )
+            )
+        }
+    }
+
+    @Test
+    fun minimalChannelAndStealthDefaultsMatchInstallIdentity() {
+        assertEquals(EchoVaultApp.CHANNEL_GUARDIAN_MINIMAL, EchoVaultApp.guardianChannelId(minimal = true))
+        assertEquals(EchoVaultApp.CHANNEL_GUARDIAN, EchoVaultApp.guardianChannelId(minimal = false))
+        assertTrue(RecordingStartPolicy.defaultStealthEnabled("com.melonhu.echovault"))
+        assertFalse(RecordingStartPolicy.defaultStealthEnabled("com.melonhu.echodebug"))
     }
 
     @Test

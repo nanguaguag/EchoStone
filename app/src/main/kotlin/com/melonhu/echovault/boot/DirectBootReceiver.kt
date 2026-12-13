@@ -44,9 +44,7 @@ class DirectBootReceiver : BroadcastReceiver() {
                         EchoRuntimeCoordinator.recordEvent("Storage", "Segment index unavailable. Staging kept for retry.")
                     }
                 }
-                if (action != Intent.ACTION_USER_UNLOCKED) {
-                    RecordingStartPolicy.tryStartGuardianAfterBoot(app)
-                }
+                RecordingStartPolicy.tryStartGuardianAfterBoot(app)
             } finally {
                 pending.finish()
             }

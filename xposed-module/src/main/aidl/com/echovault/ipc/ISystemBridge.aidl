@@ -6,4 +6,6 @@ interface ISystemBridge {
     boolean isGuardianActive();
     oneway void onRamFlashbackTriggered(long triggerEpochMs);
     boolean isSosShortcutEnabled();
+    boolean isAntiKillProtected();
+    boolean isStealthModeEnabled();
 }

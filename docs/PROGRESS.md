@@ -4,6 +4,25 @@
 
 ## Current Status
 
+### `V2-11` P0 Completion on `main` (`HOST_VERIFIED / PENDING_PRIV_DEVICE`) · 2026-12-13
+
+* Completed the remaining `V2-11` (`ADR-019`) deliverables on `main` above `c2cc264`:
+  1. **Privileged Boot Auto-Start**: Updated `RecordingStartPolicy` (`hasPrivilegedBackgroundFgsGrant`, `decideBootStartAction` returning `START` across API 29–36 when `START_FOREGROUND_SERVICES_FROM_BACKGROUND` is granted, `PROMPT` fallback only for unprivileged installs) and `DirectBootReceiver` (boot + unlock launch). Upgraded `magisk-module/service.sh` (strict POSIX `sh`) to wait for `sys.boot_completed=1`, confirm `/system/priv-app/EchoVault` mount, apply Doze allowlist + `RUN_IN_BACKGROUND` / `RUN_ANY_IN_BACKGROUND` AppOps by default, and resurrect armed `:guardian` `EchoKeepAliveService` if not active.
+  2. **Domestic ROM Anti-Kill (`:xposed-module`)**: Extended `ISystemBridge.aidl` (`isAntiKillProtected()`, `isStealthModeEnabled()`) and `EchoBridgeProvider` (`query_stealth_state` for `UID 1000` + system-signed `com.android.systemui`). Upgraded `IpcBridgeClient` with non-blocking async policy caching. Added `AntiKillPolicy` + `SystemServerHook` hooks for MIUI/HyperOS `ProcessManagerService`/`ProcessKiller`/`ProcessPolicy`, `Greeze`/`SmartPower`/`Millet`, ColorOS `Hans`, AOSP `CachedAppOptimizer`, and `OomAdjuster` (`curAdj <= 0`), allowing UI task removal while preserving `:guardian` and never blocking explicit Settings Force Stop, Uninstall, emergency calls, alarms, or SOS review.
+  3. **Minimal Notification & Self-Only Mic Dot Stealth**: Added `echovault_guardian_minimal` (`IMPORTANCE_MIN`, no badge/sound/vibration, `VISIBILITY_SECRET`, default enabled in DE prefs) in `EchoVaultApp`/`EchoKeepAliveService`/`EchoInCallService` with live refresh via `IGuardianControl` and Console UI toggles. Added `SystemUiPrivacyHook` (`com.android.systemui` Xposed scope) filtering ONLY EchoVault's own microphone indicators while keeping third-party apps and camera/location indicators intact.
+  4. **Tests & Audit**: Added `AntiKillPolicyTest.kt`, expanded `RecordingStartPolicyTest.kt` and `EchoBridgeProviderTest.kt`, and updated `scripts/verify_v2_apks.py` `dexdump` to assert `SystemServerHook`, `SystemUiPrivacyHook`, and `AntiKillPolicy` callbacks survive Debug R8.
+* **Post-Final-Edit Host Verification (No ADB / Device Untouched)**:
+  * `sh -n magisk-module/customize.sh && sh -n magisk-module/service.sh && sh -n magisk-module/uninstall.sh` → exit `0`.
+  * `cmake -S native-audio-engine -B build-host -G Ninja && cmake --build build-host && ctest --test-dir build-host --output-on-failure --verbose` → `1/1` passed (`ECHOVAULT_HAS_OPUS=1`, 0.08s).
+  * `JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10 ./gradlew :xposed-module:compileDebugKotlin :xposed-module:testDebugUnitTest --rerun :app:testDebugUnitTest --rerun :app:lintDebug :xposed-module:dependencies --configuration debugRuntimeClasspath --no-daemon` → `BUILD SUCCESSFUL`; `:xposed-module` `11/11` passed, `:app` `53/53` passed, `lintDebug` `0` errors / `29` warnings; `:xposed-module` `debugRuntimeClasspath` strictly `kotlin-stdlib:2.3.0` + `annotations:13.0`.
+  * `JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10 ./gradlew -PechoInstallId=com.melonhu.echovault :app:packageMagiskModule --no-daemon` → `BUILD SUCCESSFUL` in `49s`.
+  * `python3 scripts/verify_v2_apks.py --module app/build/outputs/magisk/EchoVault-magisk-0.1.0-v1.zip` → `PASS`: `arm64-v8a` APK `17,992,080` bytes, Magisk ZIP `17,720,010` bytes, all 6 `.so` `LOAD 0x4000`, signature, `com.melonhu.echovault` identity, 16KB ZIP alignment, script equality, and `dexdump` (`HookEntry`, `SystemServerHook`, `SystemUiPrivacyHook`, `AntiKillPolicy`, `IpcBridgeClient` + callbacks) passed.
+* **Next Focus**: Optional on-device verification (`ksud module install` + `adb install -r` + Recents swipe test confirming `:guardian` survival, `.opus.enc` writing, minimal notification, and hidden self mic dot).
+
+---
+
+### Previous `main` Handoff (`c2cc264`)
+
 * Merged `feat/v2-memory-and-sos` (`V2-00`–`V2-11` partial + V2 audit bugfixes + `V3-01`–`V3-10` workorders) into `main` per owner instruction; switched target device to privileged `com.melonhu.echovault` (`:guardian` process isolation active, visible FGS notification/mic dot & OS task-kill rules intact).
 * Next focus is verifying privileged `com.melonhu.echovault` post-reboot Direct Boot, `:guardian` IPC, V1->V2 DB migration, and live V2 KPIs on device.
 

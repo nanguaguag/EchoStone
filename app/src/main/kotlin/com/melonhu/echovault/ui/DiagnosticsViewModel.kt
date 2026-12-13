@@ -47,6 +47,7 @@ internal data class PrivilegeSnapshot(
     val recordAudioGranted: Boolean = false,
     val captureAudioOutputGranted: Boolean = false,
     val controlInCallGranted: Boolean = false,
+    val privilegedBgFgsGranted: Boolean = false,
     val notificationsGranted: Boolean = true,
     val usageAccessGranted: Boolean = false,
     val systemInstall: Boolean = false,
@@ -71,6 +72,8 @@ internal data class DiagnosticsUiState(
     val serviceRunning: Boolean = false,
     val activeMode: CaptureSourceMode = CaptureSourceMode.IDLE,
     val speakerAntiPollutionEnabled: Boolean = true,
+    val minimalNotification: Boolean = true,
+    val stealthMode: Boolean = false,
     val nativeLoaded: Boolean = false,
     val littleCoresPinned: Boolean? = null,
     val privileges: PrivilegeSnapshot = PrivilegeSnapshot(),
@@ -102,6 +105,7 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
             pid = snapshot.pid, mic = snapshot.mic, dashcam = snapshot.ramEnabled, ramActive = snapshot.ramActive,
             sosReviewPending = snapshot.review, serviceRunning = snapshot.running, guardianArmed = snapshot.armed,
             activeMode = snapshot.mode, speakerAntiPollutionEnabled = snapshot.speaker,
+            minimalNotification = snapshot.minimalNotification, stealthMode = snapshot.stealthMode,
             nativeLoaded = snapshot.loaded, littleCoresPinned = snapshot.pinned, nativeMetrics = snapshot.metrics,
             bridgeApiVersion = snapshot.bridge, events = snapshot.events
         )
@@ -132,6 +136,7 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
                 recordAudioGranted = hasPermission(Manifest.permission.RECORD_AUDIO),
                 captureAudioOutputGranted = hasPermission("android.permission.CAPTURE_AUDIO_OUTPUT"),
                 controlInCallGranted = hasPermission("android.permission.CONTROL_INCALL_EXPERIENCE"),
+                privilegedBgFgsGranted = RecordingStartPolicy.hasPrivilegedBackgroundFgsGrant(context),
                 notificationsGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
                     hasPermission(Manifest.permission.POST_NOTIFICATIONS),
                 usageAccessGranted = usageAccessAllowed(context),
@@ -203,6 +208,14 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
 
     fun setSpeakerAntiPollution(enabled: Boolean) {
         viewModelScope.launch { client.call { it.setSpeakerAntiPollution(enabled) } }
+    }
+
+    fun setMinimalNotification(enabled: Boolean) {
+        viewModelScope.launch { client.call { it.setMinimalNotification(enabled) } }
+    }
+
+    fun setStealthMode(enabled: Boolean) {
+        viewModelScope.launch { client.call { it.setStealthMode(enabled) } }
     }
 
     fun runNativeSmokeCheck() = runNativeCheck(freezeRam = false)

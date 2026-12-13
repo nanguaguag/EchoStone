@@ -273,9 +273,27 @@ separate heap under the same app UID. Only main schedules nightly and retention 
 The `:ai` service retains its existing startup and power gates.
 
 `EchoVault` is packaged as a `/system/priv-app` module under `com.melonhu.echovault`
-with `START_FOREGROUND_SERVICES_FROM_BACKGROUND` and `ADR-019` process-isolation
-boundaries. OEM anti-kill hooks (`OomAdjuster`, `ProcessManager` `SwipeUpClean` /
-`LockScreenClean` protection for `:guardian`) remain queued in `V2-11` (`PARTIAL`).
+with `START_FOREGROUND_SERVICES_FROM_BACKGROUND` and `ADR-019` process-isolation,
+domestic ROM anti-kill, and self-only stealth boundaries:
+- **Privileged Boot Auto-Start**: When `START_FOREGROUND_SERVICES_FROM_BACKGROUND` is granted,
+  `RecordingStartPolicy.decideBootStartAction` returns `BootStartAction.START` across API 29–36
+  (launching `:guardian` `EchoKeepAliveService` directly on `LOCKED_BOOT_COMPLETED`,
+  `BOOT_COMPLETED`, and `USER_UNLOCKED`); unprivileged installs still degrade to `PROMPT`.
+  `magisk-module/service.sh` (strict POSIX `sh`) applies Doze allowlist, `RUN_IN_BACKGROUND` /
+  `RUN_ANY_IN_BACKGROUND` AppOps, and resurrects armed `:guardian` after boot by default
+  (opt-out via `disable-doze-helper`).
+- **Domestic ROM Anti-Kill (`:xposed-module`, `android`)**: `SystemServerHook` + `AntiKillPolicy`
+  cache `ISystemBridge.isAntiKillProtected()` asynchronously off hot paths and protect `:guardian`
+  against MIUI/HyperOS `ProcessManagerService`/`ProcessKiller`/`ProcessPolicy` (`SwipeUpClean`,
+  `LockScreenClean`, `OneKeyClean`, `AutoClean`), `Greeze`/`SmartPower`/`Millet`, ColorOS `Hans`,
+  AOSP `CachedAppOptimizer`, and `OomAdjuster` (`curAdj <= 0`), while allowing UI task/main-process
+  removal and never blocking explicit Settings Force Stop, Uninstall, emergency calls, or alarms.
+- **Minimal Notification & Self-Only Mic Dot Stealth**: `EchoVaultApp` defines
+  `echovault_guardian_minimal` (`IMPORTANCE_MIN`, no badge/sound/vibration, `VISIBILITY_SECRET`,
+  default enabled in DE prefs) for collapsed low-disturbance FGS notifications. `SystemUiPrivacyHook`
+  (`com.android.systemui` scope) queries `EchoBridgeProvider` (`query_stealth_state`) asynchronously
+  and filters ONLY EchoVault's own microphone privacy indicator when `stealth_mode` is enabled,
+  preserving all third-party apps' indicators, camera/location indicators, and SOS/boot prompts.
 
 The UI observes the private control Binder while subscribed. No UI singleton owns the
 microphone. The manifest receiver migrates on boot, the guardian runtime receiver handles

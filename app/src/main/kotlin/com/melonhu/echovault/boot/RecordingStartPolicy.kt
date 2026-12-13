@@ -4,9 +4,11 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import com.melonhu.echovault.BuildConfig
 import com.melonhu.echovault.EchoVaultApp
 import com.melonhu.echovault.R
 import com.melonhu.echovault.audio.EchoRuntimeCoordinator
@@ -28,17 +30,24 @@ internal enum class ForegroundGuardianAction {
 internal object RecordingStartPolicy {
     private const val DE_PREFS_NAME = "echovault_de_boot_prefs"
     private const val KEY_GUARDIAN_ARMED = "guardian_armed"
+    private const val KEY_MINIMAL_NOTIFICATION = "minimal_notification"
+    private const val KEY_STEALTH_MODE = "stealth_mode"
     private const val BOOT_PROMPT_NOTIFICATION_ID = 2001
+    internal const val PERM_START_FGS_FROM_BACKGROUND =
+        "android.permission.START_FOREGROUND_SERVICES_FROM_BACKGROUND"
+    private const val PRODUCTION_PACKAGE_ID = "com.melonhu.echovault"
 
-    fun isGuardianArmedInDePrefs(context: Context): Boolean =
+    private fun dePrefs(context: Context) =
         context.createDeviceProtectedStorageContext()
             .getSharedPreferences(DE_PREFS_NAME, Context.MODE_PRIVATE)
+
+    fun isGuardianArmedInDePrefs(context: Context): Boolean =
+        dePrefs(context)
             .getBoolean(KEY_GUARDIAN_ARMED, false)
             .also(EchoRuntimeCoordinator::setGuardianArmed)
 
     fun setGuardianArmedInDePrefs(context: Context, armed: Boolean): Boolean {
-        val saved = context.createDeviceProtectedStorageContext()
-            .getSharedPreferences(DE_PREFS_NAME, Context.MODE_PRIVATE)
+        val saved = dePrefs(context)
             .edit()
             .putBoolean(KEY_GUARDIAN_ARMED, armed)
             .commit()
@@ -46,9 +55,40 @@ internal object RecordingStartPolicy {
         return saved
     }
 
-    fun decideBootStartAction(sdkInt: Int, guardianArmed: Boolean, alreadyRunning: Boolean): BootStartAction =
+    fun isMinimalNotificationInDePrefs(context: Context): Boolean =
+        dePrefs(context).getBoolean(KEY_MINIMAL_NOTIFICATION, true)
+
+    fun setMinimalNotificationInDePrefs(context: Context, minimal: Boolean): Boolean =
+        dePrefs(context)
+            .edit()
+            .putBoolean(KEY_MINIMAL_NOTIFICATION, minimal)
+            .commit()
+
+    fun defaultStealthEnabled(applicationId: String = BuildConfig.APPLICATION_ID): Boolean =
+        applicationId == PRODUCTION_PACKAGE_ID
+
+    fun isStealthModeInDePrefs(context: Context): Boolean =
+        dePrefs(context).getBoolean(KEY_STEALTH_MODE, defaultStealthEnabled())
+
+    fun setStealthModeInDePrefs(context: Context, enabled: Boolean): Boolean =
+        dePrefs(context)
+            .edit()
+            .putBoolean(KEY_STEALTH_MODE, enabled)
+            .commit()
+
+    fun hasPrivilegedBackgroundFgsGrant(context: Context): Boolean =
+        ContextCompat.checkSelfPermission(context, PERM_START_FGS_FROM_BACKGROUND) ==
+            PackageManager.PERMISSION_GRANTED
+
+    fun decideBootStartAction(
+        sdkInt: Int,
+        guardianArmed: Boolean,
+        alreadyRunning: Boolean,
+        hasPrivilegedBackgroundStart: Boolean = false
+    ): BootStartAction =
         when {
             !guardianArmed || alreadyRunning -> BootStartAction.SKIP
+            hasPrivilegedBackgroundStart -> BootStartAction.START
             sdkInt >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> BootStartAction.PROMPT
             else -> BootStartAction.START
         }
@@ -65,9 +105,10 @@ internal object RecordingStartPolicy {
 
     fun tryStartGuardianAfterBoot(context: Context): Boolean {
         val action = decideBootStartAction(
-            Build.VERSION.SDK_INT,
-            isGuardianArmedInDePrefs(context),
-            EchoRuntimeCoordinator.serviceRunning.value
+            sdkInt = Build.VERSION.SDK_INT,
+            guardianArmed = isGuardianArmedInDePrefs(context),
+            alreadyRunning = EchoRuntimeCoordinator.serviceRunning.value,
+            hasPrivilegedBackgroundStart = hasPrivilegedBackgroundFgsGrant(context)
         )
         return performBootStart(action, { startGuardian(context) }, {
             postBootArmingPrompt(context)
