@@ -46,11 +46,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
@@ -66,6 +66,8 @@ class EchoKeepAliveService : Service() {
     private var policyJob: Job? = null
     private var captureJob: Job? = null
     private var source: PcmCaptureSource? = null
+    @Volatile
+    private var activeSink: NativeCaptureSink? = null
     private lateinit var router: BluetoothMicRouter
     private lateinit var foregroundTracker: ForegroundPackageTracker
 
@@ -137,24 +139,50 @@ class EchoKeepAliveService : Service() {
         super.onDestroy()
     }
 
-    private suspend fun monitorAudioPolicy() = coroutineScope {
-        val audio = getSystemService(AudioManager::class.java) ?: return@coroutineScope
+    private suspend fun monitorAudioPolicy() {
+        val audio = getSystemService(AudioManager::class.java) ?: return
         val callbacks = HandlerThread("EchoVault-AudioPolicy").apply { start() }
         val handler = Handler(callbacks.looper)
         val arbitrator = EchoRuntimeCoordinator.arbitrator
         try {
-            coroutineScope {
-                launch { router.monitor(handler, arbitrator) { source?.interruptRead() } }
-                launch { CommunicationBackoff(audio, handler, arbitrator).monitor() }
-                launch { MicConcurrencyMonitor(audio, handler, arbitrator).monitor() }
-                launch { MediaPollutionMonitor(this@EchoKeepAliveService, audio, handler, arbitrator, foregroundTracker).monitor() }
+            supervisorScope {
+                launch {
+                    try {
+                        router.monitor(
+                            handler,
+                            arbitrator,
+                            interrupt = { source?.interruptRead() },
+                            onSceneUpdated = { scene -> activeSink?.updateScene(scene) }
+                        )
+                    } catch (_: SecurityException) {
+                        EchoRuntimeCoordinator.recordEvent("Policy", "Scene/Bluetooth routing monitor unavailable")
+                    }
+                }
+                launch {
+                    try {
+                        CommunicationBackoff(audio, handler, arbitrator).monitor()
+                    } catch (_: SecurityException) {
+                        EchoRuntimeCoordinator.recordEvent("Policy", "Communication mode monitor unavailable")
+                    }
+                }
+                launch {
+                    try {
+                        MicConcurrencyMonitor(audio, handler, arbitrator).monitor()
+                    } catch (_: SecurityException) {
+                        EchoRuntimeCoordinator.recordEvent("Policy", "Mic concurrency monitor unavailable")
+                    }
+                }
+                launch {
+                    try {
+                        MediaPollutionMonitor(this@EchoKeepAliveService, audio, handler, arbitrator, foregroundTracker).monitor()
+                    } catch (_: SecurityException) {
+                        EchoRuntimeCoordinator.recordEvent("Policy", "Media pollution monitor unavailable")
+                    }
+                }
             }
-        } catch (_: SecurityException) {
-            EchoRuntimeCoordinator.recordEvent("Policy", "Audio policy monitoring unavailable")
         } finally {
             callbacks.quitSafely()
         }
-        Unit
     }
 
     private suspend fun captureAmbient(microphone: AndroidMicCaptureSource) =
@@ -189,19 +217,26 @@ class EchoKeepAliveService : Service() {
                             scene = plan.scene
                         )
                         sink?.use {
-                            if (paths.tier == StorageTier.CE_HOT_VAULT &&
-                                EchoBridgeProvider.sosPreferences(this).getBoolean("enabled", false)
-                            ) {
-                                it.sos = SosBuffer.open(SegmentPublisher(storage, paths, index, "sos"))
+                            activeSink = it
+                            try {
+                                if (paths.tier == StorageTier.CE_HOT_VAULT &&
+                                    EchoBridgeProvider.sosPreferences(this).getBoolean("enabled", false)
+                                ) {
+                                    it.sos = SosBuffer.open(SegmentPublisher(storage, paths, index, "sos"))
+                                }
+                                loop.capture(
+                                    microphone, it,
+                                    shouldCapture = {
+                                        val latest = router.plan
+                                        coroutine.isActive && activeMode.value == ambientMode &&
+                                            storage.currentTier() == paths.tier &&
+                                            !latest.scene.muted && latest.input?.id == plan.input?.id
+                                    },
+                                    onMicrophoneOpen = EchoRuntimeCoordinator::setAmbientMicOpen
+                                )
+                            } finally {
+                                activeSink = null
                             }
-                            loop.capture(
-                                microphone, it,
-                                shouldCapture = {
-                                    coroutine.isActive && activeMode.value == ambientMode &&
-                                        storage.currentTier() == paths.tier && !plan.scene.muted && router.plan == plan
-                                },
-                                onMicrophoneOpen = EchoRuntimeCoordinator::setAmbientMicOpen
-                            )
                         } ?: CaptureResult.PROCESS_FAILED
                     }
                 } catch (_: IOException) {

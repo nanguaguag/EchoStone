@@ -20,12 +20,21 @@ internal fun normalize(values: FloatArray): FloatArray {
 
 internal class SpeakerProfileStore(private val connection: () -> SQLiteDatabase) {
     fun queue(uuid: String, label: String, self: Boolean) {
-        require(label.isNotBlank() && label.length <= 32)
+        val clean = label.trim()
+        require(clean.isNotBlank() && clean.length <= 32)
+        val profiles = list()
+        val prior = profiles.singleOrNull { it.label == clean }
+        require(prior != null || profiles.size < 64)
+        if (prior != null) require(prior.self == self)
         connection().execSQL(
             "INSERT OR REPLACE INTO enrollment_queue SELECT segment_uuid,?,? FROM audio_segments " +
                 "WHERE segment_uuid=? AND flags & 2 != 0",
-            arrayOf<Any>(label, if (self) 1 else 0, uuid)
+            arrayOf<Any>(clean, if (self) 1 else 0, uuid)
         )
+    }
+
+    fun dropQueued(uuid: String) {
+        connection().delete("enrollment_queue", "segment_uuid=?", arrayOf(uuid))
     }
 
     fun pending() = connection().rawQuery(
@@ -75,8 +84,9 @@ internal class SpeakerProfileStore(private val connection: () -> SQLiteDatabase)
                 require(prior.embedding.size == unit.size && prior.self == self)
                 for (i in unit.indices) unit[i] += prior.embedding[i] * prior.count
             }
-            val bytes = ByteBuffer.allocate(unit.size * 4)
-            normalize(unit).forEach { bytes.putFloat(it) }
+            val centroid = runCatching { normalize(unit) }.getOrElse { prior?.embedding ?: normalize(sample) }
+            val bytes = ByteBuffer.allocate(centroid.size * 4)
+            centroid.forEach { bytes.putFloat(it) }
             db.execSQL(
                 "INSERT INTO speaker_profiles(label,role,embedding_blob,updated_epoch_ms,enrolled_sample_count) " +
                     "VALUES(?,?,?,?,?) ON CONFLICT(label) DO UPDATE SET embedding_blob=excluded.embedding_blob," +

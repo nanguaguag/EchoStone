@@ -47,6 +47,8 @@ internal class NightlyAiBatchWorker(context: Context, params: WorkerParameters) 
                         try {
                             if (!allowed()) return@withContext Result.retry()
                             store.speakers.complete(uuid, sample)
+                        } catch (_: IllegalArgumentException) {
+                            store.speakers.dropQueued(uuid)
                         } finally {
                             sample.fill(0f)
                         }
@@ -76,12 +78,18 @@ internal class NightlyAiBatchWorker(context: Context, params: WorkerParameters) 
                     val batch = store.pendingAsr()
                     if (batch.isEmpty()) {
                         if (models.installed(ModelManager.bge) && models.installed(ModelManager.vocab)) {
-                            while (allowed()) {
-                                val pending = store.vectors.pending()
-                                if (pending.isEmpty()) break
-                                val vectors = engine.embed(pending.map { it.text })
-                                if (!allowed()) return@withContext Result.retry()
-                                store.vectors.insert(pending, vectors)
+                            try {
+                                while (allowed()) {
+                                    val pending = store.vectors.pending()
+                                    if (pending.isEmpty()) break
+                                    val vectors = engine.embed(pending.map { it.text })
+                                    if (!allowed()) return@withContext Result.retry()
+                                    store.vectors.insert(pending, vectors)
+                                }
+                            } catch (cancel: CancellationException) {
+                                throw cancel
+                            } catch (_: Exception) {
+                                // Keep vector indexing isolated so digest and metrics still run.
                             }
                         }
                         if (LlmPolicy.eligible(context) && models.installed(ModelManager.qwen)) {

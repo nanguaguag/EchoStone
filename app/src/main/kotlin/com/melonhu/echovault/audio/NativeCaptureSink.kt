@@ -9,20 +9,30 @@ import java.nio.ByteBuffer
 /** All methods and the native handle are confined to one capture worker. */
 internal class NativeCaptureSink private constructor(
     private val handle: Long,
+    private val sourceTag: String,
     private val publisher: SegmentPublisher,
     private val contextAnchors: ContextAnchorProvider,
     private val controls: CaptureControls.Owner,
     private val peer: PeerMetadata?
 ) : PcmCaptureSink, AutoCloseable {
     var sos: SosBuffer? = null
+    private val pendingScene = java.util.concurrent.atomic.AtomicReference<Scene?>()
     private var firstBurst = true
     private var lastStats = LongArray(5)
+
+    fun updateScene(scene: Scene) {
+        pendingScene.set(scene)
+    }
 
     override fun process(buffer: ByteBuffer, length: Int, timestampMs: Long): Boolean {
         if (handleShred()) {
             buffer.clear()
             while (buffer.hasRemaining()) buffer.put(0)
             return true
+        }
+        pendingScene.getAndSet(null)?.let { updated ->
+            publisher.sleep = updated.sleep
+            NativeAudioEngine.nativeSetMode(handle, sourceTag, updated.bitrate)
         }
         sos?.feed(buffer, length, timestampMs)
         val result = NativeAudioEngine.nativeProcessPcmDirect(handle, buffer, length, timestampMs)
@@ -90,7 +100,7 @@ internal class NativeCaptureSink private constructor(
         ): NativeCaptureSink? {
             if (!NativeAudioEngine.ensureLoaded()) return null
             if (!publisher.prepare()) return null
-            val model = if (sampleRateHz == 16000 && channels == 1 && sourceTag == "amb") {
+            val model = if (sampleRateHz == 16000 && channels == 1 && (sourceTag == "amb" || sourceTag == "bt")) {
                 publisher.sileroModel()
             } else null
             val handle = NativeAudioEngine.nativeCreate(
@@ -113,7 +123,7 @@ internal class NativeCaptureSink private constructor(
                 NativeAudioEngine.nativeDestroy(handle)
                 return null
             }
-            return NativeCaptureSink(handle, publisher, contextAnchors, CaptureControls.Owner(ramOnly), peer)
+            return NativeCaptureSink(handle, sourceTag, publisher, contextAnchors, CaptureControls.Owner(ramOnly), peer)
         }
     }
 }

@@ -33,9 +33,14 @@ internal class ColdArchiveWorker(context: Context, params: WorkerParameters) : C
                 val days = store.queryExpired(cutoff).filter {
                     it.coldArchiveKey == null && it.relativePath.endsWith(".opus.enc")
                 }.map { it.relativePath.substringBefore('/') }.distinct()
-                for (date in days) backup.archiveDay(date).getOrThrow()
+                var hadFailure = false
+                for (date in days) {
+                    check(AiBatchPolicy.eligible(app))
+                    if (backup.archiveDay(date).isFailure) hadFailure = true
+                }
                 check(AiBatchPolicy.eligible(app))
                 RetentionCleaner(storage.ceAudioRoot(), store, storage).prune()
+                if (hadFailure) return@withContext Result.retry()
             }
             Result.success()
         } catch (cancel: CancellationException) {
@@ -74,11 +79,20 @@ internal class ColdBackup(
             checkpoint()
             val date = LocalDate.parse(dateIso)
             val stager = ColdArchiveStager(storage, store, ColdKeyCustody(storage, app))
-            val key = store.pendingObject(dateIso) ?: stager.stage(date, cutoff, ::checkpoint)
-                ?: return@withContext Result.success(Unit)
+            var key = store.pendingObject(dateIso)
+            if (key != null) {
+                val existingObj = store.coldObject(key, false)
+                val existingFile = File(storage.ceAudioRoot().parentFile, "cold/$key")
+                if (existingObj == null || !existingFile.isFile || existingFile.length() != existingObj.size) {
+                    store.dropUnverifiedArchive(key)
+                    existingFile.delete()
+                    key = null
+                }
+            }
+            if (key == null) key = stager.stage(date, cutoff, ::checkpoint) ?: return@withContext Result.success(Unit)
             val obj = checkNotNull(store.coldObject(key, false))
             val file = File(storage.ceAudioRoot().parentFile, "cold/$key")
-            check(file.length() == obj.size)
+            check(file.isFile && file.length() == obj.size)
             checkpoint()
             send(file, obj)
             checkpoint()

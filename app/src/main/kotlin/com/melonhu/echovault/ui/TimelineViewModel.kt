@@ -70,9 +70,11 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
             val term = filter.term.trim()
             val lexical = store.timeline(term, filter.source, filter.emotion, filter.anchor, filter.speaker, filter.cell)
             val results = if (filter.related) {
-                val query = if (com.melonhu.echovault.core.ai.AiBatchPolicy.eligible(app)) {
-                    runCatching { com.melonhu.echovault.core.ai.SenseVoiceAsrEngine(app, storage)
-                        .embed(listOf(term)) }.getOrNull()
+                val models = ModelManager(storage)
+                val query = if (models.installed(ModelManager.bge) && models.installed(ModelManager.vocab)) {
+                    runCatching {
+                        com.melonhu.echovault.core.ai.SenseVoiceAsrEngine(app, storage).embedQuery(term)
+                    }.getOrNull()
                 } else null
                 currentCoroutineContext().ensureActive()
                 runCatching { store.related(lexical, query) }.getOrDefault(lexical)
@@ -85,9 +87,13 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
             val speakers = store.facets(true)
             val cells = store.facets(false)
             mutable.update {
-                if (it.filters == filter) it.copy(hits = results, anchors = anchors, speakers = speakers, cells = cells)
-                else it
+                if (it.filters == filter) {
+                    val clearedStatus = if (it.status == "暂时无法读取加密索引") "" else it.status
+                    it.copy(hits = results, anchors = anchors, speakers = speakers, cells = cells, status = clearedStatus)
+                } else it
             }
+        } catch (cancel: CancellationException) {
+            throw cancel
         } catch (_: Exception) {
             mutable.update { it.copy(status = "暂时无法读取加密索引") }
         }

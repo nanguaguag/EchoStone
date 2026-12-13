@@ -14,19 +14,25 @@ internal class ColdConfig(private val storage: StorageTierManager) {
     fun save(destination: Destination) = storage.withPublicationLock {
         val prior = load()
         require(prior == null || prior.base == destination.base)
-        val buffer = ByteArrayOutputStream()
-        DataOutputStream(buffer).use {
-            it.writeUTF(destination.base)
-            it.writeUTF(destination.user)
-            it.writeUTF(destination.password)
-            it.writeUTF(destination.region)
+        val buffer = object : ByteArrayOutputStream() {
+            fun wipe() = buf.fill(0)
         }
-        val bytes = buffer.toByteArray()
         try {
-            require(bytes.size <= 16384)
-            atomicWrite(file) { storage.keys().audio.seal(bytes.inputStream(), bytes.size.toLong(), it) }
+            DataOutputStream(buffer).use {
+                it.writeUTF(destination.base)
+                it.writeUTF(destination.user)
+                it.writeUTF(destination.password)
+                it.writeUTF(destination.region)
+            }
+            val bytes = buffer.toByteArray()
+            try {
+                require(bytes.size <= 16384)
+                atomicWrite(file) { storage.keys().audio.seal(bytes.inputStream(), bytes.size.toLong(), it) }
+            } finally {
+                bytes.fill(0)
+            }
         } finally {
-            bytes.fill(0)
+            buffer.wipe()
         }
     }
 

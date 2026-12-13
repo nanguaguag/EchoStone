@@ -20,12 +20,17 @@ internal class ColdArchiveStager(
     fun stage(day: LocalDate, cutoff: Long, checkpoint: () -> Unit): String? {
         checkpoint()
         val root = storage.ceAudioRoot()
-        val files = store.queryExpired(cutoff).filter {
-            it.coldArchiveKey == null && it.relativePath.startsWith("$day/") && it.relativePath.endsWith(".opus.enc")
-        }.associate {
-            val source = File(root, it.relativePath)
-            require(source.isFile && source.length() == it.sizeBytes)
-            UUID.fromString(it.segmentUuid) to source
+        sweepOrphans(root.parentFile)
+        val files = buildMap {
+            for (row in store.queryExpired(cutoff)) {
+                if (row.coldArchiveKey != null || !row.relativePath.startsWith("$day/") ||
+                    !row.relativePath.endsWith(".opus.enc")
+                ) continue
+                val source = File(root, row.relativePath)
+                if (source.isFile && source.length() == row.sizeBytes) {
+                    put(UUID.fromString(row.segmentUuid), source)
+                }
+            }
         }
         if (files.isEmpty()) return null
         val salt = ByteArray(32).also(java.security.SecureRandom()::nextBytes)
@@ -46,5 +51,15 @@ internal class ColdArchiveStager(
             throw error
         }
         return key
+    }
+
+    private fun sweepOrphans(vaultDir: File?) {
+        val coldDir = File(vaultDir ?: return, "cold")
+        if (!coldDir.isDirectory) return
+        val live = store.pendingArchiveKeys()
+        coldDir.walkTopDown().filter { it.isFile && it.name.endsWith(".agebin") }.forEach { candidate ->
+            val rel = candidate.relativeTo(coldDir).invariantSeparatorsPath
+            if (rel !in live) candidate.delete()
+        }
     }
 }

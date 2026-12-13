@@ -100,6 +100,20 @@ class SegmentStoreContractTest {
         assertEquals(record, SegmentSidecar.read(audio))
     }
 
+    @Test
+    fun schemaAssetSeparatesAllDdlStatements() {
+        val schema = File("src/main/assets/segment_schema.sql").readText()
+        val statements = com.melonhu.echovault.storage.SqlcipherSegmentStore.schemaStatements(schema)
+        assertTrue(statements.any { it.contains("idx_segments_start_ms") })
+        assertTrue(statements.any { it.contains("idx_segments_tier") })
+        for (stmt in statements) {
+            if (!stmt.uppercase().startsWith("CREATE TRIGGER")) {
+                assertEquals("Each non-trigger DDL chunk must hold exactly one statement: $stmt",
+                    1, stmt.count { it == ';' })
+            }
+        }
+    }
+
     private fun ceRecord(uuid: String, start: Long) = deRecord(uuid, start).copy(
         storageTier = StorageTier.CE_HOT_VAULT,
         relativePath = "2026-12-12/003411_000_call_${start.toString().padStart(4, '0')}.opus"

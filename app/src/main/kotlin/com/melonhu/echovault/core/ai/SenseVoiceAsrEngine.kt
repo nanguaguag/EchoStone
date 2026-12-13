@@ -120,6 +120,14 @@ internal class SenseVoiceAsrEngine(
         }
     }
 
+    suspend fun embedQuery(text: String): FloatArray = withContext(Dispatchers.IO) {
+        val trimmed = text.trim().take(256)
+        require(trimmed.isNotEmpty())
+        bound { remote ->
+            remote.embedQuery(trimmed).also { check(it.size == 512) }
+        }
+    }
+
     private suspend fun infer(file: File, options: android.os.Bundle): String = bound { remote ->
         coroutineScope {
             val (read, write) = ParcelFileDescriptor.createReliablePipe()
@@ -145,9 +153,19 @@ internal class SenseVoiceAsrEngine(
             } finally {
                 if (!request.isCompleted) runCatching { remote.cancelBatch() }
             }
+            if (result == "corrupt") {
+                writer.cancel()
+                val writerError = runCatching { writer.await() }.exceptionOrNull()
+                if (writerError is AEADBadTagException) throw writerError
+                throw CorruptAudioException()
+            }
+            if (result.isNullOrEmpty()) {
+                writer.cancel()
+                val writerError = runCatching { writer.await() }.exceptionOrNull()
+                if (writerError is AEADBadTagException) throw writerError
+                throw IOException("No inference response")
+            }
             writer.await()
-            if (result == "corrupt") throw CorruptAudioException()
-            if (result.isNullOrEmpty()) throw IOException("No inference response")
             result
         }
     }

@@ -4,14 +4,28 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <string>
 
 extern "C" float echo_cosine(const float*, const float*, size_t);
 namespace {
 constexpr int dims = 512;
 
+// Process-lifetime handle for libonnxruntime.so; never dlclose() on bionic.
+const OrtApi* load_ort_api() {
+    static std::once_flag once;
+    static const OrtApi* cached = nullptr;
+    std::call_once(once, []() {
+        void* handle = dlopen("libonnxruntime.so", RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE);
+        if (!handle) handle = dlopen("libonnxruntime.so", RTLD_NOW | RTLD_LOCAL);
+        if (!handle) return;
+        auto get_api = reinterpret_cast<decltype(&OrtGetApiBase)>(dlsym(handle, "OrtGetApiBase"));
+        if (get_api) cached = get_api()->GetApi(ORT_API_VERSION);
+    });
+    return cached;
+}
+
 struct Session {
-    void* lib = nullptr;
     const OrtApi* api = nullptr;
     OrtEnv* env = nullptr;
     OrtSessionOptions* opts = nullptr;
@@ -31,7 +45,6 @@ struct Session {
         if (model) api->ReleaseSession(model);
         if (opts) api->ReleaseSessionOptions(opts);
         if (env) api->ReleaseEnv(env);
-        if (lib) dlclose(lib);
     }
 
     void check(OrtStatus* status) {
@@ -42,10 +55,8 @@ struct Session {
     }
 
     void open(const char* path) {
-        lib = dlopen("libonnxruntime.so", RTLD_NOW | RTLD_LOCAL);
-        if (!lib) throw 1;
-        auto get_api = reinterpret_cast<decltype(&OrtGetApiBase)>(dlsym(lib, "OrtGetApiBase"));
-        if (!get_api || !(api = get_api()->GetApi(ORT_API_VERSION))) throw 1;
+        api = load_ort_api();
+        if (!api) throw 1;
         check(api->CreateEnv(ORT_LOGGING_LEVEL_FATAL, "embedding", &env));
         check(api->CreateSessionOptions(&opts));
         check(api->SetIntraOpNumThreads(opts, 2));

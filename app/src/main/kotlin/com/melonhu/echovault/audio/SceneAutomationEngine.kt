@@ -51,10 +51,12 @@ internal class SceneAutomationEngine(private val context: Context) {
     }
 
     fun load(): SceneRules {
-        if (!file.exists()) return SceneRules()
-        return file.inputStream().buffered().use {
+        val target = file
+        if (!target.isFile) return SceneRules()
+        return target.inputStream().buffered().use {
             val input = java.io.DataInputStream(it)
-            require(ByteArray(32).also(input::readFully).contentEquals(salt))
+            val fileSalt = ByteArray(32).also(input::readFully)
+            cached = fileSalt
             fun optional() = if (input.readBoolean()) ByteArray(32).also(input::readFully) else null
             SceneRules(input.readBoolean(), input.readBoolean(), input.readBoolean(), optional(), optional(), optional())
         }

@@ -24,13 +24,19 @@ internal class Destination(val base: String, val user: String, val password: Str
         require(uri.normalize() == uri && uri.rawPath.matches(Regex("[/a-zA-Z0-9._~-]*")))
         require(user.isNotEmpty() && password.isNotEmpty() && ':' !in user)
         require(region.matches(Regex("[a-z0-9-]*")))
-        if (region.isNotEmpty()) require(user.matches(Regex("[A-Za-z0-9]+")))
+        if (region.isNotEmpty()) require(user.matches(Regex("[A-Za-z0-9._-]+")))
     }
+
+    internal val canonicalHost: String
+        get() {
+            val host = requireNotNull(uri.host).lowercase(java.util.Locale.ROOT)
+            return if (uri.port > 0 && uri.port != 443) "$host:${uri.port}" else host
+        }
 
     fun headers(
         method: String, path: String, hash: String, range: String?, now: Instant = Instant.now()
     ): Map<String, String> {
-        val headers = sortedMapOf("host" to uri.rawAuthority)
+        val headers = sortedMapOf("host" to canonicalHost)
         if (range != null) headers["range"] = range
         if (region.isEmpty()) {
             headers["Authorization"] = "Basic " + Base64.getEncoder().encodeToString("$user:$password".toByteArray())
@@ -136,7 +142,7 @@ internal class ColdRemote(
         require(year.matches(Regex("[0-9]{4}")))
         checkpoint()
         val uri = destination.uri
-        val path = "${uri.rawPath}/$year"
+        val path = "${uri.rawPath}/$year/"
         val auth = destination.headers("MKCOL", path, emptyHash, null).getValue("Authorization")
         val port = if (uri.port < 0) 443 else uri.port
         java.net.Socket().use { tcp ->
@@ -146,12 +152,12 @@ internal class ColdRemote(
                 tls.soTimeout = 15000
                 tls.sslParameters = tls.sslParameters.apply { endpointIdentificationAlgorithm = "HTTPS" }
                 tls.startHandshake()
-                val request = "MKCOL $path HTTP/1.1\r\nHost: ${uri.rawAuthority}\r\nAuthorization: $auth\r\n" +
+                val request = "MKCOL $path HTTP/1.1\r\nHost: ${destination.canonicalHost}\r\nAuthorization: $auth\r\n" +
                     "Content-Length: 0\r\nConnection: close\r\n\r\n"
                 tls.outputStream.write(request.toByteArray())
                 val status = ByteArray(12)
                 java.io.DataInputStream(tls.inputStream).readFully(status)
-                check(String(status) in listOf("HTTP/1.1 201", "HTTP/1.1 405"))
+                check(String(status).matches(Regex("HTTP/1\\.[01] (201|405)")))
             }
         }
     }

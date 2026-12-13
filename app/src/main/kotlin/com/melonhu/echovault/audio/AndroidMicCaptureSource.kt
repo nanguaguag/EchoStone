@@ -39,7 +39,17 @@ internal class AndroidMicCaptureSource(private val audioSources: IntArray) : Pcm
                     EchoRuntimeCoordinator.rememberRecordingSession(attempt.audioSessionId)
                     attempt.startRecording()
                     if (attempt.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
-                        if (device != null && attempt.routedDevice?.id != device.id) continue
+                        if (device != null) {
+                            // Give AudioFlinger brief time to settle async Bluetooth SCO/BLE routing.
+                            var settled = attempt.routedDevice
+                            var checks = 0
+                            while (settled != null && settled.id != device.id && checks < 6) {
+                                Thread.sleep(50)
+                                settled = attempt.routedDevice
+                                checks++
+                            }
+                            if (settled != null && settled.id != device.id) continue
+                        }
                         record = attempt
                         return@synchronized true
                     }

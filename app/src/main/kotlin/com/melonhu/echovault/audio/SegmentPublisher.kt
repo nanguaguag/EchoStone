@@ -21,7 +21,8 @@ internal class SegmentPublisher(
     private val paths: StorageTierPaths,
     private val index: SegmentIndex,
     private val sourceTag: String,
-    private val sleep: Boolean = false
+    @Volatile
+    var sleep: Boolean = false
 ) {
     val captureDir = File(paths.audioOutputDir, ".capture-$sourceTag")
 

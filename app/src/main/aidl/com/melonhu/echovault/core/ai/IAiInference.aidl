@@ -8,7 +8,10 @@ interface IAiInference {
     oneway void cancelBatch();
     boolean syncCold(in ParcelFileDescriptor sealedFile, in Bundle options);
     float[] embed(in String[] texts);
+    float[] embedQuery(String text);
     String generate(String prompt);
+    String generateForeground(String prompt);
+    void finishGenerate();
     String caption(in float[] samples);
     void finishCaptions();
 }

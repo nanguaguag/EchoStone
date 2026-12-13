@@ -34,7 +34,7 @@ internal class ColdKeyCustody(private val storage: StorageTierManager, private v
 
     fun generate(): List<String> {
         val bytes = ByteArray(33).also(SecureRandom()::nextBytes)
-        bytes[32] = MessageDigest.getInstance("SHA-256").digest(bytes.copyOf(32))[0]
+        bytes[32] = MessageDigest.getInstance("SHA-256").apply { update(bytes, 0, 32) }.digest()[0]
         return try {
             List(24) { word ->
                 var index = 0
@@ -70,7 +70,8 @@ internal class ColdKeyCustody(private val storage: StorageTierManager, private v
         storage.requireCeAvailable()
         require(words.size == 24)
         val bytes = ByteArray(33)
-        val spec = PBEKeySpec(words.joinToString(" ").toCharArray(), "mnemonic".toByteArray(), 2048, 512)
+        val phraseChars = words.joinToString(" ").toCharArray()
+        val spec = PBEKeySpec(phraseChars, "mnemonic".toByteArray(), 2048, 512)
         val seed = try {
             words.forEachIndexed { i, word ->
                 val index = dictionary.indexOf(word)
@@ -81,10 +82,11 @@ internal class ColdKeyCustody(private val storage: StorageTierManager, private v
                     bytes[bit / 8] = (bytes[bit / 8].toInt() * 2 + value).toByte()
                 }
             }
-            require(MessageDigest.getInstance("SHA-256").digest(bytes.copyOf(32))[0] == bytes[32])
+            require(MessageDigest.getInstance("SHA-256").apply { update(bytes, 0, 32) }.digest()[0] == bytes[32])
             SecretKeyFactory.getInstance("PBKDF2WithHmacSHA512").generateSecret(spec).encoded
         } finally {
             bytes.fill(0)
+            phraseChars.fill('\u0000')
             spec.clearPassword()
         }
         val secret = ByteArray(32)
@@ -111,42 +113,60 @@ internal class ColdKeyCustody(private val storage: StorageTierManager, private v
         }
     }
 
+    private fun generateHardwareKey(): SecretKey {
+        val usage = KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+        val spec = KeyGenParameterSpec.Builder(ALIAS, usage).setKeySize(256)
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setUserAuthenticationRequired(true).build()
+        return KeyGenerator.getInstance("AES", PROVIDER).apply { init(spec) }.generateKey()
+    }
+
     /** Authenticate this exact cipher via BiometricPrompt.CryptoObject before finishing on I/O. */
     fun prepareEscrow(enroll: Boolean): Cipher = storage.withPublicationLock {
-        val pub = recipientKey()
+        recipientKey()
         val store = KeyStore.getInstance(PROVIDER).apply { load(null) }
-        val key = store.getKey(ALIAS, null) as? SecretKey ?: run {
+        var key = store.getKey(ALIAS, null) as? SecretKey ?: run {
             check(enroll && !wrapped.exists())
-            val usage = KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
-            val spec = KeyGenParameterSpec.Builder(ALIAS, usage).setKeySize(256)
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .setUserAuthenticationRequired(true).build()
-            KeyGenerator.getInstance("AES", PROVIDER).apply { init(spec) }.generateKey()
+            generateHardwareKey()
         }
         val info = SecretKeyFactory.getInstance("AES", PROVIDER).getKeySpec(key, KeyInfo::class.java) as KeyInfo
         @Suppress("DEPRECATION")
         check(info.isInsideSecureHardware && info.isUserAuthenticationRequired)
-        Cipher.getInstance("AES/GCM/NoPadding").apply {
-            if (enroll) init(Cipher.ENCRYPT_MODE, key)
-            else init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, wrapped.readBytes(), 0, 12))
-            updateAAD(pub)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        if (enroll) {
+            try {
+                cipher.init(Cipher.ENCRYPT_MODE, key)
+            } catch (_: java.security.InvalidKeyException) {
+                store.deleteEntry(ALIAS)
+                wrapped.delete()
+                key = generateHardwareKey()
+                cipher.init(Cipher.ENCRYPT_MODE, key)
+            }
+        } else {
+            check(wrapped.isFile && wrapped.length() == 60L)
+            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, wrapped.readBytes(), 0, 12))
         }
+        // Do NOT call updateAAD before BiometricPrompt authentication; KeyMint rejects updateAAD without auth token.
+        cipher
     }
 
     fun finishEnrollment(cipher: Cipher, words: List<String>, passphrase: String = "") =
         recover(words, passphrase) { secret ->
+            cipher.updateAAD(recipientKey())
             val data = cipher.iv + cipher.doFinal(secret)
             require(data.size == 60)
             storage.withPublicationLock { atomicWrite(wrapped) { it.write(data) } }
         }
 
     fun <T> unlock(cipher: Cipher, use: (ByteArray) -> T): T {
+        check(wrapped.isFile && wrapped.length() == 60L)
         val data = wrapped.readBytes()
-        require(data.size == 60)
+        val pub = recipientKey()
+        cipher.updateAAD(pub)
         val key = cipher.doFinal(data, 12, 48)
         try {
-            require(publicKey(key).contentEquals(recipientKey()))
+            require(publicKey(key).contentEquals(pub))
             return use(key)
         } finally {
             key.fill(0)

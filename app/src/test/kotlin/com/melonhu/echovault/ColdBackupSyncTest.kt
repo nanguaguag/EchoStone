@@ -22,6 +22,13 @@ class ColdBackupSyncTest {
         // Independently computed with Python hashlib and hmac.
         assertEquals("6d213a8e5b4336531068e7e5c793b317caed4b560286f1879da4da39fd3d697f",
             headers.getValue("Authorization").substringAfter("Signature="))
+        // Canonical host strips explicit :443 and lowercases host; access key allows '-' and '_'.
+        val upperPort = Destination(
+            "https://ExampleBucket.S3.AmazonAWS.com:443", "AKIA_test-01", ('A'..'Z').joinToString(""), "us-east-1"
+        )
+        assertEquals("examplebucket.s3.amazonaws.com", upperPort.canonicalHost)
+        assertEquals("examplebucket.s3.amazonaws.com",
+            upperPort.headers("GET", "/test.txt", sha256(ByteArray(0)).hex(), null)["host"])
     }
 
     @Test

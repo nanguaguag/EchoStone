@@ -160,12 +160,36 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
         arrayOf("$day/%")
     ).use { if (it.moveToFirst()) it.getString(0) else null }
 
+    fun dropUnverifiedArchive(key: String) = storage.withPublicationLock {
+        val db = writable()
+        db.beginTransaction()
+        try {
+            if (coldObject(key, false) != null) {
+                db.execSQL("DELETE FROM cold_entries WHERE object_key=?", arrayOf(key))
+                db.execSQL("DELETE FROM cold_archives WHERE object_key=? AND verified=0", arrayOf(key))
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun pendingArchiveKeys(): Set<String> = readable().rawQuery(
+        "SELECT object_key FROM cold_archives WHERE verified=0", emptyArray<String>()
+    ).use { c -> buildSet { while (c.moveToNext()) add(c.getString(0)) } }
+
     fun verifyArchive(obj: ColdObject) = storage.withPublicationLock {
         val db = writable()
         db.beginTransaction()
         try {
             val current = checkNotNull(coldObject(obj.key, false))
             check(current.size == obj.size && current.digest.contentEquals(obj.digest))
+            val missingOffsets = db.rawQuery(
+                "SELECT count(*) FROM cold_entries e LEFT JOIN cold_offsets o USING(segment_uuid) " +
+                    "WHERE e.object_key=? AND (o.byte_offset IS NULL OR o.byte_length IS NULL)",
+                arrayOf(obj.key)
+            ).use { it.moveToFirst(); it.getLong(0) }
+            check(missingOffsets == 0L) { "Missing cold offsets for staged archive" }
             db.execSQL(
                 "UPDATE audio_segments SET cold_archive_key=?, " +
                     "cold_byte_offset=(SELECT byte_offset FROM cold_offsets e WHERE " +

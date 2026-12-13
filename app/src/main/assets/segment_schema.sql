@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS audio_segments (
 );
 
 CREATE INDEX IF NOT EXISTS idx_segments_start_ms ON audio_segments(start_epoch_ms);
+
 CREATE INDEX IF NOT EXISTS idx_segments_tier ON audio_segments(storage_tier);
 
 CREATE TABLE IF NOT EXISTS transcript_segments (

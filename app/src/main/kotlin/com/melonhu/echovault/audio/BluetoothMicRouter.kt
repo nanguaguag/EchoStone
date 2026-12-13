@@ -28,7 +28,12 @@ internal class BluetoothMicRouter(
         changed.trySend(Unit)
     }
 
-    suspend fun monitor(handler: Handler, arbiter: AudioArbitrator, interrupt: () -> Unit) {
+    suspend fun monitor(
+        handler: Handler,
+        arbiter: AudioArbitrator,
+        interrupt: () -> Unit,
+        onSceneUpdated: (Scene) -> Unit = {}
+    ) {
         val callback = object : AudioDeviceCallback() {
             override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
                 changed.trySend(Unit)
@@ -43,19 +48,26 @@ internal class BluetoothMicRouter(
             while (currentCoroutineContext().isActive) {
                 val next = try {
                     val rules = scenes.load()
-                    val bt = audio.getDevices(AudioManager.GET_DEVICES_INPUTS).firstOrNull {
-                        accepts(true, it.isSource, it.type) && it.id != rejected
+                    val btInputs = audio.getDevices(AudioManager.GET_DEVICES_INPUTS).filter {
+                        accepts(true, it.isSource, it.type)
                     }
-                    val scene = scenes.sample(rules, bt?.productName?.toString(),
+                    val btAccessory = btInputs.firstOrNull()
+                    val btPreferred = btInputs.firstOrNull { it.id != rejected }
+                    val scene = scenes.sample(rules, btAccessory?.productName?.toString(),
                         if (rules.automatic) foreground.current() else null)
-                    MicPlan(scene, bt?.takeIf { rules.bluetooth })
+                    MicPlan(scene, btPreferred?.takeIf { rules.bluetooth })
                 } catch (_: Exception) {
                     MicPlan(Scene(muted = true))
                 }
                 val previous = plan
                 plan = next
                 arbiter.updateSignals { it.copy(privacyMuted = next.scene.muted) }
-                if (previous.input?.id != next.input?.id || previous.scene != next.scene) interrupt()
+                val routeChanged = previous.input?.id != next.input?.id || previous.scene.muted != next.scene.muted
+                if (routeChanged) {
+                    interrupt()
+                } else if (previous.scene != next.scene) {
+                    onSceneUpdated(next.scene)
+                }
                 withTimeoutOrNull(15000) { changed.receive() }
             }
         } finally {
