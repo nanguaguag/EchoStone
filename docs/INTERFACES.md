@@ -361,14 +361,16 @@ calls run on I/O workers. The binding timeout does not interrupt in-flight Binde
 * `snapshot()` returns a Bundle every 500 ms while observed. pid 0 means disconnected.
   Fields are pid, armed, running, mode, mic, foreground, speaker, native, optional pinned
   and bridge, metrics (five native counters in JNI order), events (id, time, source,
-  message), ramEnabled, ramActive, sosEnabled, available, recording, review, queue
-  (up to ten relative vault paths), `minimalNotification`, and `stealthMode`. No audio
+  message), ramEnabled, ramActive, sosEnabled, available, recording, review, `voipActive`,
+  queue (up to ten relative vault paths), `minimalNotification`, and `stealthMode`. No audio
   bytes or transcript text cross this channel.
 * `setArmed` persists the DE setting and stops on disable. A visible UI starts the
   service after successful opt-in. `setSpeakerAntiPollution`, `setRamMode`,
   `requestRamFreeze`, `setSosEnabled`, `setMinimalNotification` (live-refreshes FGS
-  notification channel `echovault_guardian_minimal` vs `echovault_guardian`), and
-  `setStealthMode` target the guardian owner.
+  notification channel `echovault_guardian_minimal` vs `echovault_guardian`),
+  `setStealthMode`, `stopAndWipeForDuress()`, `setVoipHookPackages(String[])`,
+  `getVoipHookPackages()`, `setLiveKwsPhrase(String)`, and `setClassroomMicActive(boolean)`
+  target the guardian owner.
 * `ISystemBridge.aidl` appends UID-1000-verified `isAntiKillProtected()` and
   `isStealthModeEnabled()`. `EchoBridgeProvider` also exposes `query_stealth_state`
   for kernel-verified `UID 1000` or system-signed `com.android.systemui` callers,
@@ -510,6 +512,9 @@ Schema 8 utterance_vec stores 512 little-endian floats per transcript row with c
 delete. IAiInference.embed handles power-gated batching (up to 32 inputs); IAiInference.embedQuery
 handles foreground single-query interactive semantic search (UID + screen-on + thermal gated).
 Fuse up to 100 hits per list with RRF k=60. Sound map filters existing cell IDs by time.
+*(Note: in `v0.3.0-v3`, `ContextAnchorProvider.snapshot()` populates `foregroundAppPkg` and
+`btDeviceName`; salted `wifiSsid` and coarse `cellId` sampling plus the full Sound Map spatial UI
+and Exobrain multi-turn RAG Q&A are queued in Phase 4 `V4-01` & `V4-03`.)*
 
 ### V3-09
 

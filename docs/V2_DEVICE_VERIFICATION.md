@@ -107,3 +107,15 @@ adb -s "$SERIAL" shell run-as com.melonhu.echodebug cat shared_prefs/vault_probe
 * The native capture spool can contain private plaintext before sealing. Overwriting
   and unlinking files cannot guarantee flash block erasure. A snapshot cannot rule out
   plaintext left by a crash. No live recordings, user transcripts or V1 data were tested.
+
+---
+
+## Production `com.melonhu.echovault` `V2-11` Real-Device Verification · 2026-12-13
+
+Executed on physical Xiaomi `23078RKD5C` (`corot`, Android 13 SDK 33, MIUI 14 `V140`, KernelSU + LSPosed, serial `192.168.31.180:5554`) running unified `main` `v0.3.0-v3` (`versionCode=3`):
+
+1. **Privileged Mount & SHA-256 Parity**: `/system/priv-app/EchoVault/EchoVault.apk`, `/data/adb/modules/echovault/system/priv-app/EchoVault/EchoVault.apk`, and active `/data/app/.../base.apk` shared SHA-256 `d3ef0e73d42ddcd0a6df82a994e4a03e0caebbe95a3fe233b17891ceec0aaea1` (`19,988,464` bytes). `PRIVILEGED` flag plus `CAPTURE_AUDIO_OUTPUT`, `CONTROL_INCALL_EXPERIENCE`, `START_FOREGROUND_SERVICES_FROM_BACKGROUND`, `RECORD_AUDIO`, and `POST_NOTIFICATIONS` all `granted=true`.
+2. **Post-Reboot Auto-Start & Doze/AppOps**: `service.sh` executed on boot; `dumpsys deviceidle whitelist` listed `system-excidle,com.melonhu.echovault,10828` and `system,com.melonhu.echovault,10828`; `appops` granted `RUN_IN_BACKGROUND`, `RUN_ANY_IN_BACKGROUND`, and `START_FOREGROUND`. `:guardian` `EchoKeepAliveService` (`PID 3286`, `oom_score_adj=0`, `isForeground=true`) launched on boot without manual tap.
+3. **Live `SwipeUpClean` Anti-Kill Survival**: Recents swipe-up at `22:41:29.819` terminated main UI process `com.melonhu.echovault` (`pid=17073`, `ApplicationExitInfo reason=13 description=SwipeUpClean`), while `:guardian` (`pid=3286`) stayed alive without restart and immediately completed `.opus.enc` segment #228 (`22:41:31.332 EchoVaultCapture: Opus completed durationMs=2600 indexed=true`), feeding encrypted SQLCipher `vault.db` (`444 KB`).
+4. **Minimal Notification & Self-Only Mic Dot Stealth**: `dumpsys notification` showed `channel=echovault_guardian_minimal`, `pri=-2`, `vis=SECRET`, `groupKey=...|g:silent`, `showWhen=false`, `vibrate=null sound=null`. `/proc/<system_server>/maps` and `/proc/<systemui>/maps` both mapped `EchoVault` APK; Console displayed `LSPosed 系统钩子 = API 102 已连接`. While AudioFlinger session `81` actively read PCM (`StreamInHalHidl::read`), SystemUI `privacy_dot_image`, `flaresGroup`, `OngoingPrivacyChip`, and `StatusBarIconView(slot=microphone/micphone)` were all `GONE (0,0-0,0)`.
+5. **Security & Remaining Hardware Checks**: `scripts/verify_v1_device.sh --serial 192.168.31.180:5554` passed (`0` phone-number leaks) and shell `content call` to `acquire_system_bridge` / `query_stealth_state` returned `Result: null`. Live cellular `InCallService`, 5x-power SOS, Vol-Down RAM freeze, and multi-day battery drain remain `PENDING_PRIV_DEVICE` / `PENDING_DEVICE`.

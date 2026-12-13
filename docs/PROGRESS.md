@@ -4,6 +4,28 @@
 
 ## Current Status
 
+### Real-Device Acceptance (`v0.3.0-v3` on `192.168.31.180:5554`) & Phase 4 (`V4-01`–`V4-07`) Planning · 2026-12-13
+
+* **Real-Device Privileged Verification (`corot` / Android 13 SDK 33 / MIUI 14 `V140` / KernelSU + LSPosed)**:
+  * Verified `/system/priv-app/EchoVault/EchoVault.apk`, KSU module APK, and `/data/app/.../base.apk` match SHA-256 `d3ef0e73d42ddcd0a6df82a994e4a03e0caebbe95a3fe233b17891ceec0aaea1` (`19,988,464` bytes, `versionCode=3`, `0.3.0-v3`).
+  * Verified post-reboot `service.sh` Doze + `RUN_IN_BACKGROUND`/`RUN_ANY_IN_BACKGROUND` allowlist and `:guardian` `EchoKeepAliveService` boot auto-start (`PID 3286`, `oom_score_adj=0`, `isForeground=true`, `channel=echovault_guardian_minimal`, `vis=SECRET`, `pri=-2`).
+  * Verified live Recents `SwipeUpClean` at `22:41:29.819`: main process `com.melonhu.echovault` (`pid=17073`) exited while `:guardian` (`pid=3286`) stayed alive uninterrupted and sealed segment #228 at `22:41:31.332` (`Opus completed durationMs=2600 indexed=true`, `vault.db` `444K`).
+  * Verified LSPosed `SystemServerHook` (`LSPosed 系统钩子 = API 102 已连接`), `EchoBridgeProvider` shell-UID rejection (`Result: null`), `verify_v1_device.sh` zero phone-number log leaks, and `SystemUiPrivacyHook` live statusbar state (`privacy_dot_image`, `flaresGroup`, `OngoingPrivacyChip`, and `slot=microphone` all `GONE (0,0-0,0)` while AudioFlinger session `81` is active).
+  * Updated [V2_DEVICE_VERIFICATION.md](V2_DEVICE_VERIFICATION.md) and [V3_DEVICE_VERIFICATION.md](V3_DEVICE_VERIFICATION.md) with observed evidence; noted remaining `PENDING_PRIV_DEVICE`/`PENDING_DEVICE` checks (optional Usage/BT/BG-Location grants, VoIP scopes, external `ce_files/models/`, cellular `InCallService`, 5x power SOS, S3/WebDAV & 7-day soak).
+* **Created Phase 4 Codex Work Order Queue (`V4-01` – `V4-07`)**:
+  * Audited `v0.3.0-v3` against [初步系统架构与功能设计文档.md](../初步系统架构与功能设计文档.md) and decomposed genuine remaining product/backend gaps (excluding already-implemented manual-grant/untriggered device checks) into atomic work orders:
+    * [V4-01](../workorders/V4-01_spatiotemporal_anchors_and_sound_map.md): Salted `wifi_ssid` / coarse `cell_id` sampling, geofence/timetable rules & Sound Map spatial view
+    * [V4-02](../workorders/V4-02_webrtc_vad_classroom_agc_and_hotword.md): Pure-C++20 L2 `WebRTC VAD (libfvad)`, classroom `SoftAgc` & opt-in `HOTWORD` source
+    * [V4-03](../workorders/V4-03_exobrain_offline_rag_qa.md): "Exobrain" multi-turn offline RAG Q&A engine (`:ai` + `sqlite-vec` + `3B LLM`)
+    * [V4-04](../workorders/V4-04_audio_level_passerby_privacy_redaction.md): Audio-level passerby privacy redaction (`knownOnly` audio scrubbing)
+    * [V4-05](../workorders/V4-05_calendar_obsidian_sync_and_health_charts.md): System Calendar todo sync, Obsidian SAF vault export & M3 health/emotion charts
+    * [V4-06](../workorders/V4-06_real_waveform_and_model_downloader.md): Real decoded audio waveform visualization & in-app verified model downloader
+    * [V4-07](../workorders/V4-07_product_console_polish_and_v4_verification.md): Product console polish, developer diagnostics isolation & V4 verification suite
+  * Updated [workorders/README.md](../workorders/README.md), [ROADMAP.md](ROADMAP.md), [ARCHITECTURE.md](ARCHITECTURE.md), and [INTERFACES.md](INTERFACES.md).
+* **Next Focus**: Execute [V4-01](../workorders/V4-01_spatiotemporal_anchors_and_sound_map.md) (`ContextAnchorProvider` `wifi_ssid`/`cell_id` + Sound Map spatial view).
+
+---
+
 ### `main` Unified V1 + V2 + V3 Release (`v0.3.0-v3`, `versionCode=3`) · 2026-12-13
 
 * Merged `feat/v3-ai-and-cold-vault` (`V3-01`–`V3-10`) into `main` on top of `V2-11` (`5975085`), integrating all V1–V3 capabilities into a single production `com.melonhu.echovault` build (`v0.3.0-v3` / `versionCode=3`):

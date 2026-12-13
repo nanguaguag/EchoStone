@@ -311,11 +311,12 @@ multi-file operation. The V2-01 and V2-04 limitations continue to apply.
 
 ### V3-01 cold storage
 
-On the EchoDebug branch retention keeps the CE metadata and search rows permanently
-unless explicitly erased. The worker rechecks the verified archive relation and protected
-flags in a transaction under the existing publication lock. Eviction commits a payload
-marker. Recovery restores uncommitted renames. Unindexed and unverified payloads remain
-local, so storage can grow beyond 30 days without working backup.
+On `main` (`v0.3.0-v3`), retention keeps CE metadata and search rows permanently until
+explicitly shredded or erased; on the earlier EchoDebug development branch without remote
+cold config, unindexed/unverified payloads remain local past 30 days. The worker rechecks
+the verified archive relation and protected flags in a transaction under the existing publication
+lock. Eviction commits a payload marker. Recovery restores uncommitted renames. Unindexed and
+unverified payloads remain local, so storage can grow beyond 30 days without working backup.
 
 A caller on an I/O worker selects the date bucket and cutoff. ColdArchiveStager reads
 sealed CE inputs outside the publication lock, checks cancellation between blocks,
@@ -400,3 +401,13 @@ One adaptive Material 3 scaffold (NavigationBar / NavigationRail) switches betwe
 briefing/health, vault/security, models, and diagnostics. Keeps ADR-002 baseline and Material 3
 1.4.0 with zero Material 2 controls, pure-Kotlin BIP-39 QR code, Conflict Radar, voiceprint
 avatars, waveform bar, dosimeter gauge, security/disguise/VoIP controls, and MIUI keep-alive audit.
+
+### Phase 4 queued extensions (`V4-01` – `V4-07`)
+
+Phase 4 (`workorders/V4-01_*`..`V4-07_*`) completes the remaining blueprint gaps on top of the
+verified `v0.3.0-v3` foundation: salted `wifi_ssid`/`cell_id` context anchors + geofence/schedule
+triggers + Sound Map spatial UI (`V4-01`), pure-C++20 L2 `WebRTC VAD (libfvad)` + classroom
+`SoftAgc` + opt-in `HOTWORD` source (`V4-02`), multi-turn offline Exobrain RAG Q&A (`V4-03`),
+nightly passerby audio-level redaction (`V4-04`), System Calendar + Obsidian SAF vault sync + M3
+health/emotion charts (`V4-05`), real decoded Opus RMS waveforms + verified in-app model downloader
+(`V4-06`), and product console polish (`V4-07`).

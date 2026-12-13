@@ -44,3 +44,12 @@ bash scripts/verify_v3_device.sh --inspect-device "$serial"
 | 夜间 AI 与 3B LLM | `PENDING_DEVICE` | 8GB+ 设备外置校验模型验证 `CAM++`、`CED`、`BGE`、`Qwen2.5-3B` 峰值 PSS（无 LMK）、充电熄屏 Wi-Fi 门控、亮屏/拔电中止、缓存模型复用、沟通教练与前台课堂字幕/提纲生成。 |
 | 混合检索与 M3 UI | `PENDING_DEVICE` | 1 万条 SQLCipher 混合检索 P95 `< 150 ms`（含前台 `embedQuery`）、真声纹头像气泡、波形拖动、冲突雷达、持久化待办 `.md`/`.ics` 导出、`>85 dB` 噪声剂量计与 MIUI 保活体检。 |
 | 特权集成与 VoIP | `PENDING_PRIV_DEVICE` | 独立特权机验证 `SystemServerHook` 心跳、蜂窝 `InCallService`、白名单 `VoipAudioHook` + `IVoipStreamSink` UID 校验管道与 `VOIP_BYPASS` 仲裁。 |
+
+---
+
+## 2026-12-13 `main`（`v0.3.0-v3`）真机实测补充记录
+
+已在真机 `192.168.31.180:5554`（`23078RKD5C` / `corot`，Android 13 SDK 33 / MIUI 14 `V140` / KernelSU + LSPosed）安装并激活生产版 `com.melonhu.echovault`（`versionCode=3`、`versionName=0.3.0-v3`、SHA-256 `d3ef0e73...aaea1`）：
+- **已验证通过**：特权 `/system/priv-app` 挂载、开机 `service.sh` Doze/AppOps 白名单与 `:guardian` 免点直启（`PID 3286`）、Recents `SwipeUpClean` 清退主进程（`PID 17073`）后 `:guardian` 原进程存活并持续写入 `.opus.enc`（`227 -> 228`）与 `vault.db`、`LSPosed` 系统钩子 `API 102 已连接`、`EchoVault` 控制台中文 M3 界面（`小核调度=已绑定`、`低打扰通知`、`隐藏自身麦克风绿点`）、`echovault_guardian_minimal` 静默折叠通知以及 `SystemUI` 隐私圆点/胶囊视图 `GONE (0,0-0,0)`。
+- **待真机操作或触发的现有项**：使用情况访问、`BLUETOOTH_CONNECT`、`ACCESS_BACKGROUND_LOCATION` 授权，LSPosed 勾选第三方 VoIP 作用域，导入外部模型权重至 `ce_files/models/` 后执行夜间批处理/3B LLM/S3-WebDAV 验证与 7 天满电续航监测。
+- **后续架构与功能缺口**：已拆分为 Phase 4（`V4-01`–`V4-07`）工单队列，详见 [workorders/README.md](../workorders/README.md) 与 [ROADMAP.md](ROADMAP.md)。
