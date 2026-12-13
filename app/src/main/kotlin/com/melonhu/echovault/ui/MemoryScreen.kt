@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Article
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -32,6 +33,7 @@ import java.time.format.DateTimeFormatter
 private val date = DateTimeFormatter.ofPattern("MM 月 dd 日  HH:mm").withZone(ZoneId.systemDefault())
 private fun time(ms: Long) = "%02d:%02d".format(ms / 60000, ms / 1000 % 60)
 private fun source(tag: String) = when (tag) {
+    "bt" -> "蓝牙"
     "amb" -> "环境音"
     "call" -> "通话"
     "sos" -> "求助"
@@ -43,7 +45,7 @@ internal fun MemoryScreen(
     vm: TimelineViewModel, review: () -> Unit, diagnostics: @Composable (() -> Unit) -> Unit
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
-    var tab by remember { mutableIntStateOf(0) }
+    var tab by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(0) }
     var confirm by remember { mutableStateOf(false) }
     val row = state.selected
     if (confirm) {
@@ -60,22 +62,32 @@ internal fun MemoryScreen(
     }
     Scaffold(bottomBar = {
         NavigationBar {
-            listOf("时间线" to Icons.Outlined.GraphicEq, "模型" to Icons.Outlined.Memory,
-                "控制台" to Icons.Outlined.Tune).forEachIndexed { i, item ->
+            listOf(
+                stringResource(R.string.timeline) to Icons.Outlined.GraphicEq,
+                stringResource(R.string.briefing) to Icons.AutoMirrored.Outlined.Article,
+                stringResource(R.string.vault) to Icons.Outlined.Lock,
+                stringResource(R.string.models) to Icons.Outlined.Memory,
+                stringResource(R.string.console) to Icons.Outlined.Tune
+            ).forEachIndexed { i, item ->
                 NavigationBarItem(tab == i, { tab = i }, { Icon(item.second, null) }, label = { Text(item.first) })
             }
         }
     }) { padding ->
         Box(Modifier.padding(padding).consumeWindowInsets(padding)) {
-            when (tab) {
-                0 -> Timeline(state, vm, review)
-                1 -> Models(state, vm)
-                else -> diagnostics { confirm = true }
+            androidx.compose.animation.Crossfade(tab, label = "页面切换") { page ->
+                when (page) {
+                    0 -> Timeline(state, vm, review)
+                    1 -> Briefing(vm)
+                    2 -> VaultSettings()
+                    3 -> Models(state, vm)
+                    else -> diagnostics { confirm = true }
+                }
             }
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Timeline(state: TimelineState, vm: TimelineViewModel, review: () -> Unit) {
     val gate = (androidx.activity.compose.LocalActivity.current as? MainActivity)?.gate
@@ -106,7 +118,7 @@ private fun Timeline(state: TimelineState, vm: TimelineViewModel, review: () -> 
             })
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(f == SearchFilters(), { vm.filters(SearchFilters()) }, { Text("全部") })
-            for (tag in listOf("amb", "call", "sos")) {
+            for (tag in listOf("amb", "call", "bt", "sos")) {
                 FilterChip(f.source == tag, { vm.filters(f.copy(source = tag.takeUnless { it == f.source })) },
                     { Text(source(tag)) })
             }
@@ -114,38 +126,50 @@ private fun Timeline(state: TimelineState, vm: TimelineViewModel, review: () -> 
                 FilterChip(f.emotion == tag, { vm.filters(f.copy(emotion = tag.takeUnless { it == f.emotion })) },
                     { Text(label) })
             }
+            FilterChip(f.hybrid, { vm.filters(f.copy(hybrid = !f.hybrid)) }, { Text("无筛选时关联检索") })
+            for (name in state.speakers) {
+                FilterChip(f.speaker == name, { vm.filters(f.copy(speaker = name.takeUnless { it == f.speaker })) },
+                    { Text(name) })
+            }
+            for ((index, cell) in state.cells.withIndex()) {
+                FilterChip(f.cell == cell, { vm.filters(f.copy(cell = cell.takeUnless { it == f.cell })) },
+                    { Text("区域 ${index + 1}") })
+            }
             for (anchor in state.anchors) {
                 FilterChip(f.anchor == anchor, { vm.filters(f.copy(anchor = anchor.takeUnless { it == f.anchor })) },
                     { Text(anchor) })
             }
         }
         if (state.status.startsWith("暂时")) Text(state.status, style = MaterialTheme.typography.bodySmall)
-        if (state.hits.isEmpty()) {
-            Column(Modifier.fillMaxSize(), Arrangement.Center, Alignment.CenterHorizontally) {
-                Icon(Icons.Outlined.GraphicEq, null, Modifier.size(58.dp), tint = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.height(12.dp))
-                Text(if (f == SearchFilters()) "还没有录音" else "没有匹配的片段", style = MaterialTheme.typography.titleLarge)
-                Text(if (f == SearchFilters()) "可在控制台查看采集状态和权限" else "试试更短的词，或清除筛选条件",
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        androidx.compose.material3.pulltorefresh.PullToRefreshBox(state.refreshing, vm::refresh) {
+            if (state.hits.isEmpty()) {
+                Column(Modifier.fillMaxSize(), Arrangement.Center, Alignment.CenterHorizontally) {
+                    Icon(Icons.Outlined.GraphicEq, null, Modifier.size(58.dp), tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.height(12.dp))
+                    Text(if (f == SearchFilters()) "还没有录音" else "没有匹配的片段", style = MaterialTheme.typography.titleLarge)
+                    Text(if (f == SearchFilters()) "可在控制台查看采集状态和权限" else "试试更短的词，或清除筛选条件",
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
-        }
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            itemsIndexed(
-                state.hits,
-                key = { index, (row, _, offset) -> "${row.segmentUuid}:$offset:$index" }
-            ) { _, (row, text, offset) ->
-                Card(onClick = { vm.open(row, offset) }, modifier = Modifier.fillMaxWidth()) {
-                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(date.format(Instant.ofEpochMilli(row.startEpochMs)) + "  ·  " + source(row.sourceType),
-                                style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                            Text(text.ifBlank { if (row.asrStatus == 0) "等待离线转写" else "暂无文字" },
-                                maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Text(time(offset) + " / " + time(row.durationMs), style = MaterialTheme.typography.bodySmall)
+            LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                itemsIndexed(
+                    state.hits,
+                    key = { index, (row, _, offset) -> "${row.segmentUuid}:$offset:$index" }
+                ) { _, (row, text, offset) ->
+                    Card(onClick = { vm.open(row, offset) }, modifier = Modifier.fillMaxWidth()) {
+                        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(date.format(Instant.ofEpochMilli(row.startEpochMs)) + "  ·  " + source(row.sourceType),
+                                    style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                                Text(text.ifBlank { if (row.asrStatus == 0) "等待离线转写" else "暂无文字" },
+                                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(time(offset) + " / " + time(row.durationMs), style = MaterialTheme.typography.bodySmall)
+                            }
+                            if (row.coldArchiveKey != null) Icon(Icons.Outlined.CloudDone, "有冷备索引")
+                            if (row.flags and SegmentRecord.FLAG_INSPIRATION != 0) Text("灵感")
+                            if (row.flags and 2 != 0) Icon(Icons.Outlined.Star, "已收藏")
+                            Icon(Icons.Outlined.PlayCircle, "播放", Modifier.size(36.dp))
                         }
-                        if (row.flags and SegmentRecord.FLAG_INSPIRATION != 0) Text("灵感")
-                        if (row.flags and 2 != 0) Icon(Icons.Outlined.Star, "已收藏")
-                        Icon(Icons.Outlined.PlayCircle, "播放", Modifier.size(36.dp))
                     }
                 }
             }
@@ -159,16 +183,19 @@ private fun Conversation(state: TimelineState, row: SegmentRecord, vm: TimelineV
     val position = dragging?.toLong() ?: state.positionMs
     Surface(Modifier.fillMaxSize()) {
         Column(Modifier.systemBarsPadding().padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(vm::back) { Text("返回") }
-                Text(source(row.sourceType), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                Text(source(row.sourceType), Modifier.padding(horizontal = 6.dp), style = MaterialTheme.typography.titleLarge)
                 TextButton(vm::pin) { Text(if (row.flags and 2 != 0) "取消收藏" else "收藏") }
                 TextButton(shred) { Text("删除近 15 分钟") }
             }
             Text(date.format(Instant.ofEpochMilli(row.startEpochMs)), style = MaterialTheme.typography.labelLarge)
             if (row.flags and SegmentRecord.FLAG_PINNED != 0) {
                 var show by remember(row.id) { mutableStateOf(false) }
-                TextButton({ show = true }) { Text("登记授权声纹") }
+                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    TextButton({ show = true }) { Text("登记授权声纹") }
+                    EvidenceActions(row.id)
+                }
                 if (show) {
                     var name by remember { mutableStateOf("") }
                     var self by remember { mutableStateOf(false) }
@@ -194,7 +221,7 @@ private fun Conversation(state: TimelineState, row: SegmentRecord, vm: TimelineV
                 if (state.turns.isEmpty()) item { Text("暂无转写，可以直接收听。") }
                 items(state.turns, key = { it.index }) { turn ->
                     val active = position in turn.startMs until turn.endMs
-                    val right = turn.speaker?.startsWith("本人 · ") == true
+                    val right = selfBubble(turn.speaker)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = if (right) Arrangement.End else Arrangement.Start) {
                         Surface(onClick = { vm.seekTo(turn.startMs) }, modifier = Modifier.fillMaxWidth(.87f),
                             shape = MaterialTheme.shapes.large, color = if (active) MaterialTheme.colorScheme.primaryContainer
@@ -208,6 +235,7 @@ private fun Conversation(state: TimelineState, row: SegmentRecord, vm: TimelineV
                     }
                 }
             }
+            if (row.coldArchiveKey != null && !state.playing) RecoveryButton(vm)
             if (state.status.isNotBlank()) Text(state.status)
             val maxDuration = row.durationMs.coerceAtLeast(1L)
             Slider(
@@ -247,7 +275,6 @@ private fun Models(state: TimelineState, vm: TimelineViewModel) {
                 }
             }
         }
-        item { Classroom() }
         items(ModelManager.assets, key = { it.name }) { asset ->
             val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
                 if (uri != null) vm.models(asset, uri)

@@ -370,3 +370,14 @@ V3-09 uses the existing nightly worker for yesterday's digest after indexing. Ma
 SQLCipher. Only a resumed, explicitly started classroom session captures temporary 3 s
 windows for SenseVoice via private IPC. No service or persisted recording is created
 for captions. If recognition falls behind, the bounded queue drops new windows.
+
+### V3-10 application surface
+
+One top-level Material 3 scaffold switches between timeline, review, vault, models and
+diagnostics. Conversation details replace the shell. Keep the ADR-002 baseline and
+Material 3 1.4.0. The official 1.5.0 Android AAR requires compileSdk 37 and AGP 9.1.0
+according to its aar-metadata.properties (SHA-256
+dd17540643810cd13007f64c85091fd98c6f7e7619437d2fd18e0c2e41155ee1, inspected only).
+No Material 2 controls. Forms use non-saveable state for secrets. Main owns CE storage,
+Android Keystore and document picker I/O. Digest markdown is a deliberate plaintext
+export to the document selected by the user. Evidence export contains sealed audio.

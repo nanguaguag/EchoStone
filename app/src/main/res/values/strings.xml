@@ -1,13 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="channel_guardian_name">EchoVault Guardian</string>
-    <string name="channel_guardian_desc">Background acoustic memory capture and call recording status</string>
-    <string name="channel_boot_prompt_name">Post-Reboot Arming</string>
-    <string name="channel_boot_prompt_desc">Action prompt when OS boot policy defers ambient microphone start</string>
-    <string name="guardian_tile_label">EchoVault Guardian</string>
-    <string name="boot_prompt_title">Resume EchoVault Guardian</string>
-    <string name="boot_prompt_text">Tap to resume ambient capture after reboot</string>
-    <string name="guardian_notification_title">EchoVault Guardian armed</string>
-    <string name="guardian_notification_text">Ambient capture follows the active audio source</string>
-    <string name="call_recording_notification">EchoVault cellular recording</string>
+    <string name="timeline">时间线</string>
+    <string name="briefing">回顾</string>
+    <string name="vault">保险库</string>
+    <string name="models">模型</string>
+    <string name="console">控制台</string>
+    <string name="channel_guardian_name">录音守护</string>
+    <string name="channel_guardian_desc">环境录音和通话录音状态</string>
+    <string name="channel_boot_prompt_name">重启后恢复录音</string>
+    <string name="channel_boot_prompt_desc">系统暂缓麦克风启动时提示手动恢复</string>
+    <string name="guardian_tile_label">录音守护</string>
+    <string name="boot_prompt_title">恢复录音守护</string>
+    <string name="boot_prompt_text">点按以在重启后恢复环境录音</string>
+    <string name="guardian_notification_title">录音守护已开启</string>
+    <string name="guardian_notification_text">环境录音跟随当前音源</string>
+    <string name="call_recording_notification">正在录制蜂窝通话</string>
 </resources>

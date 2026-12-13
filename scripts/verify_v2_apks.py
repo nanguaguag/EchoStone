@@ -41,14 +41,17 @@ def audit(abi, apk, identity=IDENTITY):
         require(len(matches) == 1 and '":guardian"' in matches[0], component)
         if component == "GuardianControlService":
             require(re.search(r"android:exported.*=\(type 0x12\)0x0\s", matches[0]), "control exposed")
-    require('":ai"' in manifest and "AiInferenceService" in manifest, "inference service")
+    ai = [part for part in components if '.AiInferenceService"' in part]
+    require(len(ai) == 1 and '":ai"' in ai[0], "inference service")
+    require(re.search(r"android:exported.*=\(type 0x12\)0x0\s", ai[0]), "inference service exposed")
     run(TOOLS / "zipalign", "-c", "-P", "16", "4", apk)
     run(TOOLS / "apksigner", "verify", apk)
     callbacks = set()
     libraries = set()
     with tempfile.TemporaryDirectory() as directory, zipfile.ZipFile(apk) as archive:
         for name in archive.namelist():
-            require(not name.endswith((".onnx", ".gguf", ".wav", ".opus", ".enc", "tokens.txt")), name)
+            require(not name.startswith("assets/models/"), name)
+            require(not name.lower().endswith((".mnn", ".onnx", ".gguf", ".wav", ".opus", ".enc", "tokens.txt")), name)
             if name.endswith(".so"):
                 require(name.startswith(f"lib/{abi}/"), "foreign ABI " + name)
                 binary = archive.extract(name, directory)
@@ -80,7 +83,7 @@ def audit(abi, apk, identity=IDENTITY):
                                     callbacks.add(method)
                     require(process.wait() == 0, "dexdump")
     require({"libechovault_jni.so", "libc++_shared.so", "libsqlcipher.so", "libsherpa-onnx-jni.so",
-             "libonnxruntime.so"} <= libraries, "required libraries missing")
+             "libonnxruntime.so", "libechovault_llm.so", "libechovault_search.so"} <= libraries, "required libraries missing")
     require(callbacks == {"entry", "server", "voip", "client", "beforeHookedMethod", "afterHookedMethod"}, "Xposed callback missing")
     print(f"PASS {abi} {size} bytes, {len(libraries)} libraries, signature, identity, ZIP and Xposed")
 

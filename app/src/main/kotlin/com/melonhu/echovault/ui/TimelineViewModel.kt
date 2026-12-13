@@ -18,12 +18,18 @@ import kotlinx.coroutines.flow.*
 import java.io.File
 
 internal data class SearchFilters(
-    val term: String = "", val source: String? = null, val emotion: String? = null, val anchor: String? = null
-)
+    val term: String = "", val source: String? = null, val emotion: String? = null, val anchor: String? = null,
+    val speaker: String? = null, val cell: String? = null, val hybrid: Boolean = true
+) {
+    val related get() = term.isNotBlank() && this == SearchFilters(term = term)
+}
 
 internal data class TimelineState(
     val filters: SearchFilters = SearchFilters(),
     val hits: List<Triple<SegmentRecord, String, Long>> = emptyList(),
+    val speakers: List<String> = emptyList(),
+    val cells: List<String> = emptyList(),
+    val refreshing: Boolean = false,
     val anchors: List<String> = emptyList(),
     val selected: SegmentRecord? = null,
     val turns: List<Utterance> = emptyList(),
@@ -62,8 +68,8 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
         try {
             val start = VerificationMetrics.now()
             val term = filter.term.trim()
-            val lexical = store.timeline(term, filter.source, filter.emotion, filter.anchor)
-            val results = if (term.isNotBlank() && filter == SearchFilters(term = filter.term)) {
+            val lexical = store.timeline(term, filter.source, filter.emotion, filter.anchor, filter.speaker, filter.cell)
+            val results = if (filter.related) {
                 val query = if (com.melonhu.echovault.core.ai.AiBatchPolicy.eligible(app)) {
                     runCatching { com.melonhu.echovault.core.ai.SenseVoiceAsrEngine(app, storage)
                         .embed(listOf(term)) }.getOrNull()
@@ -76,14 +82,30 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
                 VerificationMetrics.record(app, "search_ms", elapsed)
             }
             val anchors = store.anchors()
-            mutable.update { if (it.filters == filter) it.copy(hits = results, anchors = anchors) else it }
+            val speakers = store.facets(true)
+            val cells = store.facets(false)
+            mutable.update {
+                if (it.filters == filter) it.copy(hits = results, anchors = anchors, speakers = speakers, cells = cells)
+                else it
+            }
         } catch (_: Exception) {
             mutable.update { it.copy(status = "暂时无法读取加密索引") }
         }
     }
 
     fun refresh() {
-        viewModelScope.launch(Dispatchers.IO) { load(state.value.filters) }
+        viewModelScope.launch(Dispatchers.IO) {
+            mutable.update { it.copy(refreshing = true) }
+            try { load(state.value.filters) } finally { mutable.update { it.copy(refreshing = false) } }
+        }
+    }
+
+    fun jump(uuid: String, offset: Long) {
+        viewModelScope.launch {
+            val row = withContext(Dispatchers.IO) { runCatching { store.byUuid(uuid) }.getOrNull() }
+            if (row != null) open(row, offset)
+            else mutable.update { it.copy(status = "来源已不可用") }
+        }
     }
 
     fun open(row: SegmentRecord, offset: Long) {

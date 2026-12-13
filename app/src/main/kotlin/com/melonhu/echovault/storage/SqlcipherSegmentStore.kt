@@ -266,14 +266,26 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
                 cursor.getLong(0)
             }
 
+    fun byUuid(uuid: String) =
+        query("segment_uuid=? AND (flags & 4)=0", arrayOf(uuid), "id", "1").firstOrNull()
+
+    fun facets(speakers: Boolean): List<String> {
+        val source = if (speakers) "speaker_label FROM transcript_segments WHERE speaker_label"
+            else "cell_id FROM audio_segments WHERE cell_id"
+        return readable().rawQuery(
+            "SELECT DISTINCT $source IS NOT NULL ORDER BY 1 LIMIT 24", emptyArray<String>()
+        ).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
+    }
+
     fun timeline(
-        term: String, source: String?, emotion: String?, anchor: String?
+        term: String, source: String?, emotion: String?, anchor: String?,
+        speaker: String? = null, cell: String? = null
     ): List<Triple<SegmentRecord, String, Long>> {
         val args = mutableListOf<String>()
         val fts = term.codePointCount(0, term.length) >= 3
         val sql = buildString {
             append("SELECT a.*,t.text,t.start_offset_ms FROM audio_segments a ")
-            if (term.isBlank() && emotion == null) {
+            if (term.isBlank() && emotion == null && speaker == null) {
                 append("LEFT JOIN transcript_segments t ON t.segment_uuid=a.segment_uuid AND t.utterance_index=0 ")
             } else {
                 append("JOIN transcript_segments t ON t.segment_uuid=a.segment_uuid ")
@@ -291,6 +303,14 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
             if (emotion != null) {
                 append("AND t.emotion_tag=? ")
                 args.add(emotion)
+            }
+            if (speaker != null) {
+                append("AND t.speaker_label=? ")
+                args.add(speaker)
+            }
+            if (cell != null) {
+                append("AND a.cell_id=? ")
+                args.add(cell)
             }
             if (anchor != null) {
                 append("AND (a.foreground_app_pkg=? OR a.bt_device_name=?) ")

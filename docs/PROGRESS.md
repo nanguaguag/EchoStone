@@ -4,6 +4,34 @@
 
 ## Current Status
 
+### V3-10 · 2026-12-13 · PARTIAL
+
+Single M3 navigation scaffold, Chinese console, pull-to-refresh and filters, real speaker
+labels, cold onboarding and recovery, biometric escrow, remote config, voice management,
+offline TSA picker, recent sound metrics, classroom and digest including Markdown export
+and session todo links. ADR-002 keeps M3 1.4.0. Some technical strings remain inline.
+No QR onboarding, waveform, automated OEM checks, classroom notes or calibrated gauge.
+See docs/V3_DEVICE_VERIFICATION.md for explicit exclusions and manual acceptance.
+
+Final CMake 0.329s, CTest 1/1 0.09s, sh syntax passed, Gradle BUILD SUCCESSFUL in 91s.
+App 73 and Xposed 6 passed, no skipped tests. Lint 0 errors 34 warnings. R8 emitted
+45 Kotlin metadata warnings. Runtime kotlin-stdlib 2.3.0 and annotations 13.0 only.
+Audit 1.608s, arm64-v8a 19393612 bytes, x86_64 19227872 bytes. All 8 libraries per
+ABI LOAD 0x4000, identity, signature, IPC, ZIP and dexdump passed. Additional commands
+`bash -n scripts/verify_v3_device.sh` and `bash scripts/verify_v3_device.sh` passed,
+host-only rerun 1.483s. No ADB. PENDING_DEVICE remote, UI, model and hardware tests.
+PENDING_PRIV_DEVICE system integration. Next focus independent EchoDebug device validation.
+Main remains c2cc264 and V2-11 remains PARTIAL.
+
+```bash
+export JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10
+export PATH="$JAVA_HOME/bin:$PATH"
+cmake -S native-audio-engine -B build-host -G Ninja && cmake --build build-host && ctest --test-dir build-host --output-on-failure --verbose
+sh -n magisk-module/customize.sh && sh -n magisk-module/service.sh && sh -n magisk-module/uninstall.sh
+./gradlew :xposed-module:compileDebugKotlin :xposed-module:testDebugUnitTest --rerun :app:testDebugUnitTest --rerun :app:lintDebug :app:assembleDebug :xposed-module:dependencies --configuration debugRuntimeClasspath --no-daemon
+python3 scripts/verify_v2_apks.py
+```
+
 ### V3-09 · 2026-12-13 · PARTIAL
 
 CPU llama.cpp b4514, official Qwen2.5-3B Q4_K_M external asset, gated yesterday Markdown

@@ -22,7 +22,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -60,23 +59,19 @@ internal fun DebugConsoleScreen(
     onShred: () -> Unit,
     onRefresh: () -> Unit
 ) {
-    Scaffold(
-        contentWindowInsets = WindowInsets(0),
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.app_name)) },
-                windowInsets = WindowInsets(0),
-                actions = {
-                    TextButton(onReview) { Text("SOS") }
-                    IconButton(onClick = onRefresh) {
-                        Icon(Icons.Outlined.Refresh, contentDescription = "Refresh diagnostics")
-                    }
+    Column(Modifier.fillMaxSize()) {
+        TopAppBar(
+            title = { Text(stringResource(R.string.app_name)) },
+            windowInsets = WindowInsets(0),
+            actions = {
+                TextButton(onReview) { Text("SOS") }
+                IconButton(onClick = onRefresh) {
+                    Icon(Icons.Outlined.Refresh, contentDescription = "刷新诊断")
                 }
-            )
-        }
-    ) { padding ->
+            }
+        )
         LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp),
+            modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 8.dp, bottom = 24.dp)
         ) {
@@ -85,16 +80,16 @@ internal fun DebugConsoleScreen(
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("RAM only · up to 30 min", Modifier.weight(1f))
+                            Text("仅用内存 · 最多 30 分钟", Modifier.weight(1f))
                             Switch(state.dashcam, onDashcam, enabled = state.pid > 0 && !state.serviceRunning)
                         }
-                        Text("Stop Guardian to change mode. Saving exports the current RAM buffer.",
+                        Text("停止录音守护后可切换模式。保存会写入当前内存中的录音。",
                             style = MaterialTheme.typography.bodySmall)
                         TextButton(onClick = onFreeze, enabled = state.ramActive) {
-                            Text("Save RAM audio")
+                            Text("保存内存录音")
                         }
                         TextButton(onClick = onShred) {
-                            Text("Permanently delete last 15 min")
+                            Text("永久删除最近 15 分钟")
                         }
                     }
                 }
@@ -104,7 +99,7 @@ internal fun DebugConsoleScreen(
             items(state.vault.recentSegments, key = { it.segmentUuid }) { SegmentCard(it) }
             item { PrivilegeAudit(state, onRequestPermissions, onOpenUsageAccess) }
             if (state.events.isNotEmpty()) {
-                item { Text("Runtime events", style = MaterialTheme.typography.titleMedium) }
+                item { Text("运行事件", style = MaterialTheme.typography.titleMedium) }
                 items(state.events, key = { it.id }) { event ->
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -143,14 +138,14 @@ private fun CaptureControls(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text("Ambient Guardian", style = MaterialTheme.typography.titleMedium)
+                    Text("录音守护", style = MaterialTheme.typography.titleMedium)
                     Text(guardianStatusLabel(state), style = MaterialTheme.typography.headlineSmall)
                 }
                 Switch(
                     checked = state.serviceRunning || state.guardianArmed,
                     onCheckedChange = onToggleGuardian,
                     enabled = state.pid > 0,
-                    modifier = Modifier.semantics { contentDescription = "Ambient Guardian" }
+                    modifier = Modifier.semantics { contentDescription = "录音守护" }
                 )
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.18f))
@@ -159,11 +154,11 @@ private fun CaptureControls(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Speaker anti-pollution", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                Text("外放时暂停录音", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                 Switch(
                     checked = state.speakerAntiPollutionEnabled,
                     onCheckedChange = onToggleSpeakerAntiPollution,
-                    modifier = Modifier.semantics { contentDescription = "Speaker anti-pollution" }
+                    modifier = Modifier.semantics { contentDescription = "外放时暂停录音" }
                 )
             }
         }
@@ -173,27 +168,27 @@ private fun CaptureControls(
 @Composable
 private fun NativeStats(state: DiagnosticsUiState, onOpusWrite: () -> Unit, onRamFreeze: () -> Unit) {
     val context = LocalContext.current
-    DiagnosticCard("Native DSP") {
+    DiagnosticCard("音频处理") {
         val stats = state.nativeMetrics
-        LabelValue("JNI", if (state.nativeLoaded) "Ready" else "Standby")
-        LabelValue("Processed frames", stats.framesProcessed.toString())
-        LabelValue("Gated frames", stats.framesGated.toString())
-        LabelValue("Encoded frames", stats.framesEncoded.toString())
-        LabelValue("Encoded audio", Formatter.formatFileSize(context, stats.bytesEncoded))
-        LabelValue("Segments sealed", stats.segmentsWritten.toString())
+        LabelValue("JNI", if (state.nativeLoaded) "就绪" else "待机")
+        LabelValue("处理帧数", stats.framesProcessed.toString())
+        LabelValue("过滤帧数", stats.framesGated.toString())
+        LabelValue("编码帧数", stats.framesEncoded.toString())
+        LabelValue("编码大小", Formatter.formatFileSize(context, stats.bytesEncoded))
+        LabelValue("封存片段", stats.segmentsWritten.toString())
         HorizontalDivider()
         FilledTonalButton(
             onClick = onOpusWrite,
             enabled = !state.nativeCheckRunning,
             modifier = Modifier.fillMaxWidth()
-        ) { Text("Test Opus write") }
+        ) { Text("测试 Opus 写入") }
         FilledTonalButton(
             onClick = onRamFreeze,
             enabled = !state.nativeCheckRunning,
             modifier = Modifier.fillMaxWidth()
-        ) { Text("Test RAM freeze") }
+        ) { Text("测试内存回溯") }
         if (state.nativeCheckRunning) {
-            Text("Running native check", style = MaterialTheme.typography.bodyMedium)
+            Text("正在检查音频引擎", style = MaterialTheme.typography.bodyMedium)
         } else {
             state.nativeCheckResult?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
         }
@@ -205,15 +200,15 @@ private fun StorageSummary(state: DiagnosticsUiState) {
     val context = LocalContext.current
     val vault = state.vault
     val unlocked = state.privileges.storageTier == StorageTier.CE_HOT_VAULT
-    DiagnosticCard(if (unlocked) "Audio vault" else "Device staging") {
+    DiagnosticCard(if (unlocked) "音频保险库" else "设备暂存区") {
         if (vault.available) {
-            LabelValue("Segments", vault.segments.toString())
-            LabelValue("Audio size", Formatter.formatFileSize(context, vault.bytes))
+            LabelValue("片段数", vault.segments.toString())
+            LabelValue("音频大小", Formatter.formatFileSize(context, vault.bytes))
             if (vault.recentSegments.isEmpty()) {
-                Text(if (unlocked) "No indexed segments yet" else "The index opens after unlock")
+                Text(if (unlocked) "暂无已索引片段" else "解锁后可查看索引")
             }
         } else {
-            Text("Vault metrics unavailable")
+            Text("无法读取存储统计")
         }
     }
 }
@@ -221,8 +216,8 @@ private fun StorageSummary(state: DiagnosticsUiState) {
 @Composable
 private fun SegmentCard(segment: SegmentRecord) {
     val source = when (segment.sourceType) {
-        "amb" -> "Ambient"
-        "call" -> "Cellular call"
+        "amb" -> "环境音"
+        "call" -> "蜂窝通话"
         else -> segment.sourceType
     }
     val time = segmentDate.format(Instant.ofEpochMilli(segment.startEpochMs))
@@ -233,12 +228,12 @@ private fun SegmentCard(segment: SegmentRecord) {
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("$source · $time", style = MaterialTheme.typography.titleMedium)
-            LabelValue("Duration", durationLabel(segment.durationMs))
-            segment.peerDisplayRedacted?.let { LabelValue("Peer", it) }
-            segment.foregroundAppPkg?.let { LabelValue("Foreground app", it) }
-            segment.btDeviceName?.let { LabelValue("Bluetooth", it) }
+            LabelValue("时长", durationLabel(segment.durationMs))
+            segment.peerDisplayRedacted?.let { LabelValue("对方", it) }
+            segment.foregroundAppPkg?.let { LabelValue("前台应用", it) }
+            segment.btDeviceName?.let { LabelValue("蓝牙", it) }
             segment.wifiSsid?.let { LabelValue("Wi-Fi", it) }
-            segment.cellId?.let { LabelValue("Cell", it) }
+            segment.cellId?.let { LabelValue("基站", it) }
         }
     }
 }
@@ -246,27 +241,28 @@ private fun SegmentCard(segment: SegmentRecord) {
 @Composable
 private fun PrivilegeAudit(state: DiagnosticsUiState, requestPermissions: () -> Unit, usageAccess: () -> Unit) {
     val privileges = state.privileges
-    DiagnosticCard("Privilege audit") {
-        LabelValue("Install", if (privileges.systemInstall) "System app" else "User app")
-        LabelValue("Microphone", grantLabel(privileges.recordAudioGranted))
-        LabelValue("Call audio output", grantLabel(privileges.captureAudioOutputGranted))
-        LabelValue("Telecom control", grantLabel(privileges.controlInCallGranted))
-        LabelValue("Notifications", grantLabel(privileges.notificationsGranted))
-        LabelValue("Usage access", grantLabel(privileges.usageAccessGranted))
-        LabelValue("LITTLE cores", when (state.littleCoresPinned) {
-            true -> "Pinned"
-            false -> "Default affinity"
-            null -> "Idle"
+    DiagnosticCard("权限与后台运行") {
+        LabelValue("安装类型", if (privileges.systemInstall) "系统应用" else "普通应用")
+        LabelValue("麦克风", grantLabel(privileges.recordAudioGranted))
+        LabelValue("通话音频输出", grantLabel(privileges.captureAudioOutputGranted))
+        LabelValue("通话控制", grantLabel(privileges.controlInCallGranted))
+        LabelValue("通知", grantLabel(privileges.notificationsGranted))
+        LabelValue("使用情况访问", grantLabel(privileges.usageAccessGranted))
+        LabelValue("小核调度", when (state.littleCoresPinned) {
+            true -> "已绑定"
+            false -> "默认调度"
+            null -> "空闲"
         })
-        LabelValue("Guardian PID", state.pid.takeIf { it > 0 }?.toString() ?: "Disconnected")
-        LabelValue("Ambient microphone", if (state.mic) "Open" else "Closed")
-        LabelValue("Doze exemption", if (state.dozeExempt) "Granted" else "Default")
-        LabelValue("System hook", state.bridgeApiVersion?.let { "API $it" } ?: "Awaiting heartbeat")
+        LabelValue("守护进程 PID", state.pid.takeIf { it > 0 }?.toString() ?: "未连接")
+        LabelValue("环境麦克风", if (state.mic) "开启" else "关闭")
+        LabelValue("休眠豁免", if (state.dozeExempt) "已授权" else "默认")
+        Text("小米系统请手动核对自启动和最近任务锁定。心跳仅代表连接状态，无法证明进程不会被回收。")
+        LabelValue("系统钩子", state.bridgeApiVersion?.let { "API $it" } ?: "等待心跳")
         if (!privileges.recordAudioGranted || !privileges.notificationsGranted) {
-            TextButton(onClick = requestPermissions) { Text("Grant runtime permissions") }
+            TextButton(onClick = requestPermissions) { Text("申请运行权限") }
         }
         if (!privileges.usageAccessGranted) {
-            TextButton(onClick = usageAccess) { Text("Open usage access settings") }
+            TextButton(onClick = usageAccess) { Text("打开使用情况设置") }
         }
     }
 }
@@ -293,7 +289,7 @@ private fun LabelValue(label: String, value: String) {
     }
 }
 
-private fun grantLabel(granted: Boolean) = if (granted) "Granted" else "Unavailable"
+private fun grantLabel(granted: Boolean) = if (granted) "已授权" else "不可用"
 
 private fun durationLabel(milliseconds: Long): String {
     val seconds = milliseconds / 1000
@@ -306,17 +302,17 @@ private fun durationLabel(milliseconds: Long): String {
 
 private fun guardianStatusLabel(state: DiagnosticsUiState): String = when {
     state.serviceRunning -> modeLabel(state.activeMode)
-    state.guardianArmed && !state.privileges.recordAudioGranted -> "Armed · Microphone required"
-    state.guardianArmed -> "Armed · Service stopped"
+    state.guardianArmed && !state.privileges.recordAudioGranted -> "已启用，需麦克风权限"
+    state.guardianArmed -> "已启用，服务已停止"
     else -> modeLabel(state.activeMode)
 }
 
 private fun modeLabel(mode: CaptureSourceMode): String = when (mode) {
-    CaptureSourceMode.IDLE -> "Idle"
+    CaptureSourceMode.IDLE -> "空闲"
     CaptureSourceMode.PRIVACY_MUTED -> "隐私区域，暂停环境录音"
-    CaptureSourceMode.AMBIENT_GUARDIAN -> "Capturing ambient audio"
-    CaptureSourceMode.MEDIA_PLAYBACK_SUPPRESSED -> "Paused for speaker media"
-    CaptureSourceMode.EXTERNAL_APP_BACKOFF -> "Yielding to another app"
+    CaptureSourceMode.AMBIENT_GUARDIAN -> "正在录制环境音"
+    CaptureSourceMode.MEDIA_PLAYBACK_SUPPRESSED -> "外放期间已暂停"
+    CaptureSourceMode.EXTERNAL_APP_BACKOFF -> "其他应用正在使用麦克风"
     CaptureSourceMode.VOIP_BYPASS -> "网络通话期间暂停环境录音"
-    CaptureSourceMode.CELLULAR_VOICE_CALL -> "Cellular call active"
+    CaptureSourceMode.CELLULAR_VOICE_CALL -> "蜂窝通话中"
 }

@@ -509,3 +509,13 @@ day on source deletion. IAiInference.generate accepts <=2048 UTF-16 units, token
 <=1536 tokens and returns up to 512 generated tokens (16 KiB). Empty means failure.
 Action links are derived from source rows using echo://segment/{uuid}/{offsetMs}.
 caption receives 48000 mono 16 kHz floats. finishCaptions releases the recognizer.
+
+### V3-10 UI
+
+Timeline filters bind speaker_label and cell_id as SQL arguments. Region numbers are
+positions in the current sorted facet list, not persistent place names. Additional
+filters disable related results to prevent broadening searches. Playback prompts for
+a new recovery operation after each remote seek. Recovery enrollment rechecks all
+24 words. Empty S3 region selects WebDAV. Saving the first destination fixes its base.
+Day review exports a Markdown snapshot with the current session's check marks.
+The evidence flow exchanges TSQ, a trusted X.509 leaf and TSR via the document picker.
