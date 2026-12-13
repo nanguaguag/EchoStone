@@ -13,6 +13,11 @@ import java.nio.file.StandardCopyOption
 import java.io.File
 import java.nio.file.Files
 
+internal const val PRIVACY_FILTER = "storage_tier='CE_HOT' AND relative_path LIKE '%.opus.enc' " +
+    "AND (flags & 79)=0 AND sha256_hex IS NULL AND cold_archive_key IS NULL " +
+    "AND segment_uuid NOT IN (SELECT segment_uuid FROM evidence_proofs) " +
+    "AND segment_uuid NOT IN (SELECT segment_uuid FROM cold_entries)"
+
 internal fun soundMapWhere(wifi: Boolean): String {
     val column = if (wifi) "wifi_ssid" else "cell_id"
     return "$column=? AND start_epoch_ms>=? AND start_epoch_ms<? AND (flags & 4)=0"
@@ -384,6 +389,34 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
             "UNION SELECT bt_device_name FROM audio_segments WHERE bt_device_name IS NOT NULL LIMIT 30",
         emptyArray<String>()
     ).use { cursor -> buildList { while (cursor.moveToNext()) add(cursor.getString(0)) } }
+
+    fun privacyCandidates(after: Long) =
+        query("$PRIVACY_FILTER AND id>?", arrayOf(after.toString()), "id", "32")
+
+    fun commitPrivacy(row: SegmentRecord, path: String, bytes: Long, profiles: List<Voice>, publish: () -> Unit) {
+        val db = writable()
+        db.beginTransaction()
+        try {
+            val values = ContentValues().apply {
+                put("relative_path", path)
+                put("size_bytes", bytes)
+                put("flags", row.flags or SegmentRecord.FLAG_REDACTED)
+                put("channels", 1)
+                put("sample_rate_hz", 16000)
+            }
+            val where = "$PRIVACY_FILTER AND segment_uuid=? AND flags=? AND size_bytes=? AND relative_path=?"
+            val args = arrayOf(row.segmentUuid, row.flags.toString(), row.sizeBytes.toString(), row.relativePath)
+            val current = speakers.list()
+            val unchanged = current.isNotEmpty() && current.size == profiles.size &&
+                current.zip(profiles).all { (a, b) -> a.label == b.label && a.embedding.contentEquals(b.embedding) }
+            if (unchanged && db.update(TABLE, values, where, args) == 1) {
+                publish()
+                db.setTransactionSuccessful()
+            }
+        } finally {
+            db.endTransaction()
+        }
+    }
 
     fun pendingAsr() = query(
         "storage_tier='CE_HOT' AND asr_status=0 AND (flags & 5)=0",

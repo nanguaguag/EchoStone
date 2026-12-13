@@ -1,6 +1,6 @@
 # Work Order `V4-04`: Audio-Level Passerby Privacy Redaction (`knownOnly` Audio Scrubbing)
 
-* **Status**: `TODO`
+* **Status**: `DONE` (host, PENDING_DEVICE / PENDING_PRIV_DEVICE)
 * **Modules**: `:app` (`core/ai/`, `storage/`, `audio/`, `ui/`), `:native-audio-engine/` (optional decode/encode helper if needed), `docs/`
 * **Depends On**: `V3-06`
 

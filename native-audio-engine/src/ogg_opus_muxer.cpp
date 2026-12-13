@@ -74,6 +74,21 @@ bool OggOpusMuxer::open(const std::string& file_path,
         return false;
     }
 
+    if (begin(input_sample_rate_hz, channels, pre_skip_48k, serial_number)) return true;
+    file_.close();
+    std::remove(file_path.c_str());
+    return false;
+}
+
+bool OggOpusMuxer::open_memory(std::span<uint8_t> output, uint16_t skip) {
+    close();
+    memory_ = output;
+    if (!output.empty() && begin(16000, 1, skip, 0x45563031U)) return true;
+    memory_ = {};
+    return false;
+}
+
+bool OggOpusMuxer::begin(int input_sample_rate_hz, int channels, uint16_t pre_skip_48k, uint32_t serial_number) {
     serial_number_ = serial_number;
     page_sequence_ = 0;
     granule_pos_48k_ = 0;
@@ -82,12 +97,7 @@ bool OggOpusMuxer::open(const std::string& file_path,
     lacing_table_.clear();
     payload_buffer_.clear();
 
-    if (!write_opus_head(input_sample_rate_hz, channels, pre_skip_48k) || !write_opus_tags()) {
-        file_.close();
-        std::remove(file_path.c_str());
-        return false;
-    }
-    return true;
+    return write_opus_head(input_sample_rate_hz, channels, pre_skip_48k) && write_opus_tags();
 }
 
 bool OggOpusMuxer::write_opus_head(int input_sample_rate_hz,
@@ -142,7 +152,7 @@ bool OggOpusMuxer::write_single_packet_page(std::span<const uint8_t> packet,
 
 bool OggOpusMuxer::write_audio_packet(std::span<const uint8_t> opus_packet,
                                       uint32_t granule_increment_48k) noexcept {
-    if (!file_.is_open() || opus_packet.empty()) {
+    if (!is_open() || opus_packet.empty()) {
         return false;
     }
 
@@ -174,7 +184,7 @@ bool OggOpusMuxer::write_audio_packet(std::span<const uint8_t> opus_packet,
 }
 
 bool OggOpusMuxer::flush_current_page(bool is_bos, bool is_eos) noexcept {
-    if (!file_.is_open()) {
+    if (!is_open()) {
         return false;
     }
 
@@ -206,7 +216,13 @@ bool OggOpusMuxer::flush_current_page(bool is_bos, bool is_eos) noexcept {
     const uint32_t crc = compute_ogg_crc32(page_buffer_);
     write_le32(hdr + 22, crc);
 
-    const bool written = file_.write(page_buffer_);
+    bool written;
+    if (!memory_.empty()) {
+        written = page_buffer_.size() <= memory_.size() - bytes_written_;
+        if (written) std::copy(page_buffer_.begin(), page_buffer_.end(), memory_.data() + bytes_written_);
+    } else {
+        written = file_.write(page_buffer_);
+    }
     lacing_table_.clear();
     payload_buffer_.clear();
     packets_in_page_ = 0;
@@ -225,16 +241,19 @@ bool OggOpusMuxer::abort_and_wipe() noexcept {
         buffer->clear();
     }
     packets_in_page_ = 0;
+    std::fill(memory_.begin(), memory_.end(), 0);
+    memory_ = {};
     const bool wiped = !file_.is_open() || file_.overwrite();
     return file_.close() && wiped;
 }
 
 bool OggOpusMuxer::close() noexcept {
-    if (!file_.is_open()) {
+    if (!is_open()) {
         return true;
     }
     // Emit final page (with EOS flag) even if no pending audio packets remain.
     const bool ok = flush_current_page(/*is_bos=*/false, /*is_eos=*/true);
+    memory_ = {};
     const bool closed = file_.close();
     return ok && closed;
 }

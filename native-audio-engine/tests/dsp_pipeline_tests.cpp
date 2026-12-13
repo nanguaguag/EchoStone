@@ -679,7 +679,19 @@ void test_dsp_v4_enhancements() {
     EV_CHECK(result == 0 && allocation_count == 0, "No heap allocation for AGC and WebRTC frames");
 }
 
+void test_memory_muxer() {
+    std::array<uint8_t, 4096> buffer{};
+    echovault::OggOpusMuxer mux;
+    EV_CHECK(!mux.open_memory(std::span(buffer).first(4), 0), "Reject small destination");
+    EV_CHECK(mux.open_memory(buffer, 312), "Open memory Ogg");
+    const std::array<uint8_t, 3> silence{0xf8, 0xff, 0xfe};
+    EV_CHECK(mux.write_audio_packet(silence, 960) && mux.close(), "Seal Ogg in memory");
+    EV_CHECK(mux.bytes_written() > 100 && !std::memcmp(buffer.data(), "OggS", 4), "Ogg header");
+    EV_CHECK(mux.granule_position_48k() == 960, "Memory granule position");
+}
+
 int main() {
+    test_memory_muxer();
     test_dsp_v4_enhancements();
     test_stateful_vad();
     test_biquad_hpf_attenuates_pocket_rumble();

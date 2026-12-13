@@ -429,3 +429,10 @@ cmake --build build-host/vad-off and ctest --test-dir build-host/vad-off --outpu
 
 Exobrain retrieves lexical, vector and digest-linked utterances on IO and displays
 ephemeral answers with audio links. Only the isolated inference process loads the LLM.
+
+### V4-04
+
+Opt-in nightly CAM++ redaction uses four-second classification in :ai and a separate
+single-owner Opus encoder with memory Ogg output on the batch worker. No plaintext temp audio.
+Unrecognized windows become silence, including short unclassified tails. Overlapping voices can
+be misclassified. Existing text and remote copies are unchanged.

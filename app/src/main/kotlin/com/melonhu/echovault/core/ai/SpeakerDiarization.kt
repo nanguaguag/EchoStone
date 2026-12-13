@@ -48,6 +48,39 @@ internal class SpeakerDiarization(manager: ModelManager, options: Bundle) : Auto
         check(extractor != null || !knownOnly)
     }
 
+    fun maskPlan(input: java.io.InputStream, guard: () -> Unit): String {
+        check(knownOnly && profiles.isNotEmpty())
+        val buffer = FloatArray(64000)
+        val plan = StringBuilder()
+        var used = 0
+        fun classify() {
+            guard()
+            val slice = if (used == buffer.size) buffer else buffer.copyOf(used)
+            try {
+                plan.append(if (identify(slice) == null) '0' else '1')
+            } finally {
+                slice.fill(0f)
+                used = 0
+            }
+        }
+        try {
+            com.melonhu.echovault.audio.OpusStream.decode(input) { pcm, count ->
+                var pos = 0
+                while (pos < count) {
+                    val n = minOf(count - pos, buffer.size - used)
+                    pcm.copyInto(buffer, used, pos, pos + n)
+                    used += n
+                    pos += n
+                    if (used == buffer.size) classify()
+                }
+            }
+            if (used > 0) classify()
+            return plan.toString()
+        } finally {
+            buffer.fill(0f)
+        }
+    }
+
     fun identify(samples: FloatArray) = clusters.assign(extract(samples))
 
     fun extract(samples: FloatArray): FloatArray? {

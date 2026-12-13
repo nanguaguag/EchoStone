@@ -128,6 +128,11 @@ internal class SenseVoiceAsrEngine(
         }
     }
 
+    suspend fun privateWindows(file: File, options: android.os.Bundle): String {
+        options.putBoolean("audioPrivacy", true)
+        return infer(file, options)
+    }
+
     private suspend fun infer(file: File, options: android.os.Bundle): String = bound { remote ->
         coroutineScope {
             val (read, write) = ParcelFileDescriptor.createReliablePipe()

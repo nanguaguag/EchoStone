@@ -28,13 +28,15 @@ public:
               uint16_t pre_skip_48k,
               uint32_t serial_number = 0x45563031U);
 
+    bool open_memory(std::span<uint8_t> output, uint16_t pre_skip_48k);
+
     bool write_audio_packet(std::span<const uint8_t> opus_packet,
                             uint32_t granule_increment_48k) noexcept;
 
     bool abort_and_wipe() noexcept;
     bool close() noexcept;
 
-    [[nodiscard]] bool is_open() const noexcept { return file_.is_open(); }
+    [[nodiscard]] bool is_open() const noexcept { return !memory_.empty() || file_.is_open(); }
     [[nodiscard]] uint64_t bytes_written() const noexcept { return bytes_written_; }
     [[nodiscard]] uint64_t granule_position_48k() const noexcept { return granule_pos_48k_; }
 
@@ -56,6 +58,8 @@ private:
                                   bool is_bos,
                                   bool is_eos) noexcept;
 
+    bool begin(int rate, int channels, uint16_t skip, uint32_t serial);
+    std::span<uint8_t> memory_;
     SegmentFile file_;
     uint32_t serial_number_ = 0x45563031U;
     uint32_t page_sequence_ = 0;

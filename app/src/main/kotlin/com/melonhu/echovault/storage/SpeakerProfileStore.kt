@@ -102,9 +102,9 @@ internal class SpeakerProfileStore(private val connection: () -> SQLiteDatabase)
 
     fun remove(label: String) = connection().delete("speaker_profiles", "label=?", arrayOf(label))
 
-    fun options(knownOnly: Boolean) = Bundle().apply {
+    fun options(knownOnly: Boolean, profiles: List<Voice> = list()) = Bundle().apply {
         putBoolean("knownOnly", knownOnly)
-        putParcelableArrayList("profiles", ArrayList(list().map {
+        putParcelableArrayList("profiles", ArrayList(profiles.map {
             Bundle().apply {
                 putString("name", it.label)
                 putBoolean("self", it.self)

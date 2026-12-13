@@ -558,3 +558,14 @@ finishGenerate releases the model on completion. Foreground embeddings now use t
 RRF includes matching digest source IDs. Filter by speaker, source and time, retain five distinct
 140-character excerpts, two previous turns and a 1400-character total prompt. Citation numbers
 must point to the original UUID and offset. No session persistence.
+
+### V4-04
+
+redactUnenrolledAudio defaults off. Require enrolled profiles and AiBatchPolicy throughout.
+Skip protected, shredded, hashed, evidenced, already redacted and archived rows. Reject changed
+profiles at commit. FLAG_REDACTED is 64 because 32 is inspiration. Native privacy handles
+accept 320 mono samples per frame and return bounded Ogg bytes, then require destroy.
+Seal to synced CE temp. Under publication lock update path, flags, size and mono 16 kHz metadata
+in SQLCipher, atomically rename the new ciphertext before commit, then remove the superseded file.
+A CE privacy.pending marker lets the next redaction pass discard the unindexed version after a crash.
+Host SQLite and filesystem tests simulate rollback and both commit points.

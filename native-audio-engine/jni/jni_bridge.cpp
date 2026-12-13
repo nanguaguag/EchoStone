@@ -274,3 +274,61 @@ Java_com_melonhu_echovault_audio_nativeengine_NativeAudioEngine_nativeDecoderDes
     JNIEnv*, jobject, jlong handle) {
     if (handle) opus_decoder_destroy(reinterpret_cast<OpusDecoder*>(handle));
 }
+
+namespace {
+struct PrivacyEncoder {
+    std::unique_ptr<echovault::IOpusEncoder> encoder = echovault::create_opus_encoder();
+    std::vector<uint8_t> output;
+    echovault::OggOpusMuxer muxer;
+    ~PrivacyEncoder() {
+        muxer.abort_and_wipe();
+        for (volatile auto& value : output) value = 0;
+    }
+};
+}  // namespace
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_melonhu_echovault_audio_nativeengine_NativeAudioEngine_nativePrivacyCreate(JNIEnv*, jobject) {
+    try {
+        auto state = std::make_unique<PrivacyEncoder>();
+        state->output.resize(4 * 1024 * 1024);
+        if (!state->encoder || state->encoder->is_stub() || !state->encoder->init(16000, 1, 32000) ||
+            !state->muxer.open_memory(state->output, state->encoder->lookahead_samples() * 3)) return 0;
+        return reinterpret_cast<jlong>(state.release());
+    } catch (...) {
+        return 0;
+    }
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_melonhu_echovault_audio_nativeengine_NativeAudioEngine_nativePrivacyFrame(
+    JNIEnv* env, jobject, jlong handle, jshortArray input) {
+    auto* state = reinterpret_cast<PrivacyEncoder*>(handle);
+    if (!state || !input || env->ExceptionCheck()) return JNI_FALSE;
+    const auto size = env->GetArrayLength(input);
+    if (env->ExceptionCheck() || size != 320) return JNI_FALSE;
+    std::array<int16_t, 320> frame{};
+    std::array<uint8_t, 4000> packet{};
+    env->GetShortArrayRegion(input, 0, size, frame.data());
+    if (env->ExceptionCheck()) return JNI_FALSE;
+    const int n = state->encoder->encode_frame(frame, packet);
+    return n > 0 && state->muxer.write_audio_packet(std::span(packet).first(n), 960);
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_melonhu_echovault_audio_nativeengine_NativeAudioEngine_nativePrivacyFinish(
+    JNIEnv* env, jobject, jlong handle) {
+    auto* state = reinterpret_cast<PrivacyEncoder*>(handle);
+    if (!state || env->ExceptionCheck() || !state->muxer.close()) return nullptr;
+    const auto size = static_cast<jsize>(state->muxer.bytes_written());
+    auto result = env->NewByteArray(size);
+    if (!result || env->ExceptionCheck()) return nullptr;
+    env->SetByteArrayRegion(result, 0, size, reinterpret_cast<const jbyte*>(state->output.data()));
+    return env->ExceptionCheck() ? nullptr : result;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_melonhu_echovault_audio_nativeengine_NativeAudioEngine_nativePrivacyDestroy(
+    JNIEnv*, jobject, jlong handle) {
+    delete reinterpret_cast<PrivacyEncoder*>(handle);
+}

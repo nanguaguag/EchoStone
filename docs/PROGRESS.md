@@ -4,6 +4,43 @@
 
 ## Current Status
 
+### V4-04 · 2026-12-13
+
+Opt-in nightly CAM++ redaction uses four-second classification in :ai and a separate
+single-owner Opus encoder with memory Ogg output on the batch worker. No plaintext temp audio.
+Unrecognized windows become silence, including short unclassified tails. Overlapping voices can
+be misclassified. Existing text and remote copies are unchanged.
+
+Host checks passed. CTest 1/1, Magisk sh -n, both Gradle builds, debugRuntimeClasspath
+(kotlin-stdlib 2.3.0 and annotations 13.0 only), every ELF LOAD 0x4000 and dexdump callbacks.
+R8 Kotlin metadata warnings remain. JVM columns are tests, failures, errors, skipped.
+
+```bash
+export JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10; export PATH="$JAVA_HOME/bin:$PATH"
+export ANDROID_HOME=/Users/huzongyao/Library/Android/sdk
+cmake -S native-audio-engine -B build-host -G Ninja
+cmake --build build-host
+ctest --test-dir build-host --output-on-failure --verbose
+for f in magisk-module/*.sh; do sh -n "$f"; done
+./gradlew :xposed-module:compileDebugKotlin :app:compileDebugKotlin :xposed-module:testDebugUnitTest --rerun :app:testDebugUnitTest --rerun :app:lintDebug :app:assembleDebug :xposed-module:dependencies --configuration debugRuntimeClasspath --no-daemon
+python3 scripts/verify_v2_apks.py
+./gradlew -PechoInstallId=com.melonhu.echovault :app:packageMagiskModule --no-daemon
+python3 scripts/verify_v2_apks.py --module app/build/outputs/magisk/EchoVault-magisk-0.3.0-v3.zip
+```
+```text
+app [88, 0, 0, 0]
+xposed-module [14, 0, 0, 0]
+0 errors, 43 warnings
+PASS arm64-v8a 18640378 bytes, 8 libraries, signature, identity, ZIP and Xposed
+PASS x86_64 19987938 bytes, 8 libraries, signature, identity, ZIP and Xposed
+PASS arm64-v8a 18640378 bytes, 8 libraries, signature, identity, ZIP and Xposed
+PASS module 18080978 bytes
+```
+
+PENDING_DEVICE / PENDING_PRIV_DEVICE — CAM++ mixed speech, physical power loss, SQLCipher and audio playback after replacement.
+
+Next focus — V4-05.
+
 ### V4-03 · 2026-12-13
 
 Exobrain retrieves lexical, vector and digest-linked utterances on IO and displays

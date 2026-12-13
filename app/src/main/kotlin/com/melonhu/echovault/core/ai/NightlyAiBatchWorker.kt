@@ -54,6 +54,15 @@ internal class NightlyAiBatchWorker(context: Context, params: WorkerParameters) 
                         }
                     }
                 }
+                if (models.installed(ModelManager.camp) && allowed()) {
+                    try {
+                        AudioPrivacyRedactor(context, storage, store, engine).run(::allowed)
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (_: Exception) {
+                        // Leave incomplete redactions eligible for the next constrained batch.
+                    }
+                }
                 if (models.installed(ModelManager.ced) && models.installed(ModelManager.labels)) {
                     val phrase = context.getSharedPreferences("kws", 0).getString("phrase", "").orEmpty()
                     var healthPasses = 0

@@ -357,10 +357,12 @@ private fun VoipHookPanel(context: Context) {
 @Composable
 private fun VoiceSettings(context: Context) {
     val scope = rememberCoroutineScope()
+    var redact by remember { mutableStateOf(false) }
+    var confirmRedact by remember { mutableStateOf(false) }
     var only by remember { mutableStateOf(false) }
     var labels by remember { mutableStateOf(emptyList<String>()) }
     var error by remember { mutableStateOf("") }
-    suspend fun update(remove: String? = null, known: Boolean? = null) {
+    suspend fun update(remove: String? = null, known: Boolean? = null, scrub: Boolean? = null) {
         runCatching {
             val result = withContext(Dispatchers.IO) {
                 val storage = StorageTierManager.create(context)
@@ -369,11 +371,16 @@ private fun VoiceSettings(context: Context) {
                 SqlcipherSegmentStore(context, storage).use { db ->
                     if (remove != null) db.speakers.remove(remove)
                     if (known != null) check(prefs.edit().putBoolean("knownOnly", known).commit())
-                    prefs.getBoolean("knownOnly", false) to db.speakers.list().map { it.label }
+                    val names = db.speakers.list().map { it.label }
+                    if (scrub != null || names.isEmpty()) {
+                        check(prefs.edit().putBoolean("redactUnenrolledAudio", scrub == true && names.isNotEmpty()).commit())
+                    }
+                    Triple(prefs.getBoolean("knownOnly", false), names, prefs.getBoolean("redactUnenrolledAudio", false))
                 }
             }
             only = result.first
             labels = result.second
+            redact = result.third
             error = ""
         }.onFailure { error = "无法更新声纹设置" }
     }
@@ -384,6 +391,21 @@ private fun VoiceSettings(context: Context) {
             Text("仅转写已登记声音", Modifier.weight(1f))
             Switch(only, { scope.launch { update(known = it) } }, enabled = only || labels.isNotEmpty())
         }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("夜间自动抹除未登记路人原声", Modifier.weight(1f))
+            Switch(redact, {
+                if (it) confirmRedact = true else scope.launch { update(scrub = false) }
+            }, enabled = labels.isNotEmpty())
+        }
+        if (confirmRedact) AlertDialog(
+            onDismissRequest = { confirmRedact = false },
+            title = { Text("永久抹除未登记的声音？") },
+            text = { Text("包括已有录音。按约四秒分段静音，误判可能抹除本人或漏掉混合声音。不可恢复。收藏、证据及已归档片段豁免，历史文字保留。") },
+            confirmButton = {
+                TextButton({ confirmRedact = false; scope.launch { update(scrub = true) } }) { Text("确认开启") }
+            },
+            dismissButton = { TextButton({ confirmRedact = false }) { Text("取消") } }
+        )
         for (label in labels) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(label, Modifier.weight(1f))

@@ -254,6 +254,14 @@ internal class AiInferenceService : Service() {
                     check(Application.getProcessName() == "$packageName:ai")
                     check(!batchCancelled.get() && AiBatchPolicy.eligible(this@AiInferenceService))
                     val manager = ModelManager(StorageTierManager.create(this@AiInferenceService))
+                    if (options.getBoolean("audioPrivacy")) {
+                        check(options.getBoolean("knownOnly"))
+                        return SpeakerDiarization(manager, options).use { detector ->
+                            detector.maskPlan(input) {
+                                check(!batchCancelled.get() && AiBatchPolicy.eligible(this@AiInferenceService))
+                            }
+                        }
+                    }
                     if (options.getBoolean("health")) {
                         return AudioHealthTagger(manager) {
                             check(!batchCancelled.get() && AiBatchPolicy.eligible(this@AiInferenceService))
