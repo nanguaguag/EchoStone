@@ -183,7 +183,7 @@ internal fun MemoryScreen(
                         when (page) {
                             0 -> Timeline(state, vm, review)
                             1 -> Briefing(vm)
-                            2 -> VaultSettings()
+                            2 -> VaultSettings(review)
                             3 -> Models(state, vm)
                             else -> diagnostics({ confirm = true }, { tab = it })
                         }

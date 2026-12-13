@@ -4,6 +4,40 @@
 
 ## Current Status
 
+### Material 3 Expressive UI Redesign (`UI-01` – `UI-07` ALL `DONE`) · 2026-12-14
+
+Completed full Material 3 Expressive (**Quiet Acoustic Vault**) UI redesign across `:app` (`UI-01` through `UI-07`) with 100% real backend wiring, full V1–V4 capability visibility, zero new heavy dependencies, and zero raw Unicode emoji badges:
+
+1. **UI-01 (`Theme.kt`, `VaultComponents.kt`, `UiDesignSystemTest.kt`)**: Full M3 color hierarchy + `VaultSemanticColors` + 13-role `VaultTypography` + `tabular()` (`tnum`) + `VaultDimens` grid + shared `TonalSectionCard` / `StatusBadge` / `SettingSwitchRow` (inline blocker reason pills & `contentDescription` passthrough) / `InlineStatusBanner` / `KeyValueRow` / `EmptyStateCard` / `LegendDot`; removed all raw emojis (`🔥`, `💡`, `●`) with regression unit test.
+2. **UI-02 (`MemoryScreen.kt`, `MainActivity.kt`, `SosActivity.kt`)**: Refined `NavigationBar`/`NavigationRail` with hairline divider & smooth `Crossfade`, error-styled 15m shred confirmation dialog, `LockOverlay` security card with keypad `Done` action, authentic `DecoyEmptyScreen`, and full M3 `SosActivity` review & 5x-power buffer configuration with inline `:guardian` running blocker & real append/save feedback.
+3. **UI-03 (`MemoryScreen.kt`, `SceneSettings.kt`, `ExobrainRagSheet.kt`, `SoundMapScreen.kt`, `EvidenceActions.kt`)**: Live `SceneRules` summary badge on Timeline, inline 48dp semantic/literal toggle inside search field, pinned `"筛选"` chip opening complete `ModalBottomSheet` filter drawer, full `SegmentRecord` flags (`FLAG_PINNED`, `FLAG_INSPIRATION`, `FLAG_SLEEP`, `FLAG_RAM_FLASHBACK`, `FLAG_REDACTED`, `coldArchiveKey`) & capture context (`btDeviceName`, `peerDisplayRedacted`, `foregroundAppPkg`, `wifiSsid`/`cellId`) surfaced on cards & `Conversation` detail header, plus M3 `ModalBottomSheet` upgrades for RAG, Sound Map, Scene Settings, and RFC 3161 Evidence.
+4. **UI-04 (`DebugConsoleScreen.kt`, `ReadinessChecklist.kt`, `DeveloperDiagnosticsSheet.kt`, `DiagnosticsViewModel.kt`)**: Pulsing `GuardianHeroCard` surfacing live 7-mode arbitration, Doze/background/LITTLE-core/exit health badges, and newly wired `DiagnosticsUiState.sosEnabled` state; inline prerequisite blockers on `preferHotword` & `dashcam`; separate high-risk shred card; Quick Settings tile hint; 3-state `ReadinessChecklist` with explicit per-item verification notes; and structured `DeveloperDiagnosticsSheet` (`V4UiStateTest.consoleUsesStateOnly` intact).
+5. **UI-05 (`TimelineViewModel.kt`, `MemoryScreen.kt`, `app/build.gradle.kts`)**: Grouped all 14 `ModelManager.assets` into 7 AI capability modules with byte-accurate transfer progress; fixed `kwsPhrase` real-time highlight/persistence from `"kws"` prefs and `wifiOnlyDownload` persistence in `"model_prefs"`; excluded unused transitive `org/apache/commons/codec/language/bm/**` phonetic tables (~99 KB) to keep `x86_64` APK well under 20 MB.
+6. **UI-06 (`Briefing.kt`, `Classroom.kt`, `BriefingSync.kt`, `HealthAnalyticsCharts.kt`)**: Added explicit top-bar refresh button + `PullToRefreshBox`, model/compute readiness badges (`Qwen`/`CED`/`LlmPolicy`), collapsible daily digest & Markdown/ICS export, framed live `Classroom` monitor, `BriefingSync` Obsidian/Calendar status cards, and redesigned rounded-bar & centered-heatmap `HealthAnalyticsCharts`.
+7. **UI-07 (`VaultSettings.kt`)**: Structured 5 security zones (Physical Lock/Disguise/SOS/Argon2id Duress PIN with duplicate-PIN check, BIP-39 + Offline QR + Tier 2 Biometric Escrow, Remote S3/WebDAV Cold Backup with read-only lock on already-bound `ColdConfig.base` + HTTPS validation, `VoipHookPanel` with real `:guardian` IPC status & rollback on failure, and `VoiceSettings` CAM++ with inline blocker reasons & double-confirmation redaction dialog).
+
+```bash
+export JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10; export PATH="$JAVA_HOME/bin:$PATH"
+export ANDROID_HOME=/Users/huzongyao/Library/Android/sdk
+bash scripts/verify_v4_device.sh
+adb -s 192.168.31.180:5554 install -r app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
+```
+```text
+1/1 Test #1: echovault_dsp_host_tests ......... Passed 0.09 sec
+app [103, 0, 0, 0]
+xposed-module [14, 0, 0, 0]
+lintDebug: 0 errors
+PASS Xposed runtime
+PASS arm64-v8a 18570837 bytes, 8 libraries, signature, identity, ZIP and Xposed
+PASS x86_64 19918397 bytes, 8 libraries, signature, identity, ZIP and Xposed
+PASS module 18255871 bytes (EchoVault-magisk-0.4.0-v4.zip)
+Device 192.168.31.180:5554: com.melonhu.echodebug installed & launched in Light/Dark modes (uiautomator verified; note FLAG_SECURE intentionally blocks shell screencap pixels per security contract)
+```
+
+Next focus — optional manual visual review on device (with screen unlocked) across all 5 tabs, Conversation detail, SOS, and App Lock overlay, or repackage production `EchoVault-magisk-0.4.0-v4.zip` when ready to flash `/system/priv-app`.
+
+---
+
 ### V4 Audit, Bugfixes & `v0.4.0-v4` Install · 2026-12-14
 
 Independent review of `V4-01`..`V4-07` found and fixed bugs before bumping version and updating the device:
