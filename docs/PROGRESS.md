@@ -4,6 +4,30 @@
 
 ## Current Status
 
+### Echo Home Top-Right Status Pills, Silero VAD Diagnosis & Live Device ASR Verification · 2026-12-14
+
+1. **Echo Home Top-Right Header ([MemoryScreen.kt](../app/src/main/kotlin/com/melonhu/echovault/ui/MemoryScreen.kt))**: Moved `LiveGuardianPill` (compact `CircleShape`, tapping opens `GuardianQuickControlSheet`) and the cancellable `foregroundAsr` progress pill (`正在离线转录 X/Y` + close icon) to the top-right column beside the `"回响"` title; updated empty-state hint copy.
+2. **Host Verification (`bash scripts/verify_v4_device.sh`, `task-833`)**:
+   ```text
+   1/1 Test #1: echovault_dsp_host_tests ......... Passed 0.08 sec (ECHOVAULT_HAS_OPUS=1)
+   PASS Xposed runtime
+   PASS arm64-v8a 18647206 bytes, 8 libraries, signature, identity, ZIP and Xposed
+   PASS x86_64 19994766 bytes, 8 libraries, signature, identity, ZIP and Xposed
+   PASS module 18378618 bytes
+   PENDING_DEVICE no device accessed during host checks
+   ```
+   *(Headroom: `x86_64` APK shrunk 4,096 B vs `03f5b16`, ~5.2 KB under 20 MB.)*
+3. **Silero VAD & Short-Segment Diagnosis (`192.168.31.180:5554`)**:
+   - `silero_vad.onnx` IS present (`2204103` B, `2026-12-14 00:41`, SHA-256 `f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31`).
+   - Host C++ `SileroVadDetector` benchmark: speech (`dario_16k.pcm`) `2356/4128` frames (`57.1%`, `max_p=1.000`); silence/white noise (`-32 dB`)/440 Hz tone/clicks/pink noise all `0.0%` (`max_p <= 0.147`).
+   - Root causes of excess empty/short clips (`2,502` pre-import: `2026-12-11` 26, `2026-12-12` 959, `2026-12-13` 1127, `2026-12-14` 390; `393` after importing 3 test clips): (a) Dec 11–13 clips predate `silero_vad.onnx`; (b) Dec 14 before `AUDIT-B2` leaked energy-gate hangover; (c) `audio_pipeline.cpp` opens segments on a single candidate frame with no onset confirmation and calls `ring_buffer_.clear()` on open, creating `00:01`–`00:02` blips; (d) `if (!metrics.speech_candidate && vad_) vad_->reset()` drops speech frames across brief `-42 dBFS` dips (`1616/4128` `39.1%` vs `3002/4128` `72.7%` energy-ok).
+   - Existing `.opus.enc` files use `EVC\x01` Keystore sealing, so raw waveforms cannot be decrypted off-device via adb shell.
+4. **Live Device Install & End-to-End SenseVoice Test (`192.168.31.180:5554`)**:
+   - Installed `arm64-v8a` `EchoVault.apk` (`versionCode=4`, `Success`). Confirmed top-right pills render cleanly and foreground ASR runs continuously beyond 32 items (`5/2005` → `101/2005`, then `6/1898` after relaunch) with **zero** `:ai` crashes after `22:15:02` (confirming `03f5b16` fixed `ced.int8.onnx` `SIGABRT`).
+   - Sliced `/Users/huzongyao/Downloads/dario访谈.mp4` into 3 16 kHz mono Ogg Opus clips (`30.0s`, `30.0s`, `22.6s`), staged into `.capture-bt/` (Bluetooth A2DP device connected → `plan.tag == "bt"`) with MLS label `u:object_r:privapp_data_file:s0:c512,c768`, sealed into `2026-12-14/152{133,203,233}_000_amb_900{1,2,3}.opus.enc` (`+88 B` `EVC\x01` overhead each), and verified all 3 transitioned `待转录` → `已转写` cleanly via live SenseVoice on device.
+
+Next focus — await user confirmation on whether to tune `audio_pipeline.cpp` (onset confirmation + avoiding Silero LSTM resets on brief energy dips) and fix `guardianPillStatus` to distinguish Bluetooth mic (`bt`) from built-in mic (`amb`).
+
 ### Fix `:ai` CED Short-Window `SIGABRT` & Foreground ASR 32-Item Cap · 2026-12-14
 
 1. **Root Cause (Live ADB `192.168.31.180:5554`)**: While plugged in (`AC powered: true`, `Thermal Status: 0`), `NightlyAiBatchWorker` ran `AudioHealthTagger` (`ced.int8.onnx`) on the shared `:ai` process and repeatedly crashed it with `SIGABRT` (`Ort::Exception` in `/patch_embed/proj/Conv`: `Invalid input shape: {64,9}`) on trailing audio windows shorter than 16 Mel frames. When `:ai` died, foreground ASR received `IOException("ASR unavailable")` and aborted immediately at `1/32`.

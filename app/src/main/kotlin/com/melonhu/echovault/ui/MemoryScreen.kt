@@ -367,49 +367,51 @@ private fun EchoHome(
             .padding(horizontal = VaultDimens.ScreenHorizontal),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text(
-            text = stringResource(R.string.timeline),
-            style = MaterialTheme.typography.headlineMedium,
-            modifier = Modifier.padding(top = 14.dp)
-        )
-
-        // Block 1: Single-row Live Guardian Status Pill
-        LiveGuardianPill(
-            state = diagnostics,
-            onToggleGuardian = actions.onToggleGuardian,
-            onFreeze = actions.onFreeze,
-            onOpenQuickSheet = { showQuickControl = true }
-        )
-
-        state.foregroundAsr?.takeIf { it.running }?.let { progress ->
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 14.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = stringResource(R.string.timeline),
+                style = MaterialTheme.typography.headlineMedium
+            )
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                LiveGuardianPill(
+                    state = diagnostics,
+                    onOpenQuickSheet = { showQuickControl = true }
+                )
+                state.foregroundAsr?.takeIf { it.running }?.let { progress ->
+                    Surface(
+                        onClick = vm::cancelForegroundAsr,
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
+                        modifier = Modifier.semantics { contentDescription = "取消离线转录" }
                     ) {
-                        Text(
-                            text = "正在离线转录 ${progress.done}/${progress.total} 段",
-                            style = MaterialTheme.typography.labelLarge.tabular(),
-                            color = MaterialTheme.colorScheme.onSecondaryContainer
-                        )
-                        TextButton(
-                            onClick = vm::cancelForegroundAsr,
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                        ) { Text("取消") }
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "正在离线转录 ${progress.done}/${progress.total}",
+                                style = MaterialTheme.typography.labelSmall.tabular(),
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                maxLines = 1
+                            )
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = "取消",
+                                modifier = Modifier.size(14.dp),
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
                     }
-                    LinearProgressIndicator(
-                        progress = { progress.done.toFloat() / progress.total.coerceAtLeast(1) },
-                        modifier = Modifier.fillMaxWidth()
-                    )
                 }
             }
         }
@@ -504,7 +506,7 @@ private fun EchoHome(
                     EmptyStateCard(
                         icon = Icons.Outlined.GraphicEq,
                         title = if (f == SearchFilters()) "还没有录音记忆" else "没有找到匹配的片段",
-                        subtitle = if (f == SearchFilters()) "轻点上方「开启」即可开始静默记录"
+                        subtitle = if (f == SearchFilters()) "轻点右上角状态胶囊即可开启静默记录"
                         else "换个关键词试试，或清除当前筛选",
                         action = if (f != SearchFilters()) {
                             { FilledTonalButton({ vm.filters(SearchFilters()) }) { Text("清除筛选") } }
@@ -538,12 +540,9 @@ private fun EchoHome(
 @Composable
 private fun LiveGuardianPill(
     state: DiagnosticsUiState,
-    onToggleGuardian: (Boolean) -> Unit,
-    onFreeze: () -> Unit,
     onOpenQuickSheet: () -> Unit
 ) {
     val active = state.serviceRunning
-    val armed = state.serviceRunning || state.guardianArmed
     val dotColor = if (active) VaultTheme.semanticColors.success else MaterialTheme.colorScheme.outline
     val pulse = if (active) {
         rememberInfiniteTransition(label = "pillPulse").animateFloat(
@@ -556,11 +555,11 @@ private fun LiveGuardianPill(
 
     Surface(
         modifier = Modifier
-            .fillMaxWidth()
-            .clip(MaterialTheme.shapes.large)
-            .clickable(onClick = onOpenQuickSheet),
-        shape = MaterialTheme.shapes.large,
-        color = if (active) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+            .clip(CircleShape)
+            .clickable(onClick = onOpenQuickSheet)
+            .semantics { contentDescription = "录音守护" },
+        shape = CircleShape,
+        color = if (active) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
         else MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(
             1.dp,
@@ -569,41 +568,24 @@ private fun LiveGuardianPill(
         )
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Canvas(Modifier.size(12.dp)) {
+            Canvas(Modifier.size(9.dp)) {
                 if (active) {
                     drawCircle(color = dotColor.copy(alpha = 0.25f * pulse), radius = size.minDimension / 2f)
                 }
-                drawCircle(color = dotColor, radius = size.minDimension * 0.34f)
+                drawCircle(color = dotColor, radius = size.minDimension * 0.36f)
             }
             Text(
                 text = guardianPillStatus(state),
-                style = MaterialTheme.typography.titleSmall,
+                style = MaterialTheme.typography.labelMedium,
                 color = if (active) MaterialTheme.colorScheme.onPrimaryContainer
                 else MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
+                overflow = TextOverflow.Ellipsis
             )
-            if (state.ramActive) {
-                OutlinedButton(
-                    onClick = onFreeze,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                ) { Text("存下来", style = MaterialTheme.typography.labelMedium) }
-            }
-            FilledTonalButton(
-                onClick = { onToggleGuardian(!armed) },
-                enabled = state.pid > 0,
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                modifier = Modifier.semantics { contentDescription = "录音守护" }
-            ) {
-                Text(if (armed) "暂停" else "开启", style = MaterialTheme.typography.labelLarge)
-            }
         }
     }
 }
