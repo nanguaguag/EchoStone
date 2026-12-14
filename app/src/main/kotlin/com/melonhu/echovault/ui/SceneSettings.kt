@@ -22,12 +22,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LocationOn
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -73,16 +71,13 @@ internal fun sceneRulesSummary(rules: SceneRules?): String {
     return parts.joinToString(" · ")
 }
 
-@Composable
-internal fun SceneSettings(onSaved: () -> Unit = {}) {
-    var visible by remember { mutableStateOf(false) }
-    IconButton({ visible = true }) { Icon(Icons.Outlined.Settings, "录音场景") }
-    if (visible) SceneSettingsSheet(onSaved = onSaved, onDismiss = { visible = false })
-}
-
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-internal fun SceneSettingsSheet(onSaved: () -> Unit = {}, onDismiss: () -> Unit) {
+internal fun SceneSettingsSheet(
+    stealthMode: Boolean = false,
+    onSaved: () -> Unit = {},
+    onDismiss: () -> Unit
+) {
     val context = LocalContext.current.applicationContext
     val gate = (LocalActivity.current as? MainActivity)?.gate
     val engine = remember { SceneAutomationEngine(context) }
@@ -165,6 +160,13 @@ internal fun SceneSettingsSheet(onSaved: () -> Unit = {}, onDismiss: () -> Unit)
                         onCheckedChange = { rules = current.copy(mapEnabled = it) },
                         switchContentDescription = "声音地图"
                     )
+                    if (stealthMode && current.mapEnabled) {
+                        InlineStatusBanner(
+                            message = "当前已开启隐藏自身绿点，声音地图将暂不记录地点。",
+                            icon = Icons.Outlined.Info,
+                            tone = BadgeTone.Warning
+                        )
+                    }
                 }
 
                 TonalSectionCard(

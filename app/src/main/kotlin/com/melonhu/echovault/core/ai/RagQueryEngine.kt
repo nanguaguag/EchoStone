@@ -66,7 +66,7 @@ internal class RagQueryEngine(private val context: Context) {
             val vector = engine.embedQuery((query + " " + history.lastOrNull()?.question.orEmpty()).take(256))
             ensureActive()
             val evidence = SqlcipherSegmentStore(context, storage).use { store ->
-                val lexical = store.timeline(query, source, null, null, speaker, place)
+                val lexical = store.timeline(query, source, null, null, speaker, place, fromMs = from, untilMs = until)
                 val summaries = store.digests.matchingSources(query)
                 val selected = mutableListOf<RagCitation>()
                 for ((row, text, offset) in store.related(lexical, vector, summaries)) {

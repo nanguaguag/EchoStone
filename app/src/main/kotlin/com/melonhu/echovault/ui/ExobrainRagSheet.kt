@@ -148,7 +148,6 @@ internal fun ExobrainRagSheet(filters: SearchFilters, vm: TimelineViewModel) {
                 Button(
                     onClick = {
                         val question = input.trim()
-                        input = ""
                         job = scope.launch {
                             try {
                                 val since = if (week) System.currentTimeMillis() - 604800000L else 0L
@@ -157,6 +156,9 @@ internal fun ExobrainRagSheet(filters: SearchFilters, vm: TimelineViewModel) {
                                     since, place = filters.cell
                                 )
                                 history = history.takeLast(5) + turn
+                                if (turn.answer != RagFormat.unavailable) {
+                                    input = ""
+                                }
                             } finally {
                                 job = null
                             }

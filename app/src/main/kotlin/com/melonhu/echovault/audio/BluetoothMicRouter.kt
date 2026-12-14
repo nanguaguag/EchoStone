@@ -20,11 +20,15 @@ internal class BluetoothMicRouter(
 ) {
     @Volatile var plan = MicPlan(Scene(muted = true))
         private set
-    @Volatile private var rejected: Int? = null
+    private val rejected = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
     private val changed = Channel<Unit>(Channel.CONFLATED)
 
     fun reject(device: AudioDeviceInfo) {
-        rejected = device.id
+        rejected.add(device.id)
+        changed.trySend(Unit)
+    }
+
+    fun notifyScenesUpdated() {
         changed.trySend(Unit)
     }
 
@@ -39,7 +43,7 @@ internal class BluetoothMicRouter(
                 changed.trySend(Unit)
             }
             override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
-                if (removedDevices.any { it.id == rejected }) rejected = null
+                removedDevices.forEach { rejected.remove(it.id) }
                 changed.trySend(Unit)
             }
         }
@@ -52,11 +56,12 @@ internal class BluetoothMicRouter(
                         accepts(true, it.isSource, it.type)
                     }
                     val btAccessory = btInputs.firstOrNull()
-                    val btPreferred = btInputs.firstOrNull { it.id != rejected }
+                    val btPreferred = btInputs.firstOrNull { !rejected.contains(it.id) }
                     val scene = scenes.sample(rules, btAccessory?.productName?.toString(),
                         if (rules.automatic) foreground.current() else null)
                     MicPlan(scene, btPreferred?.takeIf { rules.bluetooth })
-                } catch (_: Exception) {
+                } catch (error: Exception) {
+                    EchoRuntimeCoordinator.recordEvent("Scene", "Scene evaluation unavailable (${error.javaClass.simpleName})")
                     MicPlan(Scene(muted = true))
                 }
                 val previous = plan

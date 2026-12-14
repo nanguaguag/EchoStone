@@ -41,8 +41,8 @@ internal object SosCoordinator : SosTransportPort {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val notification = NotificationCompat.Builder(context, channel)
             .setSmallIcon(android.R.drawable.ic_dialog_alert)
-            .setContentTitle(context.getString(com.melonhu.echovault.R.string.app_name) + " · SOS")
-            .setContentText("Review a request for help. Nothing has been sent.")
+            .setContentTitle(context.getString(com.melonhu.echovault.R.string.app_name) + " · 应急确认")
+            .setContentText("请确认求助信息，当前尚未发送任何内容。")
             .setContentIntent(open).setAutoCancel(true).setTimeoutAfter(120000).build()
         if (manager.areNotificationsEnabled()) runCatching { manager.notify(NOTIFICATION, notification) }
     }
@@ -55,7 +55,13 @@ internal object SosCoordinator : SosTransportPort {
         if (!available.value || recording.value) return
         session?.let(::endReviewCapture)
         val recipient = IBinder.DeathRecipient { endReviewCapture(owner) }
-        owner.linkToDeath(recipient, 0)
+        val linked = try {
+            owner.linkToDeath(recipient, 0)
+            true
+        } catch (_: Exception) {
+            false
+        }
+        if (!linked) return
         session = owner
         death = recipient
         begin()

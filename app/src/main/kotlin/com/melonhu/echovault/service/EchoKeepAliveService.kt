@@ -93,8 +93,9 @@ class EchoKeepAliveService : Service() {
         router = BluetoothMicRouter(
             requireNotNull(getSystemService(AudioManager::class.java)), SceneAutomationEngine(this), foregroundTracker
         )
-        EchoRuntimeCoordinator.setServiceRunning(true)
+        activeOwner = this
         EchoBridgeProvider.guardianActiveFlag = true
+        EchoRuntimeCoordinator.setServiceRunning(true)
         EchoRuntimeCoordinator.arbitrator.updateSignals { it.copy(guardianEnabled = true, privacyMuted = true) }
 
         modeJob = serviceScope.launch {
@@ -115,7 +116,11 @@ class EchoKeepAliveService : Service() {
             ACTION_REFRESH_NOTIFICATION -> {
                 if (EchoRuntimeCoordinator.serviceRunning.value) {
                     EchoVaultApp.ensureNotificationChannels(this)
-                    RecordingStartPolicy.tryStartForeground(::promoteToForeground)
+                    if (!RecordingStartPolicy.tryStartForeground(::promoteToForeground)) {
+                        EchoRuntimeCoordinator.recordEvent("Service", "Notification refresh failed; stopping service")
+                        stopSelf()
+                        return START_NOT_STICKY
+                    }
                 }
             }
         }
@@ -125,9 +130,12 @@ class EchoKeepAliveService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
-        EchoBridgeProvider.guardianActiveFlag = false
-        EchoRuntimeCoordinator.setServiceRunning(false)
-        EchoRuntimeCoordinator.arbitrator.updateSignals { it.copy(guardianEnabled = false) }
+        if (activeOwner === this) {
+            activeOwner = null
+            EchoBridgeProvider.guardianActiveFlag = false
+            EchoRuntimeCoordinator.setServiceRunning(false)
+            EchoRuntimeCoordinator.arbitrator.updateSignals { it.copy(guardianEnabled = false) }
+        }
         captureJob?.cancel()
         modeJob?.cancel()
         policyJob?.cancel()
@@ -321,6 +329,7 @@ class EchoKeepAliveService : Service() {
         private const val NOTIFICATION_ID = 1001
         private const val SAMPLE_RATE_HZ = 16000
         private const val CHANNELS = 1
+        @Volatile private var activeOwner: EchoKeepAliveService? = null
         val ACTION_STOP = "${BuildConfig.APPLICATION_ID}.action.STOP_GUARDIAN"
         val ACTION_REFRESH_NOTIFICATION = "${BuildConfig.APPLICATION_ID}.action.REFRESH_NOTIFICATION"
     }

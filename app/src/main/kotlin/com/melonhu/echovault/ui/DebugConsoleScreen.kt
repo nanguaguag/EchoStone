@@ -155,9 +155,11 @@ internal fun DebugConsoleScreen(
                 SettingSwitchRow(
                     title = "外放时自动暂停录音",
                     subtitle = "听音乐或看视频外放时避让，戴耳机自动豁免",
+                    blockerReason = disconnectedBlocker,
                     checked = state.speakerAntiPollutionEnabled,
                     onCheckedChange = onToggleSpeakerAntiPollution,
-                    switchContentDescription = "外放时暂停录音"
+                    switchContentDescription = "外放时暂停录音",
+                    enabled = state.pid > 0
                 )
                 VaultDivider()
                 SettingSwitchRow(

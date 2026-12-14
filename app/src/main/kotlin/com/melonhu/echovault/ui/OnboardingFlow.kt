@@ -107,10 +107,29 @@ internal fun OnboardingFlow(
     val timelineState by timelineVm.state.collectAsStateWithLifecycle()
     var step by rememberSaveable { mutableIntStateOf(0) }
     var ramModeChoice by rememberSaveable { mutableStateOf(diagnostics.dashcam) }
+    var ramModeUserTouched by rememberSaveable { mutableStateOf(false) }
+    var chainSenseAfterTokens by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         actions.onRefresh()
         timelineVm.models()
+    }
+    LaunchedEffect(diagnostics.pid, diagnostics.dashcam) {
+        if (!ramModeUserTouched && diagnostics.pid > 0) {
+            ramModeChoice = diagnostics.dashcam
+        }
+    }
+    val tokensReady = timelineState.models[ModelManager.tokens.name] == true
+    val tokensRunning = timelineState.downloads[ModelManager.tokens.name]?.running == true
+    val senseReadyGlobal = timelineState.models[ModelManager.sense.name] == true
+    val senseRunning = timelineState.downloads[ModelManager.sense.name]?.running == true
+    LaunchedEffect(chainSenseAfterTokens, tokensReady, tokensRunning, senseReadyGlobal, senseRunning) {
+        if (chainSenseAfterTokens && tokensReady && !tokensRunning) {
+            chainSenseAfterTokens = false
+            if (!senseReadyGlobal && !senseRunning) {
+                timelineVm.download(ModelManager.sense, timelineState.wifiOnlyDownload)
+            }
+        }
     }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         actions.onRefresh()
@@ -185,10 +204,8 @@ internal fun OnboardingFlow(
                                 diagnostics = diagnostics,
                                 ramMode = ramModeChoice,
                                 onSelectRamMode = { chosen ->
+                                    ramModeUserTouched = true
                                     ramModeChoice = chosen
-                                    if (!diagnostics.serviceRunning) {
-                                        actions.onDashcam(chosen)
-                                    }
                                 },
                                 onToggleSpeaker = actions.onToggleSpeakerAntiPollution
                             )
@@ -199,14 +216,18 @@ internal fun OnboardingFlow(
                                 onToggleStealth = actions.onToggleStealthMode,
                                 onDownloadSenseVoice = {
                                     val wifi = timelineState.wifiOnlyDownload
-                                    val target = if (timelineState.models[ModelManager.tokens.name] != true) {
-                                        ModelManager.tokens
+                                    if (timelineState.models[ModelManager.tokens.name] != true) {
+                                        chainSenseAfterTokens = true
+                                        timelineVm.download(ModelManager.tokens, wifi)
                                     } else {
-                                        ModelManager.sense
+                                        chainSenseAfterTokens = false
+                                        timelineVm.download(ModelManager.sense, wifi)
                                     }
-                                    timelineVm.download(target, wifi)
                                 },
-                                onPauseDownload = timelineVm::pauseDownload
+                                onPauseDownload = {
+                                    chainSenseAfterTokens = false
+                                    timelineVm.pauseDownload()
+                                }
                             )
                             else -> StepReadySummary(
                                 diagnostics = diagnostics,

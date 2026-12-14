@@ -5,6 +5,7 @@ ev_module_dir=${0%/*}
 ev_package=com.melonhu.echovault
 ev_guardian_proc="${ev_package}:guardian"
 ev_service="${ev_package}/com.melonhu.echovault.service.EchoKeepAliveService"
+ev_service_short="${ev_package}/.service.EchoKeepAliveService"
 ev_de_prefs="/data/user_de/0/${ev_package}/shared_prefs/echovault_de_boot_prefs.xml"
 ev_receipt="$ev_module_dir/.deviceidle-added"
 
@@ -44,10 +45,11 @@ command -v dumpsys >/dev/null 2>&1 || exit 0
   fi
 
   # 3. If Guardian is armed in DE prefs and :guardian / EchoKeepAliveService is not running, launch it.
-  if [ -r "$ev_de_prefs" ] && grep -Fq 'name="guardian_armed" value="true"' "$ev_de_prefs" 2>/dev/null; then
+  if [ -r "$ev_de_prefs" ] && grep -Eq 'name=["'"'"']guardian_armed["'"'"'][[:space:]]+value=["'"'"']true["'"'"']' "$ev_de_prefs" 2>/dev/null; then
     ev_guardian_alive=0
     if command -v pidof >/dev/null 2>&1 && [ -n "$(pidof "$ev_guardian_proc" 2>/dev/null)" ]; then
-      if dumpsys activity services "$ev_service" 2>/dev/null | grep -Fq "isForeground=true"; then
+      if dumpsys activity services "$ev_service" 2>/dev/null | grep -Fq "isForeground=true" || \
+         dumpsys activity services "$ev_service_short" 2>/dev/null | grep -Fq "isForeground=true"; then
         ev_guardian_alive=1
       fi
     fi

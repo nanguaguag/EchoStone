@@ -2,6 +2,8 @@ package com.melonhu.echovault.sos
 
 import android.Manifest
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -50,6 +52,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -131,8 +134,24 @@ internal class SosActivity : ComponentActivity() {
         val notices = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
         LaunchedEffect(Unit) {
-            withContext(Dispatchers.IO) {
-                online = SosContextCollector.online(this@SosActivity)
+            online = withContext(Dispatchers.IO) {
+                runCatching { SosContextCollector.online(this@SosActivity) }.getOrDefault(false)
+            }
+        }
+        DisposableEffect(Unit) {
+            val cm = getSystemService(ConnectivityManager::class.java)
+            val callback = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    online = runCatching { SosContextCollector.online(this@SosActivity) }.getOrDefault(false)
+                }
+
+                override fun onLost(network: Network) {
+                    online = runCatching { SosContextCollector.online(this@SosActivity) }.getOrDefault(false)
+                }
+            }
+            val registered = runCatching { cm?.registerDefaultNetworkCallback(callback); cm != null }.getOrDefault(false)
+            onDispose {
+                if (registered) runCatching { cm?.unregisterNetworkCallback(callback) }
             }
         }
 

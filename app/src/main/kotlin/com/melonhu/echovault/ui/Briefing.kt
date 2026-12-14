@@ -6,7 +6,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -86,11 +85,6 @@ internal fun selfBubble(label: String?) = label?.startsWith("本人 · ") == tru
 internal fun recoveryWords(value: String) = value.trim().split(Regex("\\s+")).also { require(it.size == 24) }
 internal fun dosimeterFraction(exposureMs: Long, dailyBudgetMs: Long = 3_600_000L): Float =
     (exposureMs.toFloat() / dailyBudgetMs.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
-
-@Composable
-internal fun Panel(title: String, content: @Composable ColumnScope.() -> Unit) {
-    TonalSectionCard(title = title, content = content)
-}
 
 private val sourceLink = Regex("""^- \[ ] (.+) \[回听]\(echo://segment/([a-fA-F0-9-]+)/(\d+)\)$""")
 
@@ -230,7 +224,27 @@ internal fun Briefing(
         return
     }
 
-    // Modal: Full Daily Briefing + Export
+    fun toggleAction(item: ActionItem, checked: Boolean) {
+        val prev = actionItems
+        actionItems = actionItems.map {
+            if (it.id == item.id) it.copy(completed = checked) else it
+        }
+        scope.launch(Dispatchers.IO) {
+            val ok = runCatching {
+                SqlcipherSegmentStore(context, StorageTierManager.create(context)).use {
+                    it.digests.setActionCompleted(item.id, checked)
+                }
+            }.getOrDefault(false)
+            if (!ok) {
+                withContext(Dispatchers.Main) {
+                    actionItems = prev
+                    message = "无法更新待办状态" to BadgeTone.Error
+                }
+            }
+        }
+    }
+
+    // Modal: Full Daily Briefing + Export + All Action Items
     if (showDigestSheet) {
         ModalBottomSheet(onDismissRequest = { showDigestSheet = false }) {
             Column(
@@ -255,6 +269,34 @@ internal fun Briefing(
                         style = if (line.startsWith("#")) MaterialTheme.typography.titleSmall
                         else MaterialTheme.typography.bodyMedium
                     )
+                }
+                if (actionItems.isNotEmpty()) {
+                    VaultDivider()
+                    Text("全部待办 (${actionItems.size})", style = MaterialTheme.typography.titleSmall.tabular())
+                    actionItems.forEach { item ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Checkbox(checked = item.completed, onCheckedChange = { toggleAction(item, it) })
+                            Text(
+                                text = item.description,
+                                style = MaterialTheme.typography.bodyMedium,
+                                textDecoration = if (item.completed) TextDecoration.LineThrough else TextDecoration.None,
+                                color = if (item.completed) MaterialTheme.colorScheme.onSurfaceVariant
+                                else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = {
+                                    showDigestSheet = false
+                                    vm.jump(item.segmentUuid, item.startOffsetMs)
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                            ) { Text("回听") }
+                        }
+                    }
                 }
                 VaultDivider()
                 FlowRow(
@@ -426,25 +468,7 @@ internal fun Briefing(
                             ) {
                                 Checkbox(
                                     checked = item.completed,
-                                    onCheckedChange = { checked ->
-                                        val prev = actionItems
-                                        actionItems = actionItems.map {
-                                            if (it.id == item.id) it.copy(completed = checked) else it
-                                        }
-                                        scope.launch(Dispatchers.IO) {
-                                            val ok = runCatching {
-                                                SqlcipherSegmentStore(context, StorageTierManager.create(context)).use {
-                                                    it.digests.setActionCompleted(item.id, checked)
-                                                }
-                                            }.getOrDefault(false)
-                                            if (!ok) {
-                                                withContext(Dispatchers.Main) {
-                                                    actionItems = prev
-                                                    message = "无法更新待办状态" to BadgeTone.Error
-                                                }
-                                            }
-                                        }
-                                    }
+                                    onCheckedChange = { checked -> toggleAction(item, checked) }
                                 )
                                 Text(
                                     text = item.description,
@@ -461,6 +485,12 @@ internal fun Briefing(
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                                 ) { Text("回听") }
                             }
+                        }
+                        if (actionItems.size > 5) {
+                            TextButton(
+                                onClick = { showDigestSheet = true },
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
+                            ) { Text("查看全部 ${actionItems.size} 条待办 ›") }
                         }
                     }
                 }

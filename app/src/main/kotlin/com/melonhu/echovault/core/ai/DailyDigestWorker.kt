@@ -146,14 +146,21 @@ internal object DigestFormat {
 internal class DailyDigestWorker(
     private val context: Context, private val engine: SenseVoiceAsrEngine, private val store: DigestStore
 ) : LlmSummarizerPort {
+    companion object {
+        fun analyzeCoaching(store: DigestStore, dateIso: String) {
+            val day = LocalDate.parse(dateIso)
+            for ((uuid, utterances) in store.utterancesForCoaching(day)) {
+                CommunicationCoach.analyzeSegment(uuid, dateIso, utterances)?.let(store::saveCoachMetric)
+            }
+        }
+    }
+
     override suspend fun summarizeDay(dateIso: String): Result<String> = withContext(Dispatchers.IO) {
         try {
             check(LlmPolicy.eligible(context))
             val day = LocalDate.parse(dateIso)
             // Persist deterministic communication coaching metrics for calls & meetings.
-            for ((uuid, utterances) in store.utterancesForCoaching(day)) {
-                CommunicationCoach.analyzeSegment(uuid, dateIso, utterances)?.let(store::saveCoachMetric)
-            }
+            analyzeCoaching(store, dateIso)
             val rows = store.sources(day)
             if (rows.isEmpty()) return@withContext Result.success("")
             val body = StringBuilder("# $dateIso · 自动摘要（请核对原文）\n")

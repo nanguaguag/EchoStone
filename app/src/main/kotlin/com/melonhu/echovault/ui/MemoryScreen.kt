@@ -1533,6 +1533,7 @@ private fun ModelAssetItem(
     beforePicker: () -> Unit
 ) {
     val context = LocalContext.current
+    var confirmDelete by remember(asset.name) { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) onImport(uri)
     }
@@ -1615,10 +1616,26 @@ private fun ModelAssetItem(
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
             ) { Text("本地导入") }
             TextButton(
-                onClick = onDelete,
+                onClick = { if (asset.size >= 10_000_000L && verified) confirmDelete = true else onDelete() },
                 enabled = !busy,
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
             ) { Text("删除", color = MaterialTheme.colorScheme.error) }
         }
+    }
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("确认删除模型？") },
+            text = { Text("将移除 ${asset.name}（${Formatter.formatFileSize(context, asset.size)}），需要重新下载或导入才能使用。") },
+            confirmButton = {
+                Button(onClick = {
+                    confirmDelete = false
+                    onDelete()
+                }) { Text("删除") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = false }) { Text("取消") }
+            }
+        )
     }
 }

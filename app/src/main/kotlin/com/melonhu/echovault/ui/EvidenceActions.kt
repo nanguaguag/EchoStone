@@ -13,19 +13,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -58,17 +54,6 @@ import kotlinx.coroutines.withContext
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.time.Instant
-
-@Composable
-internal fun EvidenceActions(id: Long) {
-    var show by remember(id) { mutableStateOf(false) }
-    AssistChip(
-        onClick = { show = true },
-        label = { Text("时间戳证据") },
-        leadingIcon = { Icon(Icons.Outlined.Lock, null, Modifier.size(16.dp)) }
-    )
-    if (show) EvidenceSheet(id = id, onDismiss = { show = false })
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

@@ -147,6 +147,9 @@ internal class NightlyAiBatchWorker(context: Context, params: WorkerParameters) 
                     }
                 }
                 val yesterday = java.time.LocalDate.now().minusDays(1).toString()
+                if (allowed()) {
+                    runCatching { DailyDigestWorker.analyzeCoaching(store.digests, yesterday) }
+                }
                 if (allowed() && LlmPolicy.eligible(context) && models.installed(ModelManager.qwen) &&
                     !store.digests.hasDigest(yesterday)
                 ) {

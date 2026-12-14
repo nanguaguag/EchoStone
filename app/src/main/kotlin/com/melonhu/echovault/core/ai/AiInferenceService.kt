@@ -158,7 +158,12 @@ internal class AiInferenceService : Service() {
                 check(Application.getProcessName() == "$packageName:ai")
                 val trimmed = text.trim()
                 require(trimmed.length in 1..256)
-                check(LlmPolicy.foregroundEligible(this@AiInferenceService))
+                val power = getSystemService(android.os.PowerManager::class.java)
+                val memory = android.app.ActivityManager.MemoryInfo()
+                getSystemService(android.app.ActivityManager::class.java)?.getMemoryInfo(memory)
+                check(power != null && power.isInteractive &&
+                    power.currentThermalStatus < android.os.PowerManager.THERMAL_STATUS_SEVERE &&
+                    !memory.lowMemory)
                 val manager = ModelManager(StorageTierManager.create(this@AiInferenceService))
                 TextEmbeddingEngine(manager).use { engine -> engine.encode(trimmed) }
             } catch (_: Exception) {

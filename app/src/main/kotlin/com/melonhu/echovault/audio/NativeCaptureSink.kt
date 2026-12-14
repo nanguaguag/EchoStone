@@ -39,7 +39,12 @@ internal class NativeCaptureSink private constructor(
         kws?.feedPcm16(buffer, length)
         val result = NativeAudioEngine.nativeProcessPcmDirect(handle, buffer, length, timestampMs)
         if (controls.consumeFreeze()) {
-            NativeAudioEngine.nativeFreezeRamFlashback(handle, publisher.captureDir.path, System.currentTimeMillis())
+            val frozen = NativeAudioEngine.nativeFreezeRamFlashback(
+                handle, publisher.captureDir.path, System.currentTimeMillis()
+            )
+            if (frozen == null) {
+                EchoRuntimeCoordinator.recordEvent("Capture", "RAM flashback freeze failed")
+            }
         }
         pollCompletions()
         val frames = publishStats()
@@ -123,7 +128,9 @@ internal class NativeCaptureSink private constructor(
                 outputDir = publisher.captureDir.absolutePath,
                 sourceTag = sourceTag
             )
-            if (handle != 0L && model != null) NativeAudioEngine.nativeInstallSilero(handle, model)
+            if (handle != 0L && model != null && !NativeAudioEngine.nativeInstallSilero(handle, model)) {
+                EchoRuntimeCoordinator.recordEvent("Capture", "Silero VAD unavailable; using energy gate")
+            }
             if (handle == 0L) return null
             if (scene != null && NativeAudioEngine.nativeSetMode(handle, sourceTag, scene.bitrate) != 0) {
                 NativeAudioEngine.nativeDestroy(handle)

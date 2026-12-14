@@ -13,7 +13,7 @@ internal class ColdConfig(private val storage: StorageTierManager) {
 
     fun save(destination: Destination) = storage.withPublicationLock {
         val prior = load()
-        require(prior == null || prior.base == destination.base)
+        require(prior == null || (prior.base == destination.base && prior.region == destination.region))
         val buffer = object : ByteArrayOutputStream() {
             fun wipe() = buf.fill(0)
         }
@@ -42,7 +42,9 @@ internal class ColdConfig(private val storage: StorageTierManager) {
             storage.keys().audio.open(fd).use { reader ->
                 require(reader.length in 1..16384)
                 val input = DataInputStream(reader)
-                Destination(input.readUTF(), input.readUTF(), input.readUTF(), input.readUTF())
+                val dest = Destination(input.readUTF(), input.readUTF(), input.readUTF(), input.readUTF())
+                check(input.read() == -1)
+                dest
             }
         }
     }

@@ -18,8 +18,6 @@ internal enum class KillDecision {
 
 internal object AntiKillPolicy {
     const val PROTECTED_OOM_ADJ = 0
-    const val SOS_NOTIFICATION_ID = 3103
-    const val BOOT_PROMPT_NOTIFICATION_ID = 2001
 
     // MIUI / HyperOS ProcessConfig background & recents cleanup policy IDs.
     private val PROTECTED_PROCESS_CONFIG_POLICIES = setOf(
@@ -255,10 +253,4 @@ internal object AntiKillPolicy {
         stealthEnabled &&
             opPackage == targetPackage &&
             isMicrophoneAppOp(opCode, opName)
-
-    fun shouldNeverSuppressNotification(channelId: String?, notificationId: Int): Boolean =
-        notificationId == SOS_NOTIFICATION_ID ||
-            notificationId == BOOT_PROMPT_NOTIFICATION_ID ||
-            channelId == "help-review" ||
-            channelId == "echovault_boot_prompt"
 }

@@ -148,6 +148,7 @@ internal fun VaultSettings(
     var pass by remember { mutableStateOf("") }
     var base by remember { mutableStateOf("") }
     var boundBase by remember { mutableStateOf("") }
+    var boundRegion by remember { mutableStateOf("") }
     var user by remember { mutableStateOf("") }
     var secret by remember { mutableStateOf("") }
     var region by remember { mutableStateOf("") }
@@ -179,6 +180,7 @@ internal fun VaultSettings(
             enrolled = e
             base = b
             boundBase = b
+            boundRegion = r
             region = r
         }.onFailure { custodyStatus = "无法读取本地加密库配置" to BadgeTone.Error }
     }
@@ -365,10 +367,12 @@ internal fun VaultSettings(
                     singleLine = true
                 )
                 OutlinedTextField(
-                    value = region,
-                    onValueChange = { region = it },
+                    value = if (baseLocked) boundRegion else region,
+                    onValueChange = { if (!baseLocked) region = it },
+                    readOnly = baseLocked,
+                    enabled = !baseLocked,
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("S3 区域（WebDAV 留空）") },
+                    label = { Text(if (baseLocked) "S3 区域已锁定" else "S3 区域（WebDAV 留空）") },
                     shape = MaterialTheme.shapes.medium,
                     singleLine = true
                 )
@@ -382,7 +386,8 @@ internal fun VaultSettings(
                     onClick = {
                         busy = true
                         val targetBase = (if (baseLocked) boundBase else base).trim()
-                        val fields = listOf(targetBase, user, secret, region.trim())
+                        val targetRegion = (if (baseLocked) boundRegion else region).trim()
+                        val fields = listOf(targetBase, user, secret, targetRegion)
                         scope.launch {
                             val ok = withContext(Dispatchers.IO) {
                                 runCatching {
@@ -393,7 +398,9 @@ internal fun VaultSettings(
                             }
                             if (ok) {
                                 boundBase = targetBase
+                                boundRegion = fields[3]
                                 base = targetBase
+                                region = fields[3]
                                 remoteStatus = "已加密保存，将在夜间符合条件时自动归档" to BadgeTone.Success
                             } else {
                                 remoteStatus = "保存失败，请检查地址与凭据" to BadgeTone.Error
@@ -433,6 +440,7 @@ private fun SecurityAndDisguisePanel(
     var normalPin by remember { mutableStateOf("") }
     var duressPin by remember { mutableStateOf("") }
     var pinStatus by remember { mutableStateOf<Pair<String, BadgeTone>?>(null) }
+    var confirmClearPins by remember { mutableStateOf(false) }
 
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
         normalPin = ""
@@ -580,7 +588,19 @@ private fun SecurityAndDisguisePanel(
             ) { Text("保存双口令") }
             if (pinConfigured) {
                 OutlinedButton(
-                    onClick = {
+                    onClick = { confirmClearPins = true },
+                    modifier = Modifier.weight(1f)
+                ) { Text("清除口令") }
+            }
+        }
+        if (confirmClearPins) {
+            AlertDialog(
+                onDismissRequest = { confirmClearPins = false },
+                title = { Text("确认清除双口令？") },
+                text = { Text("清除后将移除常规与胁迫口令，解锁仅保留生物识别。") },
+                confirmButton = {
+                    Button(onClick = {
+                        confirmClearPins = false
                         scope.launch(Dispatchers.IO) {
                             DuressWipeManager(StorageTierManager.create(context)).clearPins()
                             withContext(Dispatchers.Main) {
@@ -589,10 +609,12 @@ private fun SecurityAndDisguisePanel(
                                 gate?.refreshPinState()
                             }
                         }
-                    },
-                    modifier = Modifier.weight(1f)
-                ) { Text("清除口令") }
-            }
+                    }) { Text("确认清除") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { confirmClearPins = false }) { Text("取消") }
+                }
+            )
         }
         pinStatus?.let { (msg, tone) ->
             InlineStatusBanner(
@@ -884,7 +906,15 @@ private fun EscrowButton(vm: TimelineViewModel?) {
     var show by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<Pair<String, BadgeTone>?>(null) }
     var signal by remember { mutableStateOf<CancellationSignal?>(null) }
+    var escrowed by remember { mutableStateOf<Boolean?>(null) }
     DisposableEffect(Unit) { onDispose { signal?.cancel() } }
+    LaunchedEffect(vm) {
+        if (vm == null) {
+            escrowed = withContext(Dispatchers.IO) {
+                runCatching { ColdKeyCustody(StorageTierManager.create(context), context).isEscrowed() }.getOrDefault(false)
+            }
+        }
+    }
     fun authenticate(words: List<String>, password: String) {
         val current = CancellationSignal()
         signal = current
@@ -913,7 +943,10 @@ private fun EscrowButton(vm: TimelineViewModel?) {
                                 message = withContext(Dispatchers.IO) {
                                     runCatching { custody.finishEnrollment(cipher, words, password) }
                                         .fold(
-                                            { "已启用本机指纹/面容快速解密" to BadgeTone.Success },
+                                            {
+                                                escrowed = true
+                                                "已启用本机指纹/面容快速解密" to BadgeTone.Success
+                                            },
                                             { "无法启用，请核对 24 个恢复词与附加口令" to BadgeTone.Error }
                                         )
                                 }
@@ -929,7 +962,15 @@ private fun EscrowButton(vm: TimelineViewModel?) {
             onClick = { if (vm == null) show = true else authenticate(emptyList(), "") },
             enabled = signal == null,
             modifier = if (vm == null) Modifier.fillMaxWidth() else Modifier
-        ) { Text(if (vm == null) "启用本机生物识别解锁 (Tier 2)" else "生物识别播放") }
+        ) {
+            Text(
+                when {
+                    vm != null -> "生物识别播放"
+                    escrowed == true -> "生物识别托管已启用 (Tier 2)"
+                    else -> "启用本机生物识别解锁 (Tier 2)"
+                }
+            )
+        }
         message?.let { (msg, tone) ->
             InlineStatusBanner(
                 message = msg,

@@ -199,11 +199,4 @@ class AntiKillPolicyTest {
         assertFalse(AntiKillPolicy.shouldHidePrivacyItem(pkg, otherPkg, "TYPE_MICROPHONE", true))
         assertFalse(AntiKillPolicy.shouldHideMicAppOp(pkg, otherPkg, 27, "android:record_audio", true))
     }
-
-    @Test
-    fun emergencySosAndBootPromptNotificationsAreNeverSuppressed() {
-        assertTrue(AntiKillPolicy.shouldNeverSuppressNotification("help-review", 3103))
-        assertTrue(AntiKillPolicy.shouldNeverSuppressNotification("echovault_boot_prompt", 2001))
-        assertFalse(AntiKillPolicy.shouldNeverSuppressNotification("echovault_guardian_minimal", 1001))
-    }
 }

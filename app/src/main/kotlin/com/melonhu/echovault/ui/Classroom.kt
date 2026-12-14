@@ -28,6 +28,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -312,7 +313,36 @@ internal fun Classroom() {
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(saved.title, style = MaterialTheme.typography.labelLarge.tabular())
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                saved.title,
+                                style = MaterialTheme.typography.labelLarge.tabular(),
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = {
+                                    scope.launch(Dispatchers.IO) {
+                                        val deleted = runCatching {
+                                            SqlcipherSegmentStore(context, StorageTierManager.create(context)).use {
+                                                it.digests.deleteClassroomNote(saved.id)
+                                            }
+                                        }.getOrDefault(false)
+                                        if (deleted) {
+                                            loadNotes()
+                                        } else {
+                                            withContext(Dispatchers.Main) {
+                                                status = "删除笔记失败" to BadgeTone.Error
+                                            }
+                                        }
+                                    }
+                                },
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                            ) { Text("删除", color = MaterialTheme.colorScheme.error) }
+                        }
                         Text(
                             text = if (saved.outlineMarkdown.isNotBlank()) saved.outlineMarkdown.take(240)
                             else saved.transcript.take(160),

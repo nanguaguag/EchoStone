@@ -4,6 +4,23 @@
 
 ## Current Status
 
+### White-Box Audit Batch C (`AUDIT-C` P2/P3 `DONE` — All Audit Batches Closed) · 2026-12-14
+
+Completed Batch C (`C-1`–`C-5`) from [AUDIT_V4_WHITEBOX.md](AUDIT_V4_WHITEBOX.md), closing all white-box audit batches (`A`, `B1`, `B2`, `B3`, `C`): expanded full todo list in `Briefing` with shared rollback helper, preserved `completed=1` in `DigestStore.save()`, excluded sleep/empty utterances from `utterancesForCoaching`, added `deleteClassroomNote`, decoupled `CommunicationCoach` from Qwen 3B (`NightlyAiBatchWorker` calls `DailyDigestWorker.analyzeCoaching`), added `WHERE (flags & 4)=0` to `daily_health_metrics`, checked `executeUpdateDelete()==1` and cleared `enrollment_queue` in `SpeakerProfileStore`, isolated corrupt `.meta` sidecars in `RecentAudioShredder`, pushed RAG time range into SQL (`SqlcipherSegmentStore.timeline`), decoupled `AiInferenceService.embedQuery` from the 7.5 GB RAM gate (while keeping `generateForeground` gated), preserved `ExobrainRagSheet` input on failure, fixed `OnboardingFlow`/`MainActivity` rotation/snapshot sync/skip-safe `dashcam`/chained `tokens → sense` download/auto-permission gate, locked `ColdConfig.region` with EOF check, fixed `MarkdownVaultSync` escaping (`!\[`, `---`, preserving `-`/`.`/`#`) and `.md.md` lookup, broadened `magisk-module/service.sh` component/XML matching, hardened `BluetoothMicRouter`/`PlaceSampler`/`AndroidMicCaptureSource`/`NativeCaptureSink`/`EchoKeepAliveService`/`SosActivity`/`SosCoordinator`/`SosShareProvider`, added PIN-clear & ≥10 MB model-delete confirmations, stealth Sound Map warning, `pid<=0` speaker switch disable, Tier 2 `isEscrowed()` label, classroom note deletion, and removed dead code (`EvidenceActions`, `SceneSettings`, `Panel`, `shouldNeverSuppressNotification`; `NoOpFuturePorts` kept per V2/V3 port red line).
+
+```text
+1/1 Test #1: echovault_dsp_host_tests ......... Passed 0.08 sec (ECHOVAULT_HAS_OPUS=1)
+app [107, 0, 0, 0]
+xposed-module [17, 0, 0, 0]
+PASS Xposed runtime
+PASS arm64-v8a 18638606 bytes, 8 libraries, signature, identity, ZIP and Xposed
+PASS x86_64 19990262 bytes, 8 libraries, signature, identity, ZIP and Xposed
+PASS module 18359809 bytes
+PENDING_DEVICE no device accessed during host checks
+```
+
+Next focus — device install/smoke check (`PENDING_DEVICE` / `PENDING_PRIV_DEVICE`), plus optional visual polish review once unlocked device screenshots are available. *(Note: `x86_64` APK has ~9.7 KB headroom under 20 MB.)*
+
 ### White-Box Audit Batch B3 (`AUDIT-B3` P1 Xposed/VoIP `DONE`) · 2026-12-14
 
 Completed Batch B3 (`B3-1`–`B3-3`) from [AUDIT_V4_WHITEBOX.md](AUDIT_V4_WHITEBOX.md): isolated `VoipCaptureReceiver` pipe lifetimes with `PipeSession`, failed closed when `linkToDeath` throws, added `PcmFrameAligner` carry preservation across partial reads, switched pipe reads to `Os.poll(50ms)` + `NativeCaptureSink.handlePendingShred()` to eliminate quiet-pipe shred timeouts and cross-thread FD closes; filtered `VoipAudioHook` to main/`:voip`/`:call`/`:video` processes, separated uplink/downlink `NonBlockingPcmRing` instances with `resampleAndMixToMono16k` on the worker, eliminated per-callback heap allocations (`offerShorts`/`offerByteBuffer`), snapshotted `ByteBuffer.position()` in `beforeHookedMethod`, tracked `WeakHashMap` active track/record sets, enforced frame-aligned drops and bounds checks, switched timers to `elapsedRealtime`, and rolled back/backed off failed `acquireAudioPipe`; hardened `IpcBridgeClient` (`DeadObjectException` single retry, unconditional policy polling, cache clearing on death/repeated failure, `startShortcuts` guard), `SystemServerHook`/`SystemUiPrivacyHook` (cached reflection, lazy filtered lists, main SystemUI process guard, `extractReason` precision, `appDiedLocked` PID-checked `guardianPid` reset, immutable collection guard, `emptyList()` return), and `AntiKillPolicy` (missing stop markers and non-guardian PID freeze allow).

@@ -26,11 +26,23 @@ internal class SpeakerProfileStore(private val connection: () -> SQLiteDatabase)
         val prior = profiles.singleOrNull { it.label == clean }
         require(prior != null || profiles.size < 64)
         if (prior != null) require(prior.self == self)
-        connection().execSQL(
-            "INSERT OR REPLACE INTO enrollment_queue SELECT segment_uuid,?,? FROM audio_segments " +
-                "WHERE segment_uuid=? AND flags & 2 != 0",
-            arrayOf<Any>(clean, if (self) 1 else 0, uuid)
-        )
+        val db = connection()
+        db.beginTransaction()
+        try {
+            val changed = db.compileStatement(
+                "INSERT OR REPLACE INTO enrollment_queue SELECT segment_uuid,?,? FROM audio_segments " +
+                    "WHERE segment_uuid=? AND flags & 2 != 0"
+            ).use { stmt ->
+                stmt.bindString(1, clean)
+                stmt.bindLong(2, if (self) 1L else 0L)
+                stmt.bindString(3, uuid)
+                stmt.executeUpdateDelete()
+            }
+            require(changed == 1) { "Segment must exist and be pinned before enrollment" }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
     }
 
     fun dropQueued(uuid: String) {
@@ -100,7 +112,18 @@ internal class SpeakerProfileStore(private val connection: () -> SQLiteDatabase)
         }
     }
 
-    fun remove(label: String) = connection().delete("speaker_profiles", "label=?", arrayOf(label))
+    fun remove(label: String): Int {
+        val db = connection()
+        db.beginTransaction()
+        return try {
+            db.delete("enrollment_queue", "label=?", arrayOf(label))
+            val removed = db.delete("speaker_profiles", "label=?", arrayOf(label))
+            db.setTransactionSuccessful()
+            removed
+        } finally {
+            db.endTransaction()
+        }
+    }
 
     fun options(knownOnly: Boolean, profiles: List<Voice> = list()) = Bundle().apply {
         putBoolean("knownOnly", knownOnly)

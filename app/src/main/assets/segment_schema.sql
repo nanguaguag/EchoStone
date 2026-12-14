@@ -104,7 +104,7 @@ SELECT substr(relative_path,1,10) AS day,
        sum(gaps) AS gaps,
        sum(bruxism) AS bruxism,
        coalesce(sum(exposure_ms), 0) AS exposure_ms
-FROM health_events JOIN audio_segments USING(segment_uuid) GROUP BY day;
+FROM health_events JOIN audio_segments USING(segment_uuid) WHERE (flags & 4)=0 GROUP BY day;
 
 CREATE TABLE IF NOT EXISTS utterance_vec (
     utterance_id INTEGER PRIMARY KEY REFERENCES transcript_segments(id) ON DELETE CASCADE,

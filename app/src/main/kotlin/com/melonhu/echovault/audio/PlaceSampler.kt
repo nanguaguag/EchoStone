@@ -4,6 +4,7 @@ import android.Manifest.permission.*
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
+import android.location.LocationManager
 import android.net.wifi.WifiManager
 import android.os.SystemClock
 import android.os.UserManager
@@ -34,11 +35,15 @@ internal class PlaceSampler(private val context: Context) {
     private var cached = Place()
     private fun granted(name: String) = context.checkSelfPermission(name) == PackageManager.PERMISSION_GRANTED
 
-    fun allowed() = maySample(
-        context.getSystemService(UserManager::class.java)?.isUserUnlocked == true,
-        granted(ACCESS_COARSE_LOCATION), granted(ACCESS_FINE_LOCATION), granted(ACCESS_BACKGROUND_LOCATION)
-    )
+    fun allowed(): Boolean {
+        val locationOn = context.getSystemService(LocationManager::class.java)?.isLocationEnabled == true
+        return locationOn && maySample(
+            context.getSystemService(UserManager::class.java)?.isUserUnlocked == true,
+            granted(ACCESS_COARSE_LOCATION), granted(ACCESS_FINE_LOCATION), granted(ACCESS_BACKGROUND_LOCATION)
+        )
+    }
 
+    @Synchronized
     @SuppressLint("MissingPermission")
     @Suppress("DEPRECATION")
     fun read(salt: ByteArray): Place {

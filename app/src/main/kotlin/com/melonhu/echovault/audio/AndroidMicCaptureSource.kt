@@ -16,20 +16,28 @@ internal class AndroidMicCaptureSource(private val audioSources: IntArray) : Pcm
     @Volatile
     private var record: AudioRecord? = null
 
+    @Volatile
+    private var openingInterrupted = false
+
     @SuppressLint("MissingPermission") // Start policy and Android enforce RECORD_AUDIO or the privileged source grant.
-    override fun open(sampleRateHz: Int, channels: Int, bufferBytes: Int): Boolean = synchronized(lifecycleLock) {
-        close()
+    override fun open(sampleRateHz: Int, channels: Int, bufferBytes: Int): Boolean {
+        synchronized(lifecycleLock) {
+            closeLocked()
+            openingInterrupted = false
+        }
         val mask = when (channels) {
             1 -> AudioFormat.CHANNEL_IN_MONO
             2 -> AudioFormat.CHANNEL_IN_STEREO
-            else -> return@synchronized false
+            else -> return false
         }
         val encoding = AudioFormat.ENCODING_PCM_16BIT
         val minimum = AudioRecord.getMinBufferSize(sampleRateHz, mask, encoding)
-        if (minimum <= 0) return@synchronized false
+        if (minimum <= 0) return false
         val format = AudioFormat.Builder().setSampleRate(sampleRateHz).setChannelMask(mask).setEncoding(encoding).build()
         for (audioSource in audioSources) {
+            if (openingInterrupted) return false
             var attempt: AudioRecord? = null
+            var kept = false
             try {
                 attempt = AudioRecord.Builder().setAudioSource(audioSource).setAudioFormat(format)
                     .setBufferSizeInBytes(maxOf(bufferBytes, minimum)).build()
@@ -40,18 +48,22 @@ internal class AndroidMicCaptureSource(private val audioSources: IntArray) : Pcm
                     attempt.startRecording()
                     if (attempt.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
                         if (device != null) {
-                            // Give AudioFlinger brief time to settle async Bluetooth SCO/BLE routing.
+                            // Give AudioFlinger brief time to settle async Bluetooth SCO/BLE routing without holding lifecycleLock.
                             var settled = attempt.routedDevice
                             var checks = 0
-                            while (settled != null && settled.id != device.id && checks < 6) {
+                            while (!openingInterrupted && (settled == null || settled.id != device.id) && checks < 6) {
                                 Thread.sleep(50)
                                 settled = attempt.routedDevice
                                 checks++
                             }
-                            if (settled != null && settled.id != device.id) continue
+                            if (openingInterrupted || settled == null || settled.id != device.id) continue
                         }
-                        record = attempt
-                        return@synchronized true
+                        synchronized(lifecycleLock) {
+                            if (openingInterrupted) return false
+                            record = attempt
+                            kept = true
+                        }
+                        return true
                     }
                 }
             } catch (_: IllegalStateException) {
@@ -61,26 +73,34 @@ internal class AndroidMicCaptureSource(private val audioSources: IntArray) : Pcm
             } catch (_: SecurityException) {
                 // Allow fallback from the optional privileged source.
             } finally {
-                if (attempt != null && attempt !== record) attempt.release()
+                if (attempt != null && !kept) attempt.release()
             }
         }
-        false
+        return false
     }
 
     override fun read(directBuffer: ByteBuffer, byteCount: Int): Int =
         record?.read(directBuffer, byteCount, AudioRecord.READ_BLOCKING) ?: AudioRecord.ERROR_INVALID_OPERATION
 
     override fun interruptRead() {
-        synchronized(lifecycleLock) { stopLocked() }
+        synchronized(lifecycleLock) {
+            openingInterrupted = true
+            stopLocked()
+        }
     }
 
     override fun close() {
         synchronized(lifecycleLock) {
-            stopLocked()
-            val released = record
-            record = null
-            released?.release()
+            openingInterrupted = true
+            closeLocked()
         }
+    }
+
+    private fun closeLocked() {
+        stopLocked()
+        val released = record
+        record = null
+        released?.release()
     }
 
     private fun stopLocked() {

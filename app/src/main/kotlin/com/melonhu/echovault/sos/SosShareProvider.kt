@@ -45,7 +45,11 @@ internal class SosShareProvider : ContentProvider() {
 
     override fun query(uri: Uri, projection: Array<out String>?, selection: String?,
         selectionArgs: Array<out String>?, sortOrder: String?): MatrixCursor? {
-        if (!grants.containsKey(uri)) return null
+        val grant = grants[uri] ?: return null
+        if (android.os.SystemClock.elapsedRealtime() > grant.second) {
+            grants.remove(uri, grant)
+            return null
+        }
         return MatrixCursor(arrayOf(OpenableColumns.DISPLAY_NAME)).apply {
             addRow(arrayOf(uri.lastPathSegment))
         }

@@ -72,7 +72,15 @@ internal object RecentAudioShredder {
             if (file.name.endsWith(".meta")) {
                 val payload = File(file.parentFile, file.name.removeSuffix(".meta"))
                 if (!payload.name.isAudioName()) return@forEach
-                val row = SegmentSidecar.read(payload) ?: return@forEach
+                val row = runCatching { SegmentSidecar.read(payload) }.getOrNull()
+                if (row == null) {
+                    if (file.lastModified() in (now - WINDOW)..now) {
+                        wipe(payload)
+                        if (payload.name.endsWith(".enc")) wipe(File(payload.path.removeSuffix(".enc")))
+                        wipe(file)
+                    }
+                    return@forEach
+                }
                 if (overlaps(row, now)) {
                     wipe(payload)
                     if (payload.name.endsWith(".enc")) wipe(File(payload.path.removeSuffix(".enc")))

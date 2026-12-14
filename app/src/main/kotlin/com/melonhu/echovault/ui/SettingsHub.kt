@@ -124,6 +124,7 @@ internal fun SettingsHub(
 
     if (showSceneSheet) {
         SceneSettingsSheet(
+            stealthMode = diagnosticsState.stealthMode,
             onSaved = { sceneTick++ },
             onDismiss = { showSceneSheet = false }
         )

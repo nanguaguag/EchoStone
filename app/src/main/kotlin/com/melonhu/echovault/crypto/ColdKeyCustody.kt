@@ -31,6 +31,7 @@ internal class ColdKeyCustody(private val storage: StorageTierManager, private v
     private val recipient get() = File(storage.ceDatabaseDir().parentFile, "cold.pub")
     private val wrapped get() = File(storage.ceDatabaseDir().parentFile, "cold.wrap")
     fun recipientKey() = recipient.readBytes().also { require(it.size == 32) }
+    fun isEscrowed(): Boolean = wrapped.isFile && wrapped.length() == 60L
 
     fun generate(): List<String> {
         val bytes = ByteArray(33).also(SecureRandom()::nextBytes)

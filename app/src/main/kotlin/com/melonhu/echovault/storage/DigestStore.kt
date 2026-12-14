@@ -75,6 +75,7 @@ internal class DigestStore(private val connection: () -> SQLiteDatabase) {
                 "t.speaker_label,t.emotion_tag,t.event_tags " +
                 "FROM transcript_segments t JOIN audio_segments a USING(segment_uuid) " +
                 "WHERE a.start_epoch_ms >= ? AND a.start_epoch_ms < ? AND (a.flags & 4)=0 " +
+                "AND (a.flags & ${SegmentRecord.FLAG_SLEEP})=0 AND length(t.text)>0 " +
                 "AND (a.source_type IN ('call','voip') OR a.foreground_app_pkg IS NOT NULL) " +
                 "ORDER BY a.start_epoch_ms,t.utterance_index LIMIT 512",
             arrayOf(millis(day), millis(day.plusDays(1)))
@@ -103,6 +104,14 @@ internal class DigestStore(private val connection: () -> SQLiteDatabase) {
         val db = connection()
         db.beginTransaction()
         try {
+            val previouslyCompleted = db.rawQuery(
+                "SELECT segment_uuid,start_offset_ms,description FROM digest_action_items WHERE day=? AND completed=1",
+                arrayOf(day)
+            ).use { c ->
+                buildSet {
+                    while (c.moveToNext()) add(Triple(c.getString(0), c.getLong(1), c.getString(2)))
+                }
+            }
             db.execSQL("INSERT OR REPLACE INTO daily_digest VALUES(?,?)", arrayOf(day, body))
             db.delete("digest_source", "day=?", arrayOf(day))
             db.delete("digest_action_items", "day=?", arrayOf(day))
@@ -114,10 +123,12 @@ internal class DigestStore(private val connection: () -> SQLiteDatabase) {
                 db.execSQL("INSERT OR IGNORE INTO digest_source VALUES(?,?)", arrayOf<Any>(day, row.id))
             }
             for (item in actions) {
+                val keepDone = item.completed ||
+                    Triple(item.segmentUuid, item.startOffsetMs, item.description) in previouslyCompleted
                 db.execSQL(
                     "INSERT INTO digest_action_items(day,segment_uuid,start_offset_ms,description,completed) " +
                         "VALUES(?,?,?,?,?)",
-                    arrayOf<Any>(day, item.segmentUuid, item.startOffsetMs, item.description, if (item.completed) 1 else 0)
+                    arrayOf<Any>(day, item.segmentUuid, item.startOffsetMs, item.description, if (keepDone) 1 else 0)
                 )
             }
             db.setTransactionSuccessful()
@@ -205,6 +216,9 @@ internal class DigestStore(private val connection: () -> SQLiteDatabase) {
             connection().insertOrThrow("classroom_notes", null, values)
         }
     }
+
+    fun deleteClassroomNote(id: Long): Boolean =
+        connection().delete("classroom_notes", "id=?", arrayOf(id.toString())) == 1
 
     fun recentClassroomNotes(limit: Int = 10): List<ClassroomNote> = connection().rawQuery(
         "SELECT id,created_epoch_ms,title,transcript,outline_markdown,quiz_markdown " +

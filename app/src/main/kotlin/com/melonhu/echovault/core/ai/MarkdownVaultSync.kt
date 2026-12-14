@@ -8,12 +8,18 @@ import com.melonhu.echovault.storage.*
 import java.time.LocalDate
 
 internal object VaultNote {
-    private fun safe(text: String) = buildString {
-        for (c in text) when {
-            c.isLetterOrDigit() || c in " ，。：、！？" -> append(c)
-            c.isWhitespace() -> append(' ')
-            !c.isISOControl() -> append("&#${c.code};")
-        }
+    private fun safe(text: String): String {
+        val cleaned = buildString {
+            for (c in text) when {
+                c == '<' -> append("&lt;")
+                c == '>' -> append("&gt;")
+                c == '&' -> append("&amp;")
+                c.isWhitespace() -> append(' ')
+                !c.isISOControl() -> append(c)
+            }
+        }.replace("![", "!\\[")
+        val trimmed = cleaned.trim()
+        return if (trimmed == "---" || trimmed.matches(Regex("^-{3,}$"))) "\\$trimmed" else cleaned
     }
 
     fun render(day: String, body: String, items: List<ActionItem>, coach: List<CoachMetric>, health: DailyHealthMetric?) =
@@ -61,7 +67,8 @@ internal class MarkdownVaultSync(context: Context) {
         val columns = arrayOf(Docs.Document.COLUMN_DISPLAY_NAME, Docs.Document.COLUMN_DOCUMENT_ID)
         val existing = checkNotNull(resolver.query(children, columns, null, null, null)).use { c ->
             while (c.moveToNext()) {
-                if (c.getString(0) == name) return@use Docs.buildDocumentUriUsingTree(tree, c.getString(1))
+                val display = c.getString(0)
+                if (display == name || display == "$name.md") return@use Docs.buildDocumentUriUsingTree(tree, c.getString(1))
             }
             null
         }

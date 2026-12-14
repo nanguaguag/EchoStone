@@ -49,6 +49,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,6 +64,7 @@ import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import com.melonhu.echovault.R
 import com.melonhu.echovault.sos.SosActivity
 import com.melonhu.echovault.ui.components.BadgeTone
@@ -114,7 +116,7 @@ open class MainActivity : FragmentActivity() {
                             val review = state.sosReviewPending
                             val scope = rememberCoroutineScope()
                             var onboardingCompleted by remember { mutableStateOf<Boolean?>(null) }
-                            var replayOnboarding by remember { mutableStateOf(false) }
+                            var replayOnboarding by rememberSaveable { mutableStateOf(false) }
 
                             LaunchedEffect(Unit) {
                                 onboardingCompleted = OnboardingPrefs.isCompleted(applicationContext)
@@ -187,13 +189,17 @@ open class MainActivity : FragmentActivity() {
         armAfterUnlock()
         viewModel.refreshDiagnostics()
         if (!armOnLaunch && !awaitingArmPermission) {
-            viewModel.reconcileArmedGuardianOnForeground(
-                hasMicPermission = hasMicrophonePermission(),
-                allowPermissionPrompt = !handledAutoPermissionPrompt
-            ) {
-                handledAutoPermissionPrompt = true
-                awaitingArmPermission = true
-                requestRequiredPermissions()
+            lifecycleScope.launch {
+                val done = OnboardingPrefs.isCompleted(applicationContext)
+                if (!gate.open || gate.decoyMode) return@launch
+                viewModel.reconcileArmedGuardianOnForeground(
+                    hasMicPermission = hasMicrophonePermission(),
+                    allowPermissionPrompt = done && !handledAutoPermissionPrompt
+                ) {
+                    handledAutoPermissionPrompt = true
+                    awaitingArmPermission = true
+                    requestRequiredPermissions()
+                }
             }
         }
     }
