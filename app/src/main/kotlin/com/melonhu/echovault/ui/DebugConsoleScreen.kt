@@ -55,7 +55,8 @@ internal fun DebugConsoleScreen(
     onFreeze: () -> Unit,
     onShred: () -> Unit,
     onRefresh: () -> Unit,
-    onOpenSceneRules: () -> Unit = {}
+    onOpenSceneRules: () -> Unit = {},
+    sileroInstalled: Boolean = true
 ) {
     LaunchedEffect(Unit) { onRefresh() }
 
@@ -148,7 +149,7 @@ internal fun DebugConsoleScreen(
                 action = {
                     HelpInfoButton(
                         title = "隐身与免唤醒麦说明",
-                        body = "「低打扰通知」会将前台常驻通知静音折叠到底部；「隐藏自身绿点」仅针对 EchoVault 自身生效，不影响其他应用；「优先使用免唤醒麦 (HOTWORD)」更省电，但受系统限制需关闭低打扰与隐身绿点且依赖特权授权。"
+                        body = "「低打扰通知」会将前台常驻通知静音折叠到底部；「隐藏自身绿点」仅针对回响之石自身生效，不影响其他应用；「优先使用免唤醒麦 (HOTWORD)」更省电，但受系统限制需关闭低打扰与隐身绿点且依赖特权授权。"
                     )
                 }
             ) {
@@ -191,6 +192,19 @@ internal fun DebugConsoleScreen(
                     switchContentDescription = "优先尝试 HOTWORD",
                     enabled = hotwordEnabled
                 )
+            }
+        }
+
+        if (!sileroInstalled) {
+            item {
+                com.melonhu.echovault.ui.components.InlineStatusBanner(
+                    message = "尚未安装 Silero 人声过滤小模型（2.2 MB），当前仅使用基础音量门限与 WebRTC 过滤；建议前往「AI 模型与同步」下载以减少杂音误切片。",
+                    tone = BadgeTone.Warning
+                )
+                OutlinedButton(
+                    onClick = { navigate(3) },
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+                ) { Text("前往下载 Silero 人声过滤模型") }
             }
         }
 

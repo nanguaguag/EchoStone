@@ -182,12 +182,16 @@ open class MainActivity : FragmentActivity() {
     override fun onResume() {
         super.onResume()
         gate.resume()
+        if (gate.open && !gate.decoyMode) {
+            timeline.maybeStartForegroundAsr()
+        }
     }
 
     private fun onUnlocked() {
         if (gate.decoyMode) return
         armAfterUnlock()
         viewModel.refreshDiagnostics()
+        timeline.maybeStartForegroundAsr()
         if (!armOnLaunch && !awaitingArmPermission) {
             lifecycleScope.launch {
                 val done = OnboardingPrefs.isCompleted(applicationContext)
@@ -205,7 +209,7 @@ open class MainActivity : FragmentActivity() {
     }
 
     override fun onPause() {
-        timeline.pause()
+        timeline.pauseOnBackground()
         super.onPause()
     }
 

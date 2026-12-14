@@ -309,7 +309,7 @@ private fun StepWelcome() {
             )
         }
         Text(
-            text = "欢迎使用回响库",
+            text = "欢迎使用回响之石",
             style = MaterialTheme.typography.headlineMedium,
             textAlign = TextAlign.Center
         )
@@ -580,6 +580,14 @@ private fun StepAdvancedAndModel(
                 ) { Text("现在下载核心转写引擎") }
             }
         }
+        if (timelineState.models[ModelManager.silero.name] != true) {
+            VaultDivider()
+            Text(
+                text = "提示：后续可在「设置 → AI 模型与同步」顺手下载 Silero 人声过滤小模型（2.2 MB），进一步减少杂音误切片。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 
     if (isPrivilegedUser) {
@@ -593,7 +601,7 @@ private fun StepAdvancedAndModel(
             VaultDivider()
             SettingSwitchRow(
                 title = "隐藏自身麦克风绿点",
-                subtitle = "仅隐藏回响库自身指示点，不影响第三方应用",
+                subtitle = "仅隐藏回响之石自身指示点，不影响第三方应用",
                 checked = diagnostics.stealthMode,
                 onCheckedChange = onToggleStealth,
                 switchContentDescription = "隐藏自身麦克风绿点",

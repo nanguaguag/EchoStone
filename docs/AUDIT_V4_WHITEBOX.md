@@ -1,4 +1,4 @@
-# EchoVault V4 全量功能覆盖与白盒缺陷审计报告 (`AUDIT_V4_WHITEBOX.md`)
+# EchoStone V4 全量功能覆盖与白盒缺陷审计报告 (`AUDIT_V4_WHITEBOX.md`)
 
 > **基线提交**: `50adca2` (`IA-05`, `0.4.0-v4`, `versionCode=4`)
 > **审计范围**: `:app`（`audio/`、`boot/`、`core/`、`crypto/`、`ipc/`、`playback/`、`service/`、`sos/`、`storage/`、`ui/`、`aidl/`、`segment_schema.sql`、`AndroidManifest.xml`）、`:native-audio-engine`、`:xposed-module`、`magisk-module/` 及全部单元测试套件。

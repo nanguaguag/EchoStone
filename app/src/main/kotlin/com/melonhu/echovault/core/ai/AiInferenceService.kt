@@ -111,7 +111,7 @@ internal class AiInferenceService : Service() {
                         options.getString("password")!!, options.getString("region")!!
                     )
                     ColdRemote(destination) {
-                        check(!batchCancelled.get() && AiBatchPolicy.eligible(this@AiInferenceService))
+                        check(!batchCancelled.get() && AiBatchPolicy.eligibleStrict(this@AiInferenceService))
                     }.upload(
                         options.getString("key")!!, options.getLong("size"), options.getByteArray("digest")!!, input
                     )
@@ -264,26 +264,33 @@ internal class AiInferenceService : Service() {
 
         @Synchronized
         override fun transcribe(audio: ParcelFileDescriptor, options: Bundle): String {
-            batchCancelled.set(false)
+            val isForeground = options.getBoolean("foreground", false)
+            val reqId = if (isForeground) options.getLong("requestId", 0L) else 0L
+            if (!isForeground) batchCancelled.set(false)
+            if (reqId != 0L) foreground.set(reqId)
             running.set(true)
+            fun checkAllowed() {
+                if (isForeground) {
+                    check(AiBatchPolicy.foregroundAsrEligible(this@AiInferenceService))
+                } else {
+                    check(!batchCancelled.get() && AiBatchPolicy.eligible(this@AiInferenceService))
+                }
+            }
             return try {
                 ParcelFileDescriptor.AutoCloseInputStream(audio).use { input ->
                     check(android.os.Binder.getCallingUid() == Process.myUid())
                     check(Application.getProcessName() == "$packageName:ai")
-                    check(!batchCancelled.get() && AiBatchPolicy.eligible(this@AiInferenceService))
+                    checkAllowed()
                     val manager = ModelManager(StorageTierManager.create(this@AiInferenceService))
                     if (options.getBoolean("audioPrivacy")) {
                         check(options.getBoolean("knownOnly"))
                         return SpeakerDiarization(manager, options).use { detector ->
-                            detector.maskPlan(input) {
-                                check(!batchCancelled.get() && AiBatchPolicy.eligible(this@AiInferenceService))
-                            }
+                            detector.maskPlan(input) { checkAllowed() }
                         }
                     }
                     if (options.getBoolean("health")) {
-                        return AudioHealthTagger(manager) {
-                            check(!batchCancelled.get() && AiBatchPolicy.eligible(this@AiInferenceService))
-                        }.analyze(input, options.getBoolean("sleep"), options.getString("phrase").orEmpty())
+                        return AudioHealthTagger(manager) { checkAllowed() }
+                            .analyze(input, options.getBoolean("sleep"), options.getString("phrase").orEmpty())
                     }
                     if (options.getBoolean("enroll")) {
                         val sample = FloatArray(64000)
@@ -295,7 +302,7 @@ internal class AiInferenceService : Service() {
                                 pcm.copyInto(sample, used, 0, n)
                                 used += n
                             }
-                            check(!batchCancelled.get() && AiBatchPolicy.eligible(this@AiInferenceService))
+                            checkAllowed()
                             slice = sample.copyOf(used)
                             val vector = SpeakerDiarization(manager, options).use {
                                 checkNotNull(it.extract(slice))
@@ -315,11 +322,11 @@ internal class AiInferenceService : Service() {
                         modelConfig.modelType = "sense_voice"
                         modelConfig.debug = false
                     }
-                    check(AiBatchPolicy.eligible(this@AiInferenceService))
+                    checkAllowed()
                     val recognizer = OfflineRecognizer(null, config)
                     try {
-                        check(AiBatchPolicy.eligible(this@AiInferenceService))
-                        SpeakerDiarization(manager, options).use { recognize(input, recognizer, it) }
+                        checkAllowed()
+                        SpeakerDiarization(manager, options).use { recognize(input, recognizer, it, ::checkAllowed) }
                     } finally {
                         recognizer.release()
                     }
@@ -331,6 +338,7 @@ internal class AiInferenceService : Service() {
             } catch (_: Exception) {
                 ""
             } finally {
+                if (reqId != 0L) foreground.compareAndSet(reqId, 0L)
                 running.set(false)
                 stopSelf()
             }
@@ -339,7 +347,12 @@ internal class AiInferenceService : Service() {
 
     override fun onBind(intent: Intent) = binder
 
-    private fun recognize(input: InputStream, recognizer: OfflineRecognizer, speakers: SpeakerDiarization): String {
+    private fun recognize(
+        input: InputStream,
+        recognizer: OfflineRecognizer,
+        speakers: SpeakerDiarization,
+        checkAllowed: () -> Unit = { check(!batchCancelled.get() && AiBatchPolicy.eligible(this)) }
+    ): String {
         val result = JSONArray()
         val block = FloatArray(16000 * speakers.windowSeconds)
         var used = 0
@@ -350,7 +363,7 @@ internal class AiInferenceService : Service() {
                 used = 0
                 return
             }
-            check(!batchCancelled.get() && AiBatchPolicy.eligible(this))
+            checkAllowed()
             val stream = recognizer.createStream()
             try {
                 val samples = if (used == block.size) block else block.copyOf(used)
@@ -361,7 +374,7 @@ internal class AiInferenceService : Service() {
                     return
                 }
                 stream.acceptWaveform(samples, 16000)
-                check(!batchCancelled.get() && AiBatchPolicy.eligible(this))
+                checkAllowed()
                 recognizer.decode(stream)
                 val raw = recognizer.getResult(stream)
                 val row = SenseVoiceParser.parse(raw.text, raw.lang, raw.emotion, raw.event)

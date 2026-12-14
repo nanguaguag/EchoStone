@@ -32,10 +32,18 @@ internal class SenseVoiceAsrEngine(
     private val context: Context,
     private val storage: StorageTierManager
 ) : AsrEnginePort {
-    override suspend fun transcribeSegment(opusFilePath: String): Result<Unit> = withContext(Dispatchers.IO) {
+    override suspend fun transcribeSegment(opusFilePath: String): Result<Unit> =
+        transcribeSegment(opusFilePath, foreground = false, requestId = 0L)
+
+    suspend fun transcribeSegment(
+        opusFilePath: String,
+        foreground: Boolean,
+        requestId: Long
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        fun allowed() = if (foreground) AiBatchPolicy.foregroundAsrEligible(context) else AiBatchPolicy.eligible(context)
         try {
             storage.requireCeAvailable()
-            check(AiBatchPolicy.eligible(context))
+            check(allowed())
             val file = File(opusFilePath).canonicalFile
             val root = storage.ceAudioRoot().canonicalFile
             require(file.parentFile?.parentFile == root && file.isFile)
@@ -43,14 +51,20 @@ internal class SenseVoiceAsrEngine(
             SqlcipherSegmentStore(context, storage).use { store ->
                 val uuid = store.uuidForPath(relative) ?: throw IOException("Missing segment")
                 val known = context.getSharedPreferences("speaker", 0).getBoolean("knownOnly", false)
-                val results = JSONArray(infer(file, store.speakers.options(known)))
+                val options = store.speakers.options(known).apply {
+                    if (foreground) {
+                        putBoolean("foreground", true)
+                        putLong("requestId", requestId)
+                    }
+                }
+                val results = JSONArray(infer(file, options, foreground, requestId, ::allowed))
                 val rows = List(results.length()) { i ->
                     val row = results.getJSONObject(i)
                     Utterance(uuid, i, row.getLong("start"), row.getLong("end"), row.getString("text"),
                         speaker = row.getString("speaker"), emotion = row.getString("emotion"), events = row.getString("events"))
                 }
                 currentCoroutineContext().ensureActive()
-                check(AiBatchPolicy.eligible(context))
+                check(allowed())
                 store.transcripts.insertUtterances(uuid, rows)
             }
             Result.success(Unit)
@@ -133,7 +147,13 @@ internal class SenseVoiceAsrEngine(
         return infer(file, options)
     }
 
-    private suspend fun infer(file: File, options: android.os.Bundle): String = bound { remote ->
+    private suspend fun infer(
+        file: File,
+        options: android.os.Bundle,
+        foreground: Boolean = false,
+        requestId: Long = 0L,
+        allowed: () -> Boolean = { AiBatchPolicy.eligible(context) }
+    ): String = bound { remote ->
         coroutineScope {
             val (read, write) = ParcelFileDescriptor.createReliablePipe()
             val writer = async(Dispatchers.IO) {
@@ -152,11 +172,16 @@ internal class SenseVoiceAsrEngine(
             val result = try {
                 while (!request.isCompleted) {
                     delay(250)
-                    check(AiBatchPolicy.eligible(context))
+                    check(allowed())
                 }
                 request.await()
             } finally {
-                if (!request.isCompleted) runCatching { remote.cancelBatch() }
+                if (!request.isCompleted) {
+                    withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
+                        if (foreground && requestId != 0L) runCatching { remote.cancelForeground(requestId) }
+                        else runCatching { remote.cancelBatch() }
+                    }
+                }
             }
             if (result == "corrupt") {
                 writer.cancel()

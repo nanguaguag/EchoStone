@@ -24,7 +24,7 @@ internal object VaultNote {
 
     fun render(day: String, body: String, items: List<ActionItem>, coach: List<CoachMetric>, health: DailyHealthMetric?) =
         buildString {
-            appendLine("---\ndate: ${LocalDate.parse(day)}\nsource: EchoVault\n---")
+            appendLine("---\ndate: ${LocalDate.parse(day)}\nsource: EchoStone\n---")
             appendLine("# 每日简报")
             body.lineSequence().filterNot { it.startsWith("- [ ]") }.forEach { appendLine(safe(it)) }
             appendLine("\n## 待办")
@@ -61,20 +61,26 @@ internal class MarkdownVaultSync(context: Context) {
         val day = db.digests.latestDay() ?: return@synchronized
         val content = VaultNote.render(day, db.digests.latest(), db.digests.actionItems(day),
             db.digests.recentCoachMetrics(100), db.health.recent().find { it.day == day })
-        val name = "$day-EchoVault.md"
+        val name = "$day-EchoStone.md"
+        val legacyName = "$day-EchoVault.md"
         val parent = Docs.getTreeDocumentId(tree)
         val children = Docs.buildChildDocumentsUriUsingTree(tree, parent)
         val columns = arrayOf(Docs.Document.COLUMN_DISPLAY_NAME, Docs.Document.COLUMN_DOCUMENT_ID)
         val existing = checkNotNull(resolver.query(children, columns, null, null, null)).use { c ->
             while (c.moveToNext()) {
                 val display = c.getString(0)
-                if (display == name || display == "$name.md") return@use Docs.buildDocumentUriUsingTree(tree, c.getString(1))
+                if (display == name || display == "$name.md" || display == legacyName || display == "$legacyName.md") {
+                    return@use Docs.buildDocumentUriUsingTree(tree, c.getString(1))
+                }
             }
             null
         }
         if (existing != null) {
             check(resolver.openInputStream(existing)?.bufferedReader()?.use {
-                it.readLine() == "---" && it.readLine() == "date: $day" && it.readLine() == "source: EchoVault"
+                val first = it.readLine()
+                val second = it.readLine()
+                val third = it.readLine()
+                first == "---" && second == "date: $day" && (third == "source: EchoStone" || third == "source: EchoVault")
             } == true)
         }
         val target = existing ?: checkNotNull(Docs.createDocument(

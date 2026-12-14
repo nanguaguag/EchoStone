@@ -125,7 +125,7 @@ internal fun ReadinessChecklist(
                             SetupTarget.USAGE -> usage()
                             SetupTarget.VAULT -> navigate(2)
                             SetupTarget.MODELS -> navigate(3)
-                            SetupTarget.SCOPE -> message = "请在 LSPosed 管理器中确认已启用 EchoVault 模块，并勾选「系统框架 (android)」与「系统界面 (com.android.systemui)」作用域后重启。"
+                            SetupTarget.SCOPE -> message = "请在 LSPosed 管理器中确认已启用 EchoStone 模块，并勾选「系统框架 (android)」与「系统界面 (com.android.systemui)」作用域后重启。"
                         }
                     },
                     contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)

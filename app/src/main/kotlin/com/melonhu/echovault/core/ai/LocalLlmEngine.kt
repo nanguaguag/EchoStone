@@ -18,7 +18,7 @@ internal object LlmPolicy {
      * DeviceIdle constraint + runtime !power.isInteractive is used instead of isDeviceIdleMode.
      */
     fun eligible(context: Context): Boolean {
-        if (!AiBatchPolicy.eligible(context)) return false
+        if (!AiBatchPolicy.eligibleStrict(context, requireWifi = false)) return false
         val info = ActivityManager.MemoryInfo()
         context.getSystemService(ActivityManager::class.java)?.getMemoryInfo(info) ?: return false
         val screenOff = context.getSystemService(PowerManager::class.java)?.isInteractive == false

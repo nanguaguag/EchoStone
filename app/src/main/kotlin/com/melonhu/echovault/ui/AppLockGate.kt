@@ -196,7 +196,7 @@ internal class AppLockGate(
         })
         activePrompt = prompt
         val info = BiometricPrompt.PromptInfo.Builder()
-            .setTitle(if (!toggle) "解锁回响库" else if (enabled) "关闭应用锁" else "开启应用锁")
+            .setTitle(if (!toggle) "解锁回响之石" else if (enabled) "关闭应用锁" else "开启应用锁")
             .setNegativeButtonText(if (!toggle && pinConfigured) "使用口令" else "取消")
             .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
             .build()

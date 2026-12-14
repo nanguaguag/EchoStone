@@ -1,4 +1,4 @@
-# EchoVault Module Contracts & Interfaces (`INTERFACES.md`)
+# EchoStone Module Contracts & Interfaces (`INTERFACES.md`)
 
 > Binding boundary definitions across `:app`, `:native-audio-engine`, and `:xposed-module`.
 

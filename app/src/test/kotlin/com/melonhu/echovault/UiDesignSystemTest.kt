@@ -30,7 +30,7 @@ class UiDesignSystemTest {
         assertEquals("正在连接录音服务…", guardianPillStatus(DiagnosticsUiState(pid = 0)))
         assertEquals("录音未开启", guardianPillStatus(DiagnosticsUiState(pid = 100)))
         assertEquals(
-            "正在聆听 · 环境音",
+            "正在聆听 · 现场麦",
             guardianPillStatus(
                 DiagnosticsUiState(pid = 100, serviceRunning = true, activeMode = CaptureSourceMode.AMBIENT_GUARDIAN)
             )

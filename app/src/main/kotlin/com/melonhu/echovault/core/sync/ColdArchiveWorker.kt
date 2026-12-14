@@ -25,7 +25,7 @@ internal class ColdArchiveWorker(context: Context, params: WorkerParameters) : C
         val app = applicationContext
         val storage = StorageTierManager.create(app)
         try {
-            check(AiBatchPolicy.eligible(app))
+            check(AiBatchPolicy.eligibleStrict(app))
             val destination = ColdConfig(storage).load() ?: return@withContext Result.success()
             SqlcipherSegmentStore(app, storage).use { store ->
                 val cutoff = System.currentTimeMillis() - Duration.ofDays(30).toMillis()
@@ -35,10 +35,10 @@ internal class ColdArchiveWorker(context: Context, params: WorkerParameters) : C
                 }.map { it.relativePath.substringBefore('/') }.distinct()
                 var hadFailure = false
                 for (date in days) {
-                    check(AiBatchPolicy.eligible(app))
+                    check(AiBatchPolicy.eligibleStrict(app))
                     if (backup.archiveDay(date).isFailure) hadFailure = true
                 }
-                check(AiBatchPolicy.eligible(app))
+                check(AiBatchPolicy.eligibleStrict(app))
                 RetentionCleaner(storage.ceAudioRoot(), store, storage).prune()
                 if (hadFailure) return@withContext Result.retry()
             }
@@ -73,7 +73,7 @@ internal class ColdBackup(
         val owner = currentCoroutineContext()
         fun checkpoint() {
             owner.ensureActive()
-            check(AiBatchPolicy.eligible(app))
+            check(AiBatchPolicy.eligibleStrict(app))
         }
         try {
             checkpoint()
@@ -134,7 +134,7 @@ internal class ColdBackup(
             try {
                 while (!result.isCompleted) {
                     delay(250)
-                    check(AiBatchPolicy.eligible(app))
+                    check(AiBatchPolicy.eligibleStrict(app))
                 }
                 check(result.await())
             } finally {

@@ -5,10 +5,16 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.melonhu.echovault.core.ai.AiBatchPolicy
+import com.melonhu.echovault.core.ai.CorruptAudioException
 import com.melonhu.echovault.core.ai.DownloadState
 import com.melonhu.echovault.core.ai.ModelDownloadManager as Downloads
 import com.melonhu.echovault.core.ai.ModelAsset
 import com.melonhu.echovault.core.ai.ModelManager
+import com.melonhu.echovault.core.ai.NightlyAiBatchWorker
+import com.melonhu.echovault.core.ai.SenseVoiceAsrEngine
+import com.melonhu.echovault.core.ai.TranscriptionPrefs
+import com.melonhu.echovault.core.ai.TranscriptionSettings
 import com.melonhu.echovault.playback.EncryptedOpusPlayer
 import com.melonhu.echovault.playback.ColdPlayback
 import com.melonhu.echovault.core.sync.ColdConfig
@@ -28,6 +34,12 @@ internal data class SearchFilters(
     val related get() = term.isNotBlank() && hybrid && this == SearchFilters(term = term)
 }
 
+internal data class ForegroundAsrProgress(
+    val done: Int,
+    val total: Int,
+    val running: Boolean
+)
+
 internal data class TimelineState(
     val filters: SearchFilters = SearchFilters(),
     val hits: List<Triple<SegmentRecord, String, Long>> = emptyList(),
@@ -46,7 +58,9 @@ internal data class TimelineState(
     val downloads: Map<String, DownloadState> = emptyMap(),
     val models: Map<String, Boolean> = emptyMap(),
     val kwsPhrase: String = "",
-    val wifiOnlyDownload: Boolean = true
+    val wifiOnlyDownload: Boolean = true,
+    val transcriptionSettings: TranscriptionSettings = TranscriptionSettings(),
+    val foregroundAsr: ForegroundAsrProgress? = null
 ) {
     fun withFlags(id: Long, flags: Int) =
         if (selected?.id == id) copy(selected = selected.copy(flags = flags)) else this
@@ -74,6 +88,9 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
 
     private var playback: Job? = null
     private var detail: Job? = null
+    private var foregroundAsrJob: Job? = null
+    @Volatile private var foregroundAsrCanceledThisSession = false
+    private val foregroundAsrSeq = java.util.concurrent.atomic.AtomicLong(2_000_000L)
     private val audioLock = kotlinx.coroutines.sync.Mutex()
     private val store by lazy { SqlcipherSegmentStore(app, storage) }
 
@@ -175,6 +192,78 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
     fun pause() {
         playback?.cancel()
         mutable.update { it.copy(playing = false) }
+    }
+
+    fun pauseOnBackground() {
+        pause()
+        foregroundAsrJob?.cancel()
+        foregroundAsrJob = null
+        mutable.update { it.copy(foregroundAsr = null) }
+    }
+
+    fun updateTranscriptionSettings(updated: TranscriptionSettings) {
+        viewModelScope.launch(Dispatchers.IO) {
+            TranscriptionPrefs.save(app, updated)
+            mutable.update { it.copy(transcriptionSettings = updated) }
+            runCatching { NightlyAiBatchWorker.schedule(app, storage, forceUpdate = true) }
+            if (!updated.autoTranscribeOnOpen) {
+                foregroundAsrJob?.cancel()
+                foregroundAsrJob = null
+                mutable.update { it.copy(foregroundAsr = null) }
+            }
+        }
+    }
+
+    fun cancelForegroundAsr() {
+        foregroundAsrCanceledThisSession = true
+        foregroundAsrJob?.cancel()
+        foregroundAsrJob = null
+        mutable.update { it.copy(foregroundAsr = null, status = "已取消本次自动转录") }
+    }
+
+    fun maybeStartForegroundAsr() {
+        if (foregroundAsrCanceledThisSession || foregroundAsrJob?.isActive == true) return
+        foregroundAsrJob = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                if (storage.currentTier() != StorageTier.CE_HOT_VAULT) return@launch
+                val settings = TranscriptionPrefs.load(app)
+                mutable.update { it.copy(transcriptionSettings = settings) }
+                if (!settings.autoTranscribeOnOpen || !AiBatchPolicy.foregroundAsrEligible(app)) return@launch
+                val models = ModelManager(storage)
+                if (!models.installed(ModelManager.sense) || !models.installed(ModelManager.tokens)) return@launch
+                val pending = runCatching { store.pendingAsr() }.getOrDefault(emptyList())
+                if (pending.isEmpty()) return@launch
+                val total = pending.size
+                val engine = SenseVoiceAsrEngine(app, storage)
+                var done = 0
+                mutable.update { it.copy(foregroundAsr = ForegroundAsrProgress(0, total, true)) }
+                for (row in pending.asReversed()) {
+                    ensureActive()
+                    if (!AiBatchPolicy.foregroundAsrEligible(app)) break
+                    val file = File(storage.ceAudioRoot(), row.relativePath)
+                    if (!file.isFile || file.length() != row.sizeBytes || !file.canRead()) {
+                        runCatching { store.skipAsr(row.id) }
+                    } else {
+                        val reqId = foregroundAsrSeq.incrementAndGet()
+                        val res = engine.transcribeSegment(file.path, foreground = true, requestId = reqId)
+                        if (res.exceptionOrNull() is CorruptAudioException) {
+                            runCatching { store.skipAsr(row.id) }
+                        } else if (res.isFailure) {
+                            break
+                        }
+                    }
+                    done++
+                    mutable.update { it.copy(foregroundAsr = ForegroundAsrProgress(done, total, true)) }
+                    load(state.value.filters)
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                // Keep foreground transcription non-disruptive; pending segments remain retryable.
+            } finally {
+                mutable.update { it.copy(foregroundAsr = null) }
+            }
+        }
     }
 
     fun back() {
@@ -399,6 +488,7 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
                 val savedWifiOnly = runCatching {
                     app.getSharedPreferences("model_prefs", 0).getBoolean("wifi_only", true)
                 }.getOrDefault(true)
+                val savedTranscription = TranscriptionPrefs.load(app)
                 mutable.update { current ->
                     val clearedDownloads = when {
                         asset == null -> current.downloads
@@ -411,6 +501,7 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
                         downloads = clearedDownloads,
                         kwsPhrase = savedKws,
                         wifiOnlyDownload = savedWifiOnly,
+                        transcriptionSettings = savedTranscription,
                         status = "校验完成"
                     )
                 }
@@ -428,6 +519,9 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
         }
         playback?.cancel()
         detail?.cancel()
+        foregroundAsrJob?.cancel()
+        foregroundAsrJob = null
+        foregroundAsrCanceledThisSession = false
         runCatching { store.close() }
         synchronized(waves) {
             mutable.value = TimelineState()
@@ -437,6 +531,7 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
 
     override fun onCleared() {
         playback?.cancel()
+        foregroundAsrJob?.cancel()
         CoroutineScope(Dispatchers.IO).launch { runCatching { store.close() } }
     }
 }

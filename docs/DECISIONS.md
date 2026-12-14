@@ -178,3 +178,26 @@ Use the BSD-3-Clause C library from https://github.com/dpirch/libfvad at
 `bf639e4a5bc37b1c90e047c42524e80a1d0cecadeb6e0a61a33580fca22a00ab`.
 CMake verifies the archive before extracting. Link statically when present by default.
 ECHOVAULT_ENABLE_FVAD=OFF retains energy/ZCR and existing L3. Ship the license with the app.
+
+## ADR-024 — EchoStone Rebrand & Configurable Charging / Foreground ASR
+
+1. **Brand Rename**: User-facing Chinese name is now **回响之石** and English brand name is
+   **EchoStone** (launcher label `回响之石` for `com.melonhu.echovault`, `EchoDebug` kept for
+   debug identity). Stable internal identifiers (`com.melonhu.echovault`, Keystore alias
+   `EchoVault.Cold.v1`, native libraries `libechovault_*.so`, `/system/priv-app/EchoVault`
+   mount path, DE/CE prefs and DB files) are intentionally preserved to avoid destructive
+   data/key migration on existing devices.
+2. **Configurable Local Transcription Policy** (updates ADR-022 / `AGENTS.md` §2.3 with
+   explicit user approval):
+   - Local charging batch (`NightlyAiBatchWorker` / `AiBatchPolicy.eligible`) runs whenever
+     plugged in (no 02:00 initial delay and no `UNMETERED` Wi-Fi requirement). Whether
+     screen-off (`DeviceIdle` / `!interactive`) is required while charging is user-configurable
+     in `TranscriptionPrefs` (`requireScreenOffWhenCharging`, default `false`).
+   - App-open foreground transcription (`autoTranscribeOnOpen`, default `true`) runs in `:ai`
+     with a cancellable progress banner on Echo Home, enforcing `thermal < THERMAL_STATUS_SEVERE`,
+     `!lowMemory`, and `charging || batteryPercent >= minBatteryPercentOnOpen` (preset
+     `10%/20%/30%/50%`, default `20%`). Cancelling suppresses auto-restart for the current
+     session; moving to background stops it immediately via `cancelForeground`.
+   - `ColdArchiveWorker` (`AiBatchPolicy.eligibleStrict`) keeps `Charging + Screen Off +
+     Unmetered Wi-Fi + thermal < SEVERE`. `LlmPolicy.eligible` keeps `Charging + Screen Off +
+     thermal < SEVERE + >= 7.5 GB RAM` (no Wi-Fi requirement).

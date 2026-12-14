@@ -195,7 +195,7 @@ internal class EvidenceAnchorManager(
                 zip.closeEntry()
             }
             val manifest = buildString {
-                appendLine("EchoVault RFC 3161 Evidence Bundle v1")
+                appendLine("EchoStone RFC 3161 Evidence Bundle v1")
                 appendLine("segment_uuid=${row.segmentUuid}")
                 appendLine("sealed_sha256=${sealed.hex()}")
                 appendLine("audio_sha256=${proof.audio.hex()}")

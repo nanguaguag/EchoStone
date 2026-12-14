@@ -1,8 +1,29 @@
-# EchoVault Session Handoff & Progress Log (`PROGRESS.md`)
+# EchoStone Session Handoff & Progress Log (`PROGRESS.md`)
 
 ---
 
 ## Current Status
+
+### EchoStone Rebrand, Configurable Charging/Foreground ASR & UX Polish (`ADR-024`) · 2026-12-14
+
+1. **ADB Diagnosis (External Mic Backoff)**: Confirmed on `192.168.31.180:5554` that `dumpsys audio` had `MODE_NORMAL` and zero active recorders (`com.miui.voiceassist` ended at `19:36:00`), while `com.melonhu.echovault` was still running the pre-Batch-B1 APK (`lastUpdateTime=2026-12-14 16:13:43`, `:guardian` pid `3296` alive since `16:20:03`). After `src:MIC` (`session:129`, Classroom live captions) ended at `16:24:03`, `classroomMicActive = true` remained latched because that older build lacked `IBinder` leases and `NonCancellable` cleanup (already fixed in `AUDIT-B1`).
+2. **Configurable Local Transcription Policy (`ADR-024`)**: Added `TranscriptionSettings` & `TranscriptionPrefs` (`AiBatchPolicy.kt`) with UI controls in `SettingsHub` (`AI 模型与同步 → 转录与运行策略`): charging-triggered local batch without 02:00 delay or Wi-Fi gate (`transcribeOnCharging`, default `true`), configurable `requireScreenOffWhenCharging` (default `false`), and cancellable app-open foreground auto-ASR (`autoTranscribeOnOpen`, default `true`, preset battery threshold `10%/20%/30%/50%`, default `20%`, thermal `< SEVERE`, `!lowMemory`). `ColdArchiveWorker` / `syncCold` keep `AiBatchPolicy.eligibleStrict` (`charging + screen off + unmetered Wi-Fi + thermal < SEVERE`); `LlmPolicy.eligible` keeps `charging + screen off + thermal < SEVERE + >= 7.5 GB RAM` (no Wi-Fi required). Wired `ForegroundAsrProgress` cancel banner into `MemoryScreen` and `cancelForeground(reqId)` via `options` in `AiInferenceService` / `SenseVoiceAsrEngine`.
+3. **Copy & Silero Guidance**: Renamed `"amb"` display label from `"环境音"` → `"现场"` (`"正在聆听 · 现场麦"`), added `待转录` / `已转写` / `无文字` status badges on timeline cards, and surfaced `silero_vad.onnx` (2.2 MB) install prompts in `DebugConsoleScreen` and `OnboardingFlow`.
+4. **Rebrand (`回响之石` / `EchoStone`)**: Updated `app_name` (production `"回响之石"`, debug `"EchoDebug"`), `OnboardingFlow`, `AppLockGate`, `DebugConsoleScreen`, `ReadinessChecklist`, `EvidenceAnchorManager`, `DailyDigestWorker` (`PRODID`), `MarkdownVaultSync` (exports `EchoStone`, reads legacy `EchoVault` notes cleanly), `xposed-module` description, `magisk-module` `module.prop`/`customize.sh`, `scripts/verify_v2_apks.py`, and living doc headers (`AGENTS.md`, `docs/*`, `workorders/README.md`, `初步系统架构与功能设计文档.md`). Preserved stable internal IDs (`com.melonhu.echovault`, `EchoVault.Cold.v1`, `libechovault_*.so`, `/system/priv-app/EchoVault`).
+5. **Size Headroom**: Excluded 80 unused `/META-INF/*.version` files in `app/build.gradle.kts` to stay under the 20 MB `x86_64` APK cap.
+
+```text
+1/1 Test #1: echovault_dsp_host_tests ......... Passed 0.08 sec (ECHOVAULT_HAS_OPUS=1)
+app [108, 0, 0, 0]
+xposed-module [17, 0, 0, 0]
+PASS Xposed runtime
+PASS arm64-v8a 18643110 bytes, 8 libraries, signature, identity, ZIP and Xposed
+PASS x86_64 19990670 bytes, 8 libraries, signature, identity, ZIP and Xposed
+PASS module 18374885 bytes
+PENDING_DEVICE no device accessed during host checks
+```
+
+Next focus — optional user confirmation to install the updated `arm64-v8a` APK / Magisk module on `192.168.31.180:5554` to clear the stale pre-B1 `classroomMicActive` latch and verify EchoStone rebrand + foreground auto-ASR on device.
 
 ### White-Box Audit Batch C (`AUDIT-C` P2/P3 `DONE` — All Audit Batches Closed) · 2026-12-14
 

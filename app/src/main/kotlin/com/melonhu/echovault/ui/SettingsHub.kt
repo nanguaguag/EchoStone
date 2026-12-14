@@ -57,10 +57,13 @@ import com.melonhu.echovault.audio.SceneAutomationEngine
 import com.melonhu.echovault.audio.SceneRules
 import com.melonhu.echovault.core.ai.MarkdownVaultSync
 import com.melonhu.echovault.core.ai.ModelManager
+import com.melonhu.echovault.core.ai.TranscriptionPrefs
 import com.melonhu.echovault.core.sync.ColdConfig
 import com.melonhu.echovault.storage.ActionItem
 import com.melonhu.echovault.storage.SqlcipherSegmentStore
 import com.melonhu.echovault.storage.StorageTierManager
+import com.melonhu.echovault.ui.components.BadgeTone
+import com.melonhu.echovault.ui.components.SettingSwitchRow
 import com.melonhu.echovault.ui.components.TonalSectionCard
 import com.melonhu.echovault.ui.components.VaultDivider
 import com.melonhu.echovault.ui.theme.VaultDimens
@@ -140,6 +143,7 @@ internal fun SettingsHub(
         )
 
         SettingsRoute.CAPTURE -> {
+            LaunchedEffect(Unit) { timelineVm.models() }
             Column(Modifier.fillMaxSize()) {
                 TopAppBar(
                     title = { Text(stringResource(R.string.console)) },
@@ -172,7 +176,8 @@ internal fun SettingsHub(
                     onFreeze = actions.onFreeze,
                     onShred = onRequestShred,
                     onRefresh = actions.onRefresh,
-                    onOpenSceneRules = { showSceneSheet = true }
+                    onOpenSceneRules = { showSceneSheet = true },
+                    sileroInstalled = timelineState.models[ModelManager.silero.name] == true
                 )
             }
         }
@@ -218,6 +223,68 @@ internal fun SettingsHub(
                 ModelsSection(
                     state = timelineState,
                     vm = timelineVm,
+                    header = {
+                        val policy = timelineState.transcriptionSettings
+                        TonalSectionCard(
+                            title = "转录与运行策略",
+                            subtitle = "本地离线转录支持按习惯配置，不再强制等到凌晨或连接 Wi-Fi。",
+                            icon = Icons.Outlined.Tune
+                        ) {
+                            SettingSwitchRow(
+                                title = "插电时自动转录",
+                                subtitle = "不限时段、不要求 Wi-Fi（冷归档上传仍保留 Wi-Fi 约束）",
+                                checked = policy.transcribeOnCharging,
+                                onCheckedChange = {
+                                    timelineVm.updateTranscriptionSettings(policy.copy(transcribeOnCharging = it))
+                                },
+                                switchContentDescription = "插电时自动转录"
+                            )
+                            VaultDivider()
+                            SettingSwitchRow(
+                                title = "插电时仅熄屏后运行",
+                                subtitle = "开启可避免边充电边使用手机时发热或卡顿",
+                                checked = policy.requireScreenOffWhenCharging,
+                                onCheckedChange = {
+                                    timelineVm.updateTranscriptionSettings(policy.copy(requireScreenOffWhenCharging = it))
+                                },
+                                enabled = policy.transcribeOnCharging,
+                                switchContentDescription = "插电时仅熄屏后运行"
+                            )
+                            VaultDivider()
+                            SettingSwitchRow(
+                                title = "打开 App 时自动转录",
+                                subtitle = "回到前台自动开始，首页可随时取消，切后台自动停止",
+                                checked = policy.autoTranscribeOnOpen,
+                                onCheckedChange = {
+                                    timelineVm.updateTranscriptionSettings(policy.copy(autoTranscribeOnOpen = it))
+                                },
+                                switchContentDescription = "打开 App 时自动转录"
+                            )
+                            if (policy.autoTranscribeOnOpen) {
+                                androidx.compose.foundation.layout.FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    TranscriptionPrefs.batteryPresets.forEach { pct ->
+                                        androidx.compose.material3.FilterChip(
+                                            selected = policy.minBatteryPercentOnOpen == pct,
+                                            onClick = {
+                                                timelineVm.updateTranscriptionSettings(
+                                                    policy.copy(minBatteryPercentOnOpen = pct)
+                                                )
+                                            },
+                                            label = { Text("≥$pct%") }
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = "未充电时电量高于所选阈值且温度正常才自动开始。",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    },
                     syncFooter = {
                         BriefingSync(syncItems) { gate?.suppressNextStopLock() }
                     }

@@ -119,7 +119,7 @@ internal object DigestFormat {
         return buildString {
             append("BEGIN:VCALENDAR\r\n")
             append("VERSION:2.0\r\n")
-            append("PRODID:-//EchoVault//Local Digest//ZH\r\n")
+            append("PRODID:-//EchoStone//Local Digest//ZH\r\n")
             for ((index, item) in items.withIndex()) {
                 val summary = escapeIcs(item.description)
                 val status = if (item.completed) "COMPLETED" else "NEEDS-ACTION"

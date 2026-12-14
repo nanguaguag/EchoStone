@@ -1,4 +1,4 @@
-# EchoVault Autonomous Execution Work Orders (`workorders/`)
+# EchoStone Autonomous Execution Work Orders (`workorders/`)
 
 > **Audience**: Coding Agent (Codex) executing work orders sequentially in focused sessions.
 > **Current `main` Baseline**: `v0.4.0-v4` (`versionCode = 4`, unified V1 + V2 + V3 + V4 after independent review fixes and KernelSU/ADB device install).

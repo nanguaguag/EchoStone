@@ -144,7 +144,7 @@ private fun time(ms: Long) = "%02d:%02d".format(ms / 60000, ms / 1000 % 60)
 
 internal fun sourceDisplayLabel(tag: String) = when (tag) {
     "bt" -> "蓝牙"
-    "amb" -> "环境音"
+    "amb" -> "现场"
     "call" -> "蜂窝通话"
     "voip" -> "网络通话"
     "sos" -> "求助"
@@ -163,7 +163,7 @@ internal fun guardianPillStatus(state: DiagnosticsUiState): String = when {
     state.pid <= 0 -> "正在连接录音服务…"
     state.ramActive -> "仅内存回溯 · 运行中"
     state.serviceRunning -> when (state.activeMode) {
-        CaptureSourceMode.AMBIENT_GUARDIAN -> "正在聆听 · 环境音"
+        CaptureSourceMode.AMBIENT_GUARDIAN -> "正在聆听 · 现场麦"
         CaptureSourceMode.CELLULAR_VOICE_CALL -> "正在录制 · 蜂窝通话"
         CaptureSourceMode.VOIP_BYPASS -> "正在录制 · 网络通话"
         CaptureSourceMode.MEDIA_PLAYBACK_SUPPRESSED -> "外放播放 · 已自动暂停"
@@ -380,6 +380,39 @@ private fun EchoHome(
             onFreeze = actions.onFreeze,
             onOpenQuickSheet = { showQuickControl = true }
         )
+
+        state.foregroundAsr?.takeIf { it.running }?.let { progress ->
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "正在离线转录 ${progress.done}/${progress.total} 段",
+                            style = MaterialTheme.typography.labelLarge.tabular(),
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                        TextButton(
+                            onClick = vm::cancelForegroundAsr,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                        ) { Text("取消") }
+                    }
+                    LinearProgressIndicator(
+                        progress = { progress.done.toFloat() / progress.total.coerceAtLeast(1) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        }
 
         // Block 2: Search bar + 3 disciplined utility pills (Ask / Place / Filter)
         OutlinedTextField(
@@ -690,9 +723,9 @@ private fun SegmentTimelineCard(
                 Text(
                     text = excerpt.ifBlank {
                         when (row.asrStatus) {
-                            0 -> "等待夜间转写，可直接点击收听"
-                            2 -> "已跳过转写，可直接收听"
-                            else -> "暂无文字摘要"
+                            0 -> "等待离线转录，可直接点击收听"
+                            2 -> "未识别出文字，可直接收听"
+                            else -> "暂无文字内容，可直接收听"
                         }
                     },
                     style = MaterialTheme.typography.bodyMedium,
@@ -702,15 +735,19 @@ private fun SegmentTimelineCard(
                     overflow = TextOverflow.Ellipsis
                 )
 
-                if (isPinned || isInspiration || hasConflict) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        if (isInspiration) StatusBadge("灵感", icon = Icons.Outlined.Lightbulb, tone = BadgeTone.Highlight)
-                        if (isPinned) StatusBadge("收藏", icon = Icons.Outlined.Star, tone = BadgeTone.Primary)
-                        if (hasConflict) StatusBadge("冲突", icon = Icons.Outlined.Whatshot, tone = BadgeTone.Error)
-                    }
+                val asrBadge = when {
+                    row.asrStatus == 0 -> "待转录" to BadgeTone.Warning
+                    excerpt.isNotBlank() -> "已转写" to BadgeTone.Success
+                    else -> "无文字" to BadgeTone.Neutral
+                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    StatusBadge(asrBadge.first, tone = asrBadge.second)
+                    if (isInspiration) StatusBadge("灵感", icon = Icons.Outlined.Lightbulb, tone = BadgeTone.Highlight)
+                    if (isPinned) StatusBadge("收藏", icon = Icons.Outlined.Star, tone = BadgeTone.Primary)
+                    if (hasConflict) StatusBadge("冲突", icon = Icons.Outlined.Whatshot, tone = BadgeTone.Error)
                 }
             }
 
@@ -1286,6 +1323,7 @@ private fun officialModelUrl(asset: ModelAsset): String =
 internal fun ModelsSection(
     state: TimelineState,
     vm: TimelineViewModel,
+    header: (@Composable () -> Unit)? = null,
     syncFooter: (@Composable () -> Unit)? = null
 ) {
     val context = LocalContext.current
@@ -1311,6 +1349,9 @@ internal fun ModelsSection(
         verticalArrangement = Arrangement.spacedBy(VaultDimens.SectionGap),
         contentPadding = PaddingValues(top = 8.dp, bottom = VaultDimens.BottomNavClearance)
     ) {
+        if (header != null) {
+            item { header() }
+        }
         item {
             TonalSectionCard(
                 title = "离线语音与摘要引擎",
@@ -1320,7 +1361,7 @@ internal fun ModelsSection(
                 action = {
                     HelpInfoButton(
                         title = "离线模型与安全校验",
-                        body = "全部模型文件均来自官方开源仓库，下载与导入时会校验文件大小与 SHA-256 指纹，并隔离保存在本机加密私有目录。除课堂字幕与主动问答外，批量转写与摘要仅在充电且熄屏的夜间自动运行，不影响日常续航。"
+                        body = "全部模型文件均来自官方开源仓库，下载与导入时会校验文件大小与 SHA-256 指纹，并隔离保存在本机加密私有目录。本地离线转录策略可在上方自由设置，云端冷归档上传仍保持「充电 + 熄屏 + Wi-Fi」严格约束。"
                     )
                     IconButton(onClick = { vm.models() }, enabled = !busy) {
                         Icon(Icons.Outlined.Refresh, contentDescription = "重新校验全部模型")

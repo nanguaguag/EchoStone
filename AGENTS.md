@@ -1,13 +1,13 @@
-# EchoVault Engineering Constitution (`AGENTS.md`)
+# EchoStone Engineering Constitution (`AGENTS.md`)
 
-> **Role**: Authoritative engineering charter for all human engineers and AI coding agents working in `EchoVault`.
+> **Role**: Authoritative engineering charter for all human engineers and AI coding agents working in `EchoStone` (repo folder `EchoVault`).
 > **Rule**: Read the relevant living docs before touching any code. Never violate the architectural red lines below.
 
 ---
 
 ## 1. Project Identity & Living Documentation Map
 
-**EchoVault（回响库）** is a root-privileged, offline-first, zero-knowledge personal acoustic memory system for Android 10–16 (`priv-app` + `C++20/NDK` DSP/Opus engine + `LSPosed` hooks + offline AI pipeline in V2/V3).
+**EchoStone（回响之石）** is a root-privileged, offline-first, zero-knowledge personal acoustic memory system for Android 10–16 (`priv-app` + `C++20/NDK` DSP/Opus engine + `LSPosed` hooks + offline AI pipeline in V2/V3).
 
 | Document | Purpose | Authority |
 | :--- | :--- | :--- |
@@ -28,8 +28,10 @@
    - Input/key interception in `PhoneWindowManager.interceptKeyBeforeQueueing` MUST be **non-blocking** (microsecond budget; dispatch asynchronously over IPC and return immediately).
 2. **Zero Blocking Work on the Android Main (UI) Thread**
    - All `AudioRecord` reads, JNI calls, file I/O, crypto operations, retention scans, and AI inference MUST execute on dedicated `CoroutineDispatcher`s or native worker threads.
-3. **Strict Power Budgeting — No Heavy AI on Battery**
-   - Never schedule or auto-run ASR (`SenseVoice`), `Audio Tagging`, speaker diarization, or `LLM` summarization while running on battery. Batch AI runs ONLY under `Charging + Screen Off / Idle + Wi-Fi` constraints (unless explicitly triggered by the user in a foreground feature like live classroom captions).
+3. **Strict Power Budgeting — User-Configurable Local ASR & Strict Cloud/LLM Gates (see ADR-024)**
+   - Remote cold-archive uploads (`ColdArchiveWorker`) MUST remain strictly under `Charging + Screen Off / Idle + Unmetered Wi-Fi + thermal < SEVERE`.
+   - Unattended `LLM` summarization (`Qwen2.5-3B`) MUST remain under `Charging + Screen Off / Idle + thermal < SEVERE + >= 7.5 GB RAM` (no Wi-Fi required since inference is offline).
+   - Local `SenseVoice` transcription is governed by user-configurable `TranscriptionPrefs`: charging-triggered batch (no time-of-day/Wi-Fi restriction, optional `requireScreenOffWhenCharging`) and cancellable foreground app-open auto-transcription (default `battery >= 20%` or charging, `thermal < SEVERE`, `!lowMemory`). Never silently bypass thermal/memory protections.
 4. **Mandatory `libopus` — Never Use OEM `MediaCodec` for Opus**
    - Audio encoding MUST use statically compiled Xiph `libopus` inside `:native-audio-engine`. Do NOT replace it with `android.media.MediaCodec` (inconsistent OEM encoders, missing DTX/VBR controls).
 5. **Centralized, Verified Dependency Management**

@@ -29,7 +29,7 @@ def audit(abi, apk, identity=IDENTITY):
     require(0 < size < 20_000_000, f"{abi} APK size {size}")
     badging = run(TOOLS / "aapt2", "dump", "badging", apk)
     require(badging.startswith(f"package: name='{identity}' "), "unexpected application ID")
-    label = "EchoDebug" if identity == IDENTITY else "EchoVault"
+    label = "EchoDebug" if identity == IDENTITY else "回响之石"
     require(f"application-label:'{label}'" in badging, "wrong label")
     manifest = run(TOOLS / "aapt", "dump", "xmltree", apk, "AndroidManifest.xml")
     other = "com.melonhu.echovault" if identity == IDENTITY else IDENTITY

@@ -34,4 +34,41 @@ class NightlyAiSchedulerTest {
         assertEquals(listOf(1), completed)
         assertEquals(2, releases)
     }
+
+    @Test
+    fun configurableChargingAndForegroundAsrPoliciesEnforceThermalAndBattery() {
+        // Charging without Wi-Fi or screen-off is allowed when opted in.
+        assertTrue(AiBatchPolicy.permits(
+            unlocked = true, charging = true, plugged = true, interactive = true,
+            thermal = 2, wifi = false, ready = true,
+            requireScreenOff = false, requireWifi = false
+        ))
+        // Screen-off toggle still blocks interactive sessions when enabled.
+        assertFalse(AiBatchPolicy.permits(
+            unlocked = true, charging = true, plugged = true, interactive = true,
+            thermal = 2, wifi = false, ready = true,
+            requireScreenOff = true, requireWifi = false
+        ))
+        // Foreground app-open ASR honors battery threshold, charging override, lowMemory, and thermal.
+        assertTrue(AiBatchPolicy.foregroundAsrPermits(
+            unlocked = true, interactive = true, thermal = 2, lowMemory = false,
+            charging = false, batteryPercent = 25, minBatteryPercent = 20
+        ))
+        assertFalse(AiBatchPolicy.foregroundAsrPermits(
+            unlocked = true, interactive = true, thermal = 2, lowMemory = false,
+            charging = false, batteryPercent = 15, minBatteryPercent = 20
+        ))
+        assertTrue(AiBatchPolicy.foregroundAsrPermits(
+            unlocked = true, interactive = true, thermal = 2, lowMemory = false,
+            charging = true, batteryPercent = 5, minBatteryPercent = 20
+        ))
+        assertFalse(AiBatchPolicy.foregroundAsrPermits(
+            unlocked = true, interactive = true, thermal = 3, lowMemory = false,
+            charging = true, batteryPercent = 80, minBatteryPercent = 20
+        ))
+        assertFalse(AiBatchPolicy.foregroundAsrPermits(
+            unlocked = true, interactive = true, thermal = 1, lowMemory = true,
+            charging = true, batteryPercent = 80, minBatteryPercent = 20
+        ))
+    }
 }

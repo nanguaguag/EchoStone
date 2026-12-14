@@ -1,4 +1,4 @@
-# EchoVault Delivery Roadmap (`ROADMAP.md`)
+# EchoStone Delivery Roadmap (`ROADMAP.md`)
 
 > Execute one atomic task at a time. Each task MUST pass its verification step before marking `DONE`.
 

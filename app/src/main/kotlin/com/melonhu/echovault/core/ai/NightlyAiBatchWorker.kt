@@ -184,20 +184,39 @@ internal class NightlyAiBatchWorker(context: Context, params: WorkerParameters) 
     }
 
     companion object {
-        fun schedule(context: Context, storage: StorageTierManager) {
+        private const val PERIODIC_NAME = "nightly-asr"
+        private const val CHARGING_NOW_NAME = "charging-asr-now"
+
+        fun schedule(context: Context, storage: StorageTierManager, forceUpdate: Boolean = false) {
             if (storage.currentTier() != StorageTier.CE_HOT_VAULT) return
-            val now = ZonedDateTime.now()
-            val tonight = now.toLocalDate().atTime(2, 0).atZone(now.zone)
-            val next = if (now.isBefore(tonight)) tonight else tonight.plusDays(1)
-            val request = PeriodicWorkRequestBuilder<NightlyAiBatchWorker>(24, TimeUnit.HOURS)
-                .setInitialDelay(Duration.between(now, next))
-                .setConstraints(Constraints.Builder()
-                    .setRequiresCharging(true)
-                    .setRequiresDeviceIdle(true)
-                    .setRequiredNetworkType(NetworkType.UNMETERED)
-                    .build())
+            val manager = WorkManager.getInstance(context)
+            val settings = TranscriptionPrefs.load(context)
+            if (!settings.transcribeOnCharging) {
+                manager.cancelUniqueWork(PERIODIC_NAME)
+                manager.cancelUniqueWork(CHARGING_NOW_NAME)
+                return
+            }
+            val constraints = Constraints.Builder()
+                .setRequiresCharging(true)
+                .setRequiresDeviceIdle(settings.requireScreenOffWhenCharging)
                 .build()
-            WorkManager.getInstance(context).enqueueUniquePeriodicWork("nightly-asr", ExistingPeriodicWorkPolicy.KEEP, request)
+            val periodic = PeriodicWorkRequestBuilder<NightlyAiBatchWorker>(1, TimeUnit.HOURS)
+                .setConstraints(constraints)
+                .build()
+            val policy = if (forceUpdate) {
+                androidx.work.ExistingPeriodicWorkPolicy.UPDATE
+            } else {
+                ExistingPeriodicWorkPolicy.KEEP
+            }
+            manager.enqueueUniquePeriodicWork(PERIODIC_NAME, policy, periodic)
+            val oneShot = androidx.work.OneTimeWorkRequestBuilder<NightlyAiBatchWorker>()
+                .setConstraints(constraints)
+                .build()
+            manager.enqueueUniqueWork(
+                CHARGING_NOW_NAME,
+                if (forceUpdate) androidx.work.ExistingWorkPolicy.REPLACE else androidx.work.ExistingWorkPolicy.KEEP,
+                oneShot
+            )
         }
     }
 }

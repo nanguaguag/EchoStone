@@ -22,7 +22,7 @@ class CalendarAndAnalyticsTest {
 
     @Test fun escapedNote() {
         val md = VaultNote.render(todo.day, "<script>\n---\n## v1.2-note ![x](y)", listOf(todo), emptyList(), null)
-        assertTrue(md.startsWith("---\ndate: 2026-12-12\nsource: EchoVault\n---\n"))
+        assertTrue(md.startsWith("---\ndate: 2026-12-12\nsource: EchoStone\n---\n"))
         assertTrue(md.contains("- [ ] task"))
         assertTrue(md.contains("## v1.2-note"))
         assertEquals(2, md.lines().count { it == "---" })

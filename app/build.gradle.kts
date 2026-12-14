@@ -15,7 +15,7 @@ android {
 
     defaultConfig {
         applicationId = providers.gradleProperty("echoInstallId").get()
-        resValue("string", "app_name", if (applicationId == "com.melonhu.echovault") "EchoVault" else "EchoDebug")
+        resValue("string", "app_name", if (applicationId == "com.melonhu.echovault") "回响之石" else "EchoDebug")
         // Keep the default resources and Chinese/English dependency translations within the APK budget.
         resourceConfigurations += listOf("zh", "en")
         minSdk = 29
@@ -87,6 +87,7 @@ android {
             excludes += "/kotlin/**/*.kotlin_builtins"
             excludes += "/kotlin/kotlin.kotlin_builtins"
             excludes += "/META-INF/androidx/**/LICENSE.txt"
+            excludes += "/META-INF/*.version"
             excludes += "/DebugProbesKt.bin"
         }
     }

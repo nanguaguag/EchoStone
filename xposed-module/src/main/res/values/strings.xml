@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="xposed_module_description">EchoVault system_server and VoIP bridge hooks (zero heavy payload)</string>
+    <string name="xposed_module_description">EchoStone system_server and VoIP bridge hooks (zero heavy payload)</string>
 </resources>

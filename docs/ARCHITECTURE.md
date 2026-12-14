@@ -1,4 +1,4 @@
-# EchoVault System Architecture (SSOT)
+# EchoStone System Architecture (SSOT)
 
 * **Document Status**: Engineering Single Source of Truth (v1.1)
 * **Target Platform**: Android 10 – 16 (`API 29` – `API 36`) on rooted devices (`Magisk` / `KernelSU` / `APatch` + `LSPosed`)
@@ -224,15 +224,22 @@ The separate :ai process shares the application UID, not the main process heap.
 It skips app startup scheduling and vault initialization. See ADR-015 for the IPC and
 per-ABI standalone APK choice. Model imports verify pinned length and digest before rename.
 
-### V2-06 unattended inference
+### V2-06 charging-triggered & foreground-cancellable inference (ADR-024)
 
-The unique nightly-asr periodic request starts no earlier than the next local 02:00
-and requires charging, idle and unmetered network. Runtime checks also require plugged
-power, non-interactive display, unlocked CE, non-severe thermal status, active unmetered
-Wi-Fi and verified models. Recheck before each segment and decode, during the request
-at 250 ms intervals and before result insertion. Screen-on and unplug broadcasts abort
-active inference in the dedicated child. WorkManager timing and broadcast delivery
-are OS-dependent. No foreground bypass is enabled.
+Local batch transcription (`NightlyAiBatchWorker`) no longer waits for local 02:00 or
+unmetered Wi-Fi. Under `TranscriptionPrefs` (`transcribeOnCharging`, default `true`),
+WorkManager schedules a charging-constrained hourly periodic worker plus an immediate
+one-shot request, optionally requiring `DeviceIdle`/`!interactive` via
+`requireScreenOffWhenCharging` (default `false`). Remote cold-archive uploads
+(`ColdArchiveWorker`) keep the strict `AiBatchPolicy.eligibleStrict` gate (`charging +
+screen off + unmetered Wi-Fi + thermal < SEVERE`). Unattended Qwen 3B summarization keeps
+`charging + screen off + thermal < SEVERE + >= 7.5 GB RAM` (no Wi-Fi required).
+
+When `autoTranscribeOnOpen` is enabled (default `true`), opening Echo Home runs pending
+`SenseVoice` segments in `:ai` (`options.foreground = true`, `requestId` tracked in
+`AiInferenceService.foreground`) with a cancellable progress bar. Foreground runs enforce
+`interactive`, `thermal < SEVERE`, `!lowMemory`, and `charging || battery >= minBatteryPercentOnOpen`
+(default `20%`), stop on background pause, and suppress auto-restart for the session if cancelled.
 
 ### V2-07 optional power shortcut
 
