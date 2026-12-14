@@ -403,6 +403,7 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
                 put("flags", row.flags or SegmentRecord.FLAG_REDACTED)
                 put("channels", 1)
                 put("sample_rate_hz", 16000)
+                put("asr_status", 0)
             }
             val where = "$PRIVACY_FILTER AND segment_uuid=? AND flags=? AND size_bytes=? AND relative_path=?"
             val args = arrayOf(row.segmentUuid, row.flags.toString(), row.sizeBytes.toString(), row.relativePath)
@@ -410,6 +411,12 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
             val unchanged = current.isNotEmpty() && current.size == profiles.size &&
                 current.zip(profiles).all { (a, b) -> a.label == b.label && a.embedding.contentEquals(b.embedding) }
             if (unchanged && db.update(TABLE, values, where, args) == 1) {
+                // Remove old unenrolled transcripts, FTS rows, embeddings (cascade), and derived health/coach rows.
+                val uuidArg = arrayOf(row.segmentUuid)
+                db.delete("transcript_segments", "segment_uuid=?", uuidArg)
+                db.execSQL(TranscriptStore.PRUNE)
+                db.delete("health_events", "segment_uuid=?", uuidArg)
+                db.delete("communication_coach_metrics", "segment_uuid=?", uuidArg)
                 publish()
                 db.setTransactionSuccessful()
             }

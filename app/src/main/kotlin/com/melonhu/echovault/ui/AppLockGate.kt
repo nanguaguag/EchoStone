@@ -15,6 +15,20 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+internal class StopLockSuppressor(
+    private val ttlMs: Long = 5_000L,
+    private val clock: () -> Long = { android.os.SystemClock.elapsedRealtime() }
+) {
+    private var expiresAtMs = 0L
+    fun suppress() { expiresAtMs = clock() + ttlMs }
+    fun clear() { expiresAtMs = 0L }
+    fun consume(): Boolean {
+        val active = expiresAtMs != 0L && clock() <= expiresAtMs
+        expiresAtMs = 0L
+        return active
+    }
+}
+
 internal class AppLockGate(
     private val activity: FragmentActivity,
     private val enter: () -> Unit,
@@ -36,36 +50,35 @@ internal class AppLockGate(
         private set
     private var epoch = 0L
     private var activePrompt: BiometricPrompt? = null
-    private var skipNextStopLock = false
+    private val stopSuppressor = StopLockSuppressor()
 
     private fun preferences() = activity.run {
         StorageTierManager.create(this).requireCeAvailable()
         getSharedPreferences("vault_lock", 0)
     }
 
-    /** Suppress locking across a single in-app SAF document picker or system settings transition. */
-    fun suppressNextStopLock() {
-        skipNextStopLock = true
-    }
+    /** Suppress locking across a single in-app SAF document picker or system settings transition (5s TTL). */
+    fun suppressNextStopLock() = stopSuppressor.suppress()
+
+    fun clearSuppressedStopLock() = stopSuppressor.clear()
 
     fun onStop() {
         epoch++
         activePrompt?.cancelAuthentication()
         activePrompt = null
-        if (skipNextStopLock) {
-            skipNextStopLock = false
-            return
-        }
+        if (stopSuppressor.consume()) return
         if (enabled && !decoyMode) open = false
     }
 
     fun resume() {
+        stopSuppressor.clear()
         if (decoyMode || activePrompt != null) return
         val ticket = ++epoch
         activity.lifecycleScope.launch {
             val (lock, hasPin) = withContext(Dispatchers.IO) {
                 val storage = StorageTierManager.create(activity)
-                val lockEnabled = runCatching { preferences().getBoolean("enabled", false) }.getOrDefault(false)
+                // Fail closed if CE lock preference cannot be read.
+                val lockEnabled = runCatching { preferences().getBoolean("enabled", false) }.getOrDefault(true)
                 val pins = runCatching { DuressWipeManager(storage).isConfigured() }.getOrDefault(false)
                 lockEnabled to pins
             }
@@ -114,10 +127,13 @@ internal class AppLockGate(
                     activePrompt?.cancelAuthentication()
                     activePrompt = null
                     message = ""
-                    manager.executeDuressWipe(
+                    val wiped = manager.executeDuressWipe(
                         context = activity.applicationContext,
                         closeMainStore = closeStore
                     )
+                    if (!wiped) {
+                        android.util.Log.w("EchoVaultSecurity", "Duress wipe reported incomplete cleanup")
+                    }
                     decoyMode = true
                     open = true
                 }

@@ -435,7 +435,8 @@ ephemeral answers with audio links. Only the isolated inference process loads th
 Opt-in nightly CAM++ redaction uses four-second classification in :ai and a separate
 single-owner Opus encoder with memory Ogg output on the batch worker. No plaintext temp audio.
 Unrecognized windows become silence, including short unclassified tails. Overlapping voices can
-be misclassified. Existing text and remote copies are unchanged.
+be misclassified. On commit, existing segment transcripts, FTS entries, embeddings, health and
+coaching rows are removed and `asr_status` resets to 0; remote copies remain unchanged.
 
 ### V4-05
 

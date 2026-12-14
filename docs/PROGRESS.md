@@ -4,6 +4,22 @@
 
 ## Current Status
 
+### White-Box Audit Batch A (`AUDIT-A` P0 `DONE`) · 2026-12-14
+
+Completed Batch A (`A-1`–`A-4`) from [AUDIT_V4_WHITEBOX.md](AUDIT_V4_WHITEBOX.md): aligned `RetentionCleanerScheduler.UNIQUE_WORK_NAME` (`"echovault-retention"`) and hardened `DuressWipeManager` / `GuardianControlService` (stop `:ai`, `EchoInCallService`, `VoipCaptureReceiver`, reset `SosCoordinator`/`SosShareProvider`, crypto-erase Keystore & keys/DB before bulk audio wipe, clear DE/CE sensitive files/prefs/SAF grants, report incomplete cleanup on locked `DE_STAGING`); hardened `SystemServerHook`/`SystemUiPrivacyHook` reflection boundaries (catch non-VM `Throwable`, `findClassIfExists`); cleared unpolled `completed_` FIFO & `RamFlashbackRing::packets_` on `shred_recent_and_reset()`, switched `recoverReplacement` to `RecentAudioShredder.wipe()`, caught `AEADBadTagException`, and cleared old transcripts/FTS/embeddings/health/coach rows on `commitPrivacy()` (synced `docs/ARCHITECTURE.md`); added 5s TTL `StopLockSuppressor` + fail-closed lock read in `AppLockGate`.
+
+```text
+1/1 Test #1: echovault_dsp_host_tests ......... Passed 0.08 sec (ECHOVAULT_HAS_OPUS=1)
+app [105, 0, 0, 0]
+xposed-module [15, 0, 0, 0]
+PASS Xposed runtime
+PASS arm64-v8a 18639278 bytes, 8 libraries, signature, identity, ZIP and Xposed
+PASS x86_64 19986838 bytes, 8 libraries, signature, identity, ZIP and Xposed
+PASS module 18340404 bytes
+```
+
+Next focus — Batch B1 (`AUDIT-B1`, App/UI P1 fixes).
+
 ### Product UX/IA Overhaul (`IA-01` – `IA-05` ALL `DONE`) · 2026-12-14
 
 Re-architected EchoVault from the legacy 5-tab console into a calm, high-signal **3-Tab Material 3 Expressive** product (`回响` · `洞察` · `设置`) with strict single-authority entry points, de-jargonized Chinese copy (`?` help dialogs for technical details), and a skippable 5-step first-run Onboarding flow while keeping 100% real V1–V4 backend wiring:

@@ -70,6 +70,21 @@ internal object SosCoordinator : SosTransportPort {
         death = null
     }
 
+    @Synchronized
+    fun resetForDuress() {
+        available.value = false
+        recording.value = false
+        review.value = false
+        queued.value = emptyList()
+        val activeSession = session
+        val activeDeath = death
+        if (activeSession != null && activeDeath != null) {
+            runCatching { activeSession.unlinkToDeath(activeDeath, 0) }
+        }
+        session = null
+        death = null
+    }
+
     private fun begin() {
         if (available.value && !recording.value) {
             saveStart = VerificationMetrics.now()

@@ -252,7 +252,26 @@ int AudioPipeline::shred_recent_and_reset() noexcept {
     if (!initialized_) return -1;
     const bool open = muxer_.is_open();
     const bool wiped = muxer_.abort_and_wipe();
-    const bool removed = !open || std::remove(last_segment_path_.c_str()) == 0;
+    bool removed = !open || std::remove(last_segment_path_.c_str()) == 0;
+    // Also remove and wipe any completed-but-unpolled segments still sitting in the capture FIFO.
+    while (completed_count_ != 0) {
+        auto& event = completed_[completed_head_];
+        if (event.file_path[0] != '\0') {
+            if (std::remove(event.file_path.data()) != 0) removed = false;
+        }
+        for (volatile char& ch : event.file_path) ch = '\0';
+        for (volatile char& ch : event.source_tag) ch = '\0';
+        event.start_epoch_ms = 0;
+        event.duration_ms = 0;
+        event.size_bytes = 0;
+        event.sample_rate_hz = 0;
+        event.channels = 0;
+        event.flags = 0;
+        completed_head_ = (completed_head_ + 1) % completed_.size();
+        --completed_count_;
+    }
+    completed_head_ = 0;
+    last_segment_path_.clear();
     ring_buffer_.shred();
     flashback_ring_.shred();
     encoder_->reset_history();

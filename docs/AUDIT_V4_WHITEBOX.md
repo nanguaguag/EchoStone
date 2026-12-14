@@ -46,14 +46,14 @@
 
 ## 二、分批修复追踪表
 
-### 批次 A（P0 严重 · 安全边界、系统防崩与数据彻底性）— `PENDING`
+### 批次 A（P0 严重 · 安全边界、系统防崩与数据彻底性）— `DONE`
 
 | 编号 | 状态 | 级别 | 问题摘要 | 涉及文件 | 回归测试目标 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| A-1 | `PENDING` | P0 | 胁迫擦除修复：对齐 `RetentionCleaner` 任务名常量、停/杀 `:ai` 与 `EchoInCallService`/`VoipCaptureReceiver`/重置 `SosCoordinator`、先销毁 Keystore（逐别名隔离）与密钥/DB 再擦除音频与空目录、清 `call-peer-salt`/`scenes`/CE & DE prefs/SAF 授权/`SosShareProvider.grants`、`DE_STAGING` 不虚报全清、`AppLockGate` 校验返回值 | `RetentionCleaner.kt`, `DuressWipeManager.kt`, `GuardianControlService.kt`, `EchoInCallService.kt`, `VoipCaptureReceiver.kt`, `SosCoordinator.kt`, `SosShareProvider.kt`, `AppLockGate.kt` | `EvidenceAndDuressTest` 覆盖任务名、擦除顺序、失败返回、prefs/salt/grants 清理 |
-| A-2 | `PENDING` | P0 | Xposed 防崩边界：将 `findClass` 改 `findClassIfExists`，在 `guardCallback`/`safeHookInstall`/`SystemUiPrivacyHook` 捕获 `Exception`、`LinkageError`、`ClassNotFoundError`（放行 `VirtualMachineError`） | `SystemServerHook.kt`, `SystemUiPrivacyHook.kt` | `CallbackGuardTest` 覆盖 `IllegalAccessException`、`InvocationTargetException`、`ClassNotFoundError` |
-| A-3 | `PENDING` | P0 | 粉碎与脱敏彻底性：`shred_recent_and_reset()` 清空并删毁未取走 `completed_` 队列与 `RamFlashbackRing::packets_`；`AudioPrivacyRedactor.recoverReplacement()` 改用 `RecentAudioShredder.wipe()`；脱敏提交同步清除旧明文转写/FTS/向量；捕获 `AEADBadTagException` 隔离单段损坏 | `audio_pipeline.cpp`, `ram_flashback_ring.hpp`, `AudioPrivacyRedactor.kt`, `SenseVoiceAsrEngine.kt`, `SqlcipherSegmentStore.kt` | Host C++ 测试含未消费 `completed_` 粉碎；JVM 测试 `AEADBadTagException` 隔离与转写失效 |
-| A-4 | `PENDING` | P0 | `AppLockGate` 防绕过与 fail-closed：`suppressNextStopLock()` 加 5s TTL 并在 `onResume()`/跳转失败清理；读取锁状态异常 fail-closed | `AppLockGate.kt`, `ReadinessChecklist.kt`, `OnboardingFlow.kt` | 新增 `AppLockGate` TTL 与 fail-closed 单测（纯逻辑可测方法） |
+| A-1 | `DONE` | P0 | 胁迫擦除修复：对齐 `RetentionCleaner` 任务名常量、停/杀 `:ai` 与 `EchoInCallService`/`VoipCaptureReceiver`/重置 `SosCoordinator`、先销毁 Keystore（逐别名隔离）与密钥/DB 再擦除音频与空目录、清 `call-peer-salt`/`scenes`/CE & DE prefs/SAF 授权/`SosShareProvider.grants`、`DE_STAGING` 不虚报全清、`AppLockGate` 校验返回值 | `RetentionCleaner.kt`, `DuressWipeManager.kt`, `GuardianControlService.kt`, `EchoInCallService.kt`, `VoipCaptureReceiver.kt`, `SosCoordinator.kt`, `SosShareProvider.kt`, `AppLockGate.kt` | `EvidenceAndDuressTest` 覆盖任务名、擦除顺序、失败返回、prefs/salt/grants 清理 |
+| A-2 | `DONE` | P0 | Xposed 防崩边界：将 `findClass` 改 `findClassIfExists`，在 `guardCallback`/`safeHookInstall`/`SystemUiPrivacyHook` 捕获 `Exception`、`LinkageError`、`ClassNotFoundError`（放行 `VirtualMachineError`） | `SystemServerHook.kt`, `SystemUiPrivacyHook.kt` | `CallbackGuardTest` 覆盖 `IllegalAccessException`、`InvocationTargetException`、`ClassNotFoundError` |
+| A-3 | `DONE` | P0 | 粉碎与脱敏彻底性：`shred_recent_and_reset()` 清空并删毁未取走 `completed_` 队列与 `RamFlashbackRing::packets_`；`AudioPrivacyRedactor.recoverReplacement()` 改用 `RecentAudioShredder.wipe()`；脱敏提交同步清除旧明文转写/FTS/向量；捕获 `AEADBadTagException` 隔离单段损坏 | `audio_pipeline.cpp`, `ram_flashback_ring.hpp`, `AudioPrivacyRedactor.kt`, `SenseVoiceAsrEngine.kt`, `SqlcipherSegmentStore.kt` | Host C++ 测试含未消费 `completed_` 粉碎；JVM 测试 `AEADBadTagException` 隔离与转写失效 |
+| A-4 | `DONE` | P0 | `AppLockGate` 防绕过与 fail-closed：`suppressNextStopLock()` 加 5s TTL 并在 `onResume()`/跳转失败清理；读取锁状态异常 fail-closed | `AppLockGate.kt`, `ReadinessChecklist.kt`, `OnboardingFlow.kt` | 新增 `AppLockGate` TTL 与 fail-closed 单测（纯逻辑可测方法） |
 
 ### 批次 B1（P1 高 · App / UI 状态回显、KWS、Classroom、播放器、下载、存证）— `PENDING`
 
@@ -97,4 +97,5 @@
 
 ## 三、变更日志
 
-- **2026-12-14**：完成基线提交 `50adca2` 全量只读白盒审计并建立本分批追踪文档。
+- **2026-12-14**：完成基线提交 `50adca2` 全量只读白盒审计并建立本分批追踪文档（`dcfbb50`）。
+- **2026-12-14（批次 A · P0 `DONE`）**：完成 `A-1`~`A-4` 修复与单测回归；`bash scripts/verify_v4_device.sh` 通过（CTest `1/1` `0.08s`、`app [105, 0, 0, 0]`、`xposed-module [15, 0, 0, 0]`、`PASS Xposed runtime`、`arm64-v8a 18639278`、`x86_64 19986838`、`module 18340404`）。

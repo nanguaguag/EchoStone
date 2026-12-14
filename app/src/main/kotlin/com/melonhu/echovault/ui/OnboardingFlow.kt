@@ -178,7 +178,7 @@ internal fun OnboardingFlow(
                                     activity?.gate?.suppressNextStopLock()
                                     runCatching {
                                         context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-                                    }
+                                    }.onFailure { activity?.gate?.clearSuppressedStopLock() }
                                 }
                             )
                             2 -> StepModeChoice(

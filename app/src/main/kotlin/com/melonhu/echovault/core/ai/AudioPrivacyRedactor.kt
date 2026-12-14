@@ -28,7 +28,7 @@ internal fun recoverReplacement(root: File, journal: File, indexed: (String) -> 
     for (name in listOf(old, next)) {
         val file = File(root, name)
         require(file.canonicalFile.parentFile?.parentFile == root.canonicalFile)
-        if (!indexed(name)) Files.deleteIfExists(file.toPath())
+        if (!indexed(name)) RecentAudioShredder.wipe(file)
     }
     Files.delete(journal.toPath())
 }
@@ -68,6 +68,8 @@ internal class AudioPrivacyRedactor(
                 } catch (cancel: CancellationException) {
                     throw cancel
                 } catch (_: CorruptAudioException) {
+                    continue
+                } catch (_: javax.crypto.AEADBadTagException) {
                     continue
                 }
                 require(plan.isNotEmpty() && plan.all { it == '0' || it == '1' })

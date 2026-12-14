@@ -28,6 +28,7 @@ class EchoInCallService : InCallService() {
     override fun onCreate() {
         super.onCreate()
         recorder = VoiceCallRecorder(this)
+        activeInstance = this
     }
 
     override fun onCallAdded(call: Call) {
@@ -50,6 +51,7 @@ class EchoInCallService : InCallService() {
     }
 
     override fun onDestroy() {
+        if (activeInstance === this) activeInstance = null
         callbacks.forEach { (call, callback) -> call.unregisterCallback(callback) }
         callbacks.clear()
         recorder.close()
@@ -120,6 +122,15 @@ class EchoInCallService : InCallService() {
 
     companion object {
         private const val CALL_NOTIFICATION_ID = 1002
+        @Volatile private var activeInstance: EchoInCallService? = null
+
+        fun stopForDuress() {
+            val svc = activeInstance ?: return
+            svc.selected = null
+            runCatching { svc.recorder.close() }
+            runCatching { svc.clearForeground() }
+            runCatching { svc.stopSelf() }
+        }
     }
 }
 

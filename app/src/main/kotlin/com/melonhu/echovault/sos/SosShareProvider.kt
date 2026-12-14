@@ -57,6 +57,10 @@ internal class SosShareProvider : ContentProvider() {
 
     companion object {
         private val grants = ConcurrentHashMap<Uri, Pair<String, Long>>()
+        fun revokeAll() {
+            grants.clear()
+        }
+
         fun issue(paths: List<String>): ArrayList<Uri> {
             val now = android.os.SystemClock.elapsedRealtime()
             grants.entries.removeIf { it.value.second < now }

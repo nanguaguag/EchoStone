@@ -273,9 +273,8 @@ internal object SystemUiPrivacyHook {
     private fun safeInstall(name: String, block: () -> Unit) {
         try {
             block()
-        } catch (_: LinkageError) {
-            HookEntry.log("SystemUI $name hook unavailable")
-        } catch (_: RuntimeException) {
+        } catch (error: Throwable) {
+            if (error is VirtualMachineError) throw error
             HookEntry.log("SystemUI $name hook unavailable")
         }
     }

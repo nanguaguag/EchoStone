@@ -97,9 +97,15 @@ class EvidenceAndDuressTest {
             File(dbDir, "db.key"),
             File(dbDir, "vault.db"),
             File(dbDir, "vault.db-journal"),
+            File(dbDir, "vault.import-journal"),
+            File(dbDir, "privacy.pending"),
+            File(dbDir, "echovault.db-wal"),
             File(audioDir, "120000_000_amb_0001.opus.enc"),
             File(coldDir, "archive.agebin"),
             File(storage.deConfigDir, "sealing.pub"),
+            File(storage.deConfigDir, "call-peer-salt"),
+            File(storage.deConfigDir, "scenes"),
+            File(storage.deConfigDir, "pin.v1"),
             File(stagingDir, "20261213_120000_000_amb_0001.opus.enc")
         )
         sensitive.forEach { it.writeBytes(ByteArray(256) { 0x5A }) }
@@ -107,18 +113,50 @@ class EvidenceAndDuressTest {
         var storeClosed = false
         var guardianStopped = false
         var keystoreCleared = false
+        val events = mutableListOf<String>()
         val ok = manager.executeDuressWipe(
             context = null,
-            closeMainStore = { storeClosed = true },
-            stopGuardian = { guardianStopped = true; true },
-            clearKeystore = { keystoreCleared = true }
+            closeMainStore = { storeClosed = true; events.add("close") },
+            stopGuardian = { guardianStopped = true; events.add("guardian"); true },
+            clearKeystore = {
+                keystoreCleared = true
+                // Keys/DB must be erased BEFORE audio bulk wipe finishes (keystore runs first).
+                assertTrue(File(audioDir, "120000_000_amb_0001.opus.enc").exists())
+                events.add("keystore")
+            }
         )
         assertTrue(ok)
         assertTrue(storeClosed)
         assertTrue(guardianStopped)
         assertTrue(keystoreCleared)
+        assertEquals(listOf("guardian", "close", "keystore"), events)
+        assertEquals("echovault-retention", com.melonhu.echovault.storage.RetentionCleanerScheduler.UNIQUE_WORK_NAME)
         for (file in sensitive) {
             assertFalse("Expected wiped: ${file.name}", file.exists())
         }
+        assertFalse("Empty date directory should be removed", audioDir.exists())
+
+        // Locked (DE_STAGING) duress wipe must report incomplete CE cleanup (false).
+        val lockedStorage = StorageTierManager(de, { ce }, { false })
+        assertFalse(DuressWipeManager(lockedStorage).executeDuressWipe(
+            context = null, closeMainStore = {}, stopGuardian = { true }, clearKeystore = {}
+        ))
+    }
+
+    @Test
+    fun stopLockSuppressorExpiresAndClears() {
+        var now = 1_000L
+        val suppressor = com.melonhu.echovault.ui.StopLockSuppressor(ttlMs = 5_000L, clock = { now })
+        assertFalse(suppressor.consume())
+        suppressor.suppress()
+        now = 5_999L
+        assertTrue(suppressor.consume())
+        assertFalse(suppressor.consume())
+        suppressor.suppress()
+        now = 12_000L
+        assertFalse(suppressor.consume())
+        suppressor.suppress()
+        suppressor.clear()
+        assertFalse(suppressor.consume())
     }
 }

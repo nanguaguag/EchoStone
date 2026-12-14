@@ -109,23 +109,38 @@ internal class GuardianControlService : Service() {
             return saved
         }
 
-        override fun stopAndWipeForDuress(): Boolean = runCatching {
-            RecordingStartPolicy.setGuardianArmedInDePrefs(applicationContext, false)
+        override fun stopAndWipeForDuress(): Boolean {
+            var ok = true
+            ok = RecordingStartPolicy.setGuardianArmedInDePrefs(applicationContext, false) && ok
             stopService(Intent(applicationContext, EchoKeepAliveService::class.java))
-            runBlocking { runCatching { CaptureControls.shredActive() } }
-            Sos.queued.value = emptyList()
-            Sos.review.value = false
+            com.melonhu.echovault.service.EchoInCallService.stopForDuress()
+            com.melonhu.echovault.audio.VoipCaptureReceiver.stopForDuress()
+            ok = runCatching { runBlocking { CaptureControls.shredActive() } }.isSuccess && ok
+            Sos.resetForDuress()
             com.melonhu.echovault.crypto.HotVaultKeyManager.clearCache()
             val storage = com.melonhu.echovault.storage.StorageTierManager.create(applicationContext)
-            storage.withPublicationLock {
-                storage.stagingRoot().walkBottomUp().forEach {
-                    if (it.isFile) runCatching { com.melonhu.echovault.storage.RecentAudioShredder.wipe(it) }
+            val wiped = runCatching {
+                storage.withPublicationLock {
+                    var innerOk = com.melonhu.echovault.crypto.DuressWipeManager.wipeDirectoryFilesAndEmptyDirs(
+                        storage.stagingRoot(), removeRoot = false
+                    )
+                    for (name in listOf("sealing.pub", "call-peer-salt", "scenes", "pin.v1")) {
+                        val f = java.io.File(storage.deConfigDir, name)
+                        if (f.isFile) {
+                            innerOk = runCatching {
+                                com.melonhu.echovault.storage.RecentAudioShredder.wipe(f)
+                            }.isSuccess && innerOk
+                        }
+                    }
+                    innerOk
                 }
-                val sealingPub = java.io.File(storage.deConfigDir, "sealing.pub")
-                if (sealingPub.isFile) runCatching { com.melonhu.echovault.storage.RecentAudioShredder.wipe(sealingPub) }
+            }.getOrDefault(false)
+            val deCtx = applicationContext.createDeviceProtectedStorageContext()
+            for (name in com.melonhu.echovault.crypto.DuressWipeManager.DE_PREFS) {
+                deCtx.getSharedPreferences(name, 0).edit().clear().commit()
             }
-            true
-        }.getOrDefault(false)
+            return ok && wiped
+        }
 
         override fun setVoipHookPackages(packages: Array<String>) {
             val clean = packages.map { it.trim() }.filter { it.isNotEmpty() }.toSet()

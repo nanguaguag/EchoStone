@@ -19,11 +19,13 @@ import java.time.Duration
 import java.util.concurrent.TimeUnit
 
 internal object RetentionCleanerScheduler {
+    const val UNIQUE_WORK_NAME = "echovault-retention"
+
     // WorkManager does not support device-protected storage or Direct Boot execution.
     fun scheduleDaily(context: Context, storage: StorageTierManager) {
         if (storage.currentTier() != StorageTier.CE_HOT_VAULT) return
         val daily = PeriodicWorkRequestBuilder<RetentionCleanerWorker>(24, TimeUnit.HOURS).build()
-        WorkManager.getInstance(context).enqueueUniquePeriodicWork("echovault-retention", ExistingPeriodicWorkPolicy.KEEP, daily)
+        WorkManager.getInstance(context).enqueueUniquePeriodicWork(UNIQUE_WORK_NAME, ExistingPeriodicWorkPolicy.KEEP, daily)
     }
 }
 

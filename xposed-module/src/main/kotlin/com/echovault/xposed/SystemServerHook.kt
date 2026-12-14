@@ -62,7 +62,8 @@ internal object SystemServerHook {
 
     private fun installHeartbeatHook(cl: ClassLoader) {
         safeHookInstall("SystemServer.startOtherServices") {
-            val systemServer = XposedHelpers.findClass("com.android.server.SystemServer", cl)
+            val systemServer = XposedHelpers.findClassIfExists("com.android.server.SystemServer", cl)
+                ?: return@safeHookInstall
             XposedBridge.hookAllMethods(systemServer, "startOtherServices", object : XC_MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) = guardCallback {
                     if (!heartbeatQueued.compareAndSet(false, true)) return@guardCallback
@@ -461,9 +462,8 @@ internal object SystemServerHook {
     private fun safeHookInstall(name: String, block: () -> Unit) {
         try {
             block()
-        } catch (_: LinkageError) {
-            HookEntry.log("$name hook unavailable")
-        } catch (_: RuntimeException) {
+        } catch (error: Throwable) {
+            if (error is VirtualMachineError) throw error
             HookEntry.log("$name hook unavailable")
         }
     }
@@ -473,9 +473,8 @@ internal object SystemServerHook {
 internal inline fun guardCallback(action: () -> Unit) {
     try {
         action()
-    } catch (_: LinkageError) {
-        // Leave Android's result untouched on incompatible framework builds.
-    } catch (_: RuntimeException) {
-        // Malformed hook parameters must not escape into system_server.
+    } catch (error: Throwable) {
+        if (error is VirtualMachineError) throw error
+        // Incompatible ROM signatures or reflective errors must not escape into system_server.
     }
 }

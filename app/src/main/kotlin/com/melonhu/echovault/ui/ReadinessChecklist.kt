@@ -75,7 +75,10 @@ internal fun ReadinessChecklist(
     var message by remember { mutableStateOf("") }
     fun open(intent: Intent) {
         activity?.gate?.suppressNextStopLock()
-        runCatching { activity?.startActivity(intent) }.onFailure { message = "此设备未提供对应系统设置页" }
+        runCatching { activity?.startActivity(intent) }.onFailure {
+            activity?.gate?.clearSuppressedStopLock()
+            message = "此设备未提供对应系统设置页"
+        }
     }
     val items = state.readiness()
     val readyCount = items.count { it.ready == true }

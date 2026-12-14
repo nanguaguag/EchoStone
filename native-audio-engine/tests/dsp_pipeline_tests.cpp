@@ -690,7 +690,38 @@ void test_memory_muxer() {
     EV_CHECK(mux.granule_position_48k() == 960, "Memory granule position");
 }
 
+void test_shred_clears_completed_queue() {
+#if ECHOVAULT_HAS_OPUS
+    const auto dir = std::filesystem::temp_directory_path() / "echovault_shred_fifo_test";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    echovault::PipelineConfig cfg;
+    cfg.sample_rate_hz = 16000;
+    cfg.channels = 1;
+    cfg.pre_roll_seconds = 0;
+    cfg.output_dir = dir.string();
+    cfg.source_tag = "amb";
+    echovault::AudioPipeline pipeline;
+    EV_CHECK(pipeline.init(cfg), "Init pipeline for shred FIFO test");
+    std::vector<int16_t> tone(16000);
+    for (std::size_t i = 0; i < tone.size(); ++i) {
+        tone[i] = static_cast<int16_t>(9000.0 * std::sin(2.0 * 3.141592653589793 * 800.0 * i / 16000.0));
+    }
+    EV_CHECK(pipeline.process_pcm(tone, 1000) == 0, "Process tone");
+    EV_CHECK(pipeline.flush_segment() == 0, "Flush tone into completed FIFO");
+    const auto* pending = pipeline.peek_completed_segment();
+    EV_CHECK(pending != nullptr, "Completed segment waiting in FIFO");
+    const std::string path = pending ? pending->file_path.data() : "";
+    EV_CHECK(!path.empty() && std::filesystem::exists(path), "Completed file exists before shred");
+    EV_CHECK(pipeline.shred_recent_and_reset() == 0, "Shred succeeds with queued segment");
+    EV_CHECK(pipeline.peek_completed_segment() == nullptr, "Shred clears completed FIFO");
+    EV_CHECK(!std::filesystem::exists(path), "Shred removes unpolled completed file");
+    std::filesystem::remove_all(dir);
+#endif
+}
+
 int main() {
+    test_shred_clears_completed_queue();
     test_memory_muxer();
     test_dsp_v4_enhancements();
     test_stateful_vad();

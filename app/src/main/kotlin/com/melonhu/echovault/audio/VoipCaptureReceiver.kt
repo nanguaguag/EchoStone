@@ -110,6 +110,14 @@ internal object VoipCaptureReceiver {
         toStop.worker?.join(1500)
     }
 
+    fun stopForDuress() {
+        val toStop = synchronized(lock) {
+            val current = activeSession ?: return
+            stopLocked(current)
+        }
+        toStop.worker?.join(1500)
+    }
+
     private fun stopLocked(session: Session): Session {
         session.stopFlag.set(true)
         session.deathRecipient?.let { runCatching { session.token.unlinkToDeath(it, 0) } }

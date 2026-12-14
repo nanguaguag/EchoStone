@@ -19,6 +19,14 @@ public:
     void clear() noexcept;
     void shred() noexcept {
         for (volatile auto& value : bytes_) value = 0;
+        for (auto& packet : packets_) {
+            volatile std::size_t* s = &packet.start;
+            volatile std::size_t* l = &packet.size;
+            volatile uint32_t* d = &packet.duration_ms;
+            *s = 0;
+            *l = 0;
+            *d = 0;
+        }
         clear();
     }
     bool push(std::span<const uint8_t> packet, uint32_t duration_ms) noexcept;
