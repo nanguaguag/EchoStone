@@ -34,6 +34,8 @@ internal class GuardianControlService : Service() {
             putBoolean("native", Runtime.nativeLoaded.value)
             Runtime.littleCoresPinned.value?.let { putBoolean("pinned", it) }
             Runtime.bridgeApiVersion.value?.let { putInt("bridge", it) }
+            putBoolean("systemUiHook", Runtime.systemUiHookSeen.value)
+            putBoolean("voipHook", Runtime.voipHookSeen.value)
             with(Runtime.captureMetrics.value) {
                 putLongArray("metrics", longArrayOf(framesProcessed, framesGated, framesEncoded,
                     bytesEncoded, segmentsWritten))

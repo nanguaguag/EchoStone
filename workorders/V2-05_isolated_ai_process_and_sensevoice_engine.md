@@ -8,7 +8,7 @@
 
 ## 1. Objective
 
-Integrate `sherpa-onnx` (`SenseVoice-Small` Int8) inside a dedicated, memory-isolated `:ai` Android process (`android:process=":ai"`), backed by an external weight manager in `ce_files/models/` (keeping APK `< 20 MB` and ensuring OOM in AI inference never kills `EchoKeepAliveService`).
+Integrate `sherpa-onnx` (`SenseVoice-Small` Int8) inside a dedicated, memory-isolated `:ai` Android process (`android:process=":ai"`), backed by an external weight manager in `ce_files/models/` (keeping APK `< 30 MB` and ensuring OOM in AI inference never kills `EchoKeepAliveService`).
 
 ---
 
@@ -16,7 +16,7 @@ Integrate `sherpa-onnx` (`SenseVoice-Small` Int8) inside a dedicated, memory-iso
 
 1. **Verified `sherpa-onnx` Integration & 16KB Check (`gradle/libs.versions.toml`, `app/build.gradle.kts`)**:
    - Verify the exact official `sherpa-onnx` Android AAR/Maven coordinate (or prebuilt JNI `.so` + Java/Kotlin API) supporting `arm64-v8a` & `x86_64`.
-   - Verify `llvm-readelf -lW` reports `0x4000` (16KB) `LOAD` alignment on `libsherpa-onnx-jni.so` and `libonnxruntime.so`, and verify `app-debug.apk` remains `< 20 MB` (weights stay strictly external in `ce_files/models/`!).
+   - Verify `llvm-readelf -lW` reports `0x4000` (16KB) `LOAD` alignment on `libsherpa-onnx-jni.so` and `libonnxruntime.so`, and verify `app-debug.apk` remains `< 30 MB` (weights stay strictly external in `ce_files/models/`!).
 2. **External Model Manager (`core/ai/ModelManager.kt`)**:
    - Manage `SenseVoice-Small` Int8 (~220 MB) and `Silero VAD` weights in `ce_files/models/` (`StorageTierManager.requireCeAvailable()` enforced).
    - Support atomic `.part` download/local import with manifest SHA-256 checksum verification before activation and disk-space preflight checks.

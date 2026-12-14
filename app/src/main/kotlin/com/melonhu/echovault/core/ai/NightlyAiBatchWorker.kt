@@ -33,12 +33,16 @@ internal class NightlyAiBatchWorker(context: Context, params: WorkerParameters) 
             val engine = SenseVoiceAsrEngine(context, storage)
             SqlcipherSegmentStore(context, storage).use { store ->
                 if (models.installed(ModelManager.camp)) {
+                    val windowPrefs = context.getSharedPreferences("enroll_windows", 0)
                     for ((uuid, relative) in store.speakers.pending()) {
                         if (!allowed()) return@withContext Result.retry()
                         val file = File(storage.ceAudioRoot(), relative)
                         if (!file.isFile) continue
+                        val parts = windowPrefs.getString(uuid, null)?.split(':')
+                        val startMs = parts?.getOrNull(0)?.toLongOrNull() ?: 0L
+                        val endMs = parts?.getOrNull(1)?.toLongOrNull() ?: 0L
                         val sample = try {
-                            engine.enroll(file)
+                            engine.enroll(file, startMs, endMs)
                         } catch (cancel: CancellationException) {
                             throw cancel
                         } catch (_: Exception) {
@@ -47,8 +51,10 @@ internal class NightlyAiBatchWorker(context: Context, params: WorkerParameters) 
                         try {
                             if (!allowed()) return@withContext Result.retry()
                             store.speakers.complete(uuid, sample)
+                            windowPrefs.edit().remove(uuid).apply()
                         } catch (_: IllegalArgumentException) {
                             store.speakers.dropQueued(uuid)
+                            windowPrefs.edit().remove(uuid).apply()
                         } finally {
                             sample.fill(0f)
                         }

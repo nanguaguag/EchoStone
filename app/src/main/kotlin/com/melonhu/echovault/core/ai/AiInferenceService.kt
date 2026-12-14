@@ -346,15 +346,37 @@ internal class AiInferenceService : Service() {
                         return AudioHealthTagger(manager) { checkAllowed() }
                             .analyze(input, options.getBoolean("sleep"), options.getString("phrase").orEmpty())
                     }
+                    if (options.getBoolean("relabel")) {
+                        return SpeakerDiarization(manager, options).use { detector ->
+                            detector.relabelRanges(input, options.getString("ranges").orEmpty()) { checkAllowed() }
+                        }
+                    }
                     if (options.getBoolean("enroll")) {
-                        val sample = FloatArray(64000)
+                        val startMs = options.getLong("startMs", 0L).coerceAtLeast(0L)
+                        val endMs = options.getLong("endMs", 0L)
+                        val skipTarget = startMs * 16L
+                        val targetLen = if (endMs > startMs) {
+                            ((endMs - startMs) * 16L).coerceIn(16000L, 160_000L).toInt()
+                        } else {
+                            64000
+                        }
+                        val sample = FloatArray(targetLen)
+                        var skipped = 0L
                         var used = 0
                         var slice: FloatArray? = null
                         try {
                             OpusStream.decode(input) { pcm, count ->
-                                val n = minOf(count, sample.size - used)
-                                pcm.copyInto(sample, used, 0, n)
-                                used += n
+                                var offset = 0
+                                if (skipped < skipTarget) {
+                                    val skipNow = minOf(count.toLong(), skipTarget - skipped)
+                                    skipped += skipNow
+                                    offset += skipNow.toInt()
+                                }
+                                if (offset < count && used < sample.size) {
+                                    val n = minOf(count - offset, sample.size - used)
+                                    pcm.copyInto(sample, used, offset, offset + n)
+                                    used += n
+                                }
                             }
                             checkAllowed()
                             slice = sample.copyOf(used)

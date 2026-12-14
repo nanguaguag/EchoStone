@@ -13,6 +13,8 @@ class V3UiStateTest {
         assertFalse(state.filters.copy(hybrid = false).related)
         assertFalse(state.filters.copy(speaker = "甲", cell = "区域").related)
         assertFalse(state.filters.copy(inspirationOnly = true).related)
+        assertFalse(state.filters.copy(pinnedOnly = true).related)
+        assertTrue(state.filters.copy(pinnedOnly = true).pinnedOnly)
         assertNull(state.filters.cell)
 
         val record = SegmentRecord(

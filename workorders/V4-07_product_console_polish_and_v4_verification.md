@@ -25,7 +25,7 @@ Finalize EchoVault as a clean daily-driver product by separating engineering deb
    - Remove any remaining unused/hardcoded test strings and verify accessibility `contentDescription` labels.
 3. **V4 Verification Harness & Tests (`app/src/test/kotlin/com/melonhu/echovault/V4UiStateTest.kt`, `scripts/verify_v4_device.sh`, `docs/V4_DEVICE_VERIFICATION.md`)**:
    - Add `V4UiStateTest.kt` covering readiness-checklist state derivation, RAG + Sound Map filter composition, real-waveform fallback states, and zero main-thread blocking.
-   - Create `scripts/verify_v4_device.sh` & `docs/V4_DEVICE_VERIFICATION.md` auditing production Magisk ZIP (`com.melonhu.echovault`, `< 20 MB`, all `.so` `0x4000`, `dexdump` all hooks), host CTest, JVM tests, `lintDebug`, and on-device read-only verification.
+   - Create `scripts/verify_v4_device.sh` & `docs/V4_DEVICE_VERIFICATION.md` auditing production Magisk ZIP (`com.melonhu.echovault`, `< 30 MB`, all `.so` `0x4000`, `dexdump` all hooks), host CTest, JVM tests, `lintDebug`, and on-device read-only verification.
 
 ---
 

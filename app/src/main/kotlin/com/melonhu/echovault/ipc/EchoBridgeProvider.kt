@@ -117,9 +117,12 @@ class EchoBridgeProvider : ContentProvider() {
         }
         if (method == METHOD_QUERY_STEALTH_STATE) {
             val app = context ?: return null
-            if (!isAuthorizedSystemUid(uid) && !isAuthorizedSystemUiCaller(app, uid)) {
+            val isSystem = isAuthorizedSystemUid(uid)
+            val isSystemUi = !isSystem && isAuthorizedSystemUiCaller(app, uid)
+            if (!isSystem && !isSystemUi) {
                 return null
             }
+            if (isSystemUi) EchoRuntimeCoordinator.noteSystemUiHookSeen()
             return Bundle().apply {
                 putBoolean(EXTRA_STEALTH_ENABLED, RecordingStartPolicy.isStealthModeInDePrefs(app))
                 putBoolean(
@@ -134,6 +137,7 @@ class EchoBridgeProvider : ContentProvider() {
             val enabled = enabledVoipPackages(app)
             val targetPkg = arg?.takeIf { it.isNotBlank() } ?: callerPkgs.firstOrNull { it in enabled }
             if (targetPkg != null && allowsVoipCaller(method, uid, callerPkgs, enabled, targetPkg)) {
+                EchoRuntimeCoordinator.noteVoipHookSeen(targetPkg)
                 return Bundle().apply {
                     putBinder(EXTRA_BINDER, createVoipSinkBinder(uid, targetPkg))
                 }

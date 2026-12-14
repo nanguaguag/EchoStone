@@ -89,6 +89,8 @@ internal data class DiagnosticsUiState(
     val events: List<DiagnosticEvent> = emptyList(),
     val nativeMetrics: NativeCaptureMetrics = NativeCaptureMetrics(),
     val bridgeApiVersion: Int? = null,
+    val systemUiHookConnected: Boolean = false,
+    val voipHookConnected: Boolean = false,
     val vault: VaultSummary = VaultSummary(),
     val nativeCheckRunning: Boolean = false,
     val nativeCheckResult: String? = null,
@@ -121,7 +123,10 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
             preferHotword = snapshot.preferHotword,
             minimalNotification = snapshot.minimalNotification, stealthMode = snapshot.stealthMode,
             nativeLoaded = snapshot.loaded, littleCoresPinned = snapshot.pinned, nativeMetrics = snapshot.metrics,
-            bridgeApiVersion = snapshot.bridge, events = snapshot.events
+            bridgeApiVersion = snapshot.bridge,
+            systemUiHookConnected = snapshot.systemUiHook,
+            voipHookConnected = snapshot.voipHook,
+            events = snapshot.events
         )
     }
 

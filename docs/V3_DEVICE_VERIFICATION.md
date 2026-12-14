@@ -15,7 +15,7 @@ bash scripts/verify_v3_device.sh
 
 默认路径不调用 ADB。脚本检查 `gradle.properties` 中的 EchoDebug 身份，审计两份本地分包 APK，
 并验证 PC 端 `scripts/read_cold_archive.mjs --public` 派生向量。检查项包括包名、签名、三进程边界、
-非导出控制面和推理服务、零内置模型文件、每包严格小于 `20,000,000` 字节、16KB ZIP 对齐、
+非导出控制面和推理服务、零内置模型文件、每包严格小于 `30,000,000` 字节、16KB ZIP 对齐、
 全部 8 个 ELF `LOAD` 为 `0x4000`、以及 `dexdump` 同时保留 `SystemServerHook` 与 `VoipAudioHook` 的
 `beforeHookedMethod` / `afterHookedMethod` 回调。
 

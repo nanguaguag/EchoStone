@@ -15,7 +15,7 @@ Integrate `sqlite-vec` into EchoVault's SQLCipher search pipeline paired with a 
 ## 2. Deliverables
 
 1. **Verified `sqlite-vec` Native Integration & 16KB Audit (`native-audio-engine/`, `gradle/libs.versions.toml`)**:
-   - Integrate verified `sqlite-vec` static/JNI extension loaded cleanly alongside `libsqlcipher.so` (or statically linked into a dedicated native helper), verifying **`llvm-readelf -lW` `Align 0x4000`** on both `arm64-v8a` & `x86_64` and APK `< 20 MB` per ABI.
+   - Integrate verified `sqlite-vec` static/JNI extension loaded cleanly alongside `libsqlcipher.so` (or statically linked into a dedicated native helper), verifying **`llvm-readelf -lW` `Align 0x4000`** on both `arm64-v8a` & `x86_64` and APK `< 30 MB` per ABI.
 2. **External Embedding Model & `:ai` Vectorizer (`core/ai/ModelManager.kt`, `core/ai/TextEmbeddingEngine.kt`)**:
    - Pin quantized `bge-small-zh` ONNX model + tokenizer in `ModelManager.assets` (`ce_files/models/`).
    - Generate utterance embeddings in `:ai` during `NightlyAiBatchWorker` (and on-demand query embedding for search terms) under strict power gates for batch indexing.

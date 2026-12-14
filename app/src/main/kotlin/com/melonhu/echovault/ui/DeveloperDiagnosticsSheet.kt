@@ -4,30 +4,36 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import android.text.format.Formatter
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -53,26 +59,42 @@ private val segmentDate = DateTimeFormatter.ofPattern("MM 月 dd 日 HH:mm").wit
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun DeveloperDiagnosticsSheet(
+internal fun DeveloperDiagnosticsSubpage(
     state: DiagnosticsUiState,
     onRunNativeSmoke: () -> Unit,
     onRunRamFreeze: () -> Unit,
     onRequestPermissions: () -> Unit,
     onOpenUsageAccess: () -> Unit,
-    dismiss: () -> Unit
+    onBack: () -> Unit
 ) {
-    ModalBottomSheet(onDismissRequest = dismiss) {
+    BackHandler(onBack = onBack)
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            TopAppBar(
+                title = { Text(stringResource(R.string.developer_tools)) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
+                    }
+                }
+            )
+        }
+    ) { padding ->
         LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .navigationBarsPadding(),
             contentPadding = PaddingValues(
                 start = VaultDimens.ScreenHorizontal,
                 end = VaultDimens.ScreenHorizontal,
-                top = 4.dp,
+                top = 8.dp,
                 bottom = 28.dp
             ),
             verticalArrangement = Arrangement.spacedBy(VaultDimens.SectionGap)
         ) {
             item {
-                Text(stringResource(R.string.developer_tools), style = MaterialTheme.typography.headlineSmall)
                 Text(
                     "实时原生 DSP 帧遥测、存储统计、特权与 MIUI/HyperOS 保活诊断。",
                     style = MaterialTheme.typography.bodySmall,
@@ -265,7 +287,9 @@ private fun PrivilegeAudit(state: DiagnosticsUiState, requestPermissions: () -> 
         KeyValueRow("电池优化豁免", if (state.dozeExempt) "已豁免" else "受限（建议豁免）")
         KeyValueRow("后台限制", if (state.backgroundRestricted) "已受限" else "正常")
         KeyValueRow("守护历史退出", state.lastExitSummary)
-        KeyValueRow("LSPosed 系统钩子", state.bridgeApiVersion?.let { "API $it 已连接" } ?: "等待心跳")
+        KeyValueRow("LSPosed 系统框架", state.bridgeApiVersion?.let { "API $it 已连接" } ?: "等待心跳")
+        KeyValueRow("LSPosed 系统界面", if (state.systemUiHookConnected) "已连接" else "等待上报")
+        KeyValueRow("VoIP 钩子作用域", if (state.voipHookConnected || state.voipActive) "已连接" else "等待上报")
         InlineStatusBanner(
             message = "MIUI / HyperOS 建议在系统设置中开启「自启动」、关闭「省电策略」并在最近任务下拉锁定。",
             icon = Icons.Outlined.Info,

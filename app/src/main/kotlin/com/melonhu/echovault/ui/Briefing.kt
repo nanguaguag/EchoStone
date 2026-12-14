@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -122,10 +123,8 @@ internal fun Briefing(
     var refreshing by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<Pair<String, BadgeTone>?>(null) }
 
-    var showDigestSheet by remember { mutableStateOf(false) }
     var showConditionsSheet by remember { mutableStateOf(false) }
-    var showClassroomSheet by remember { mutableStateOf(false) }
-    var showHealthSubpage by remember { mutableStateOf(false) }
+    var briefingRoute by remember { mutableStateOf(BriefingRoute.HOME) }
 
     val scope = rememberCoroutineScope()
     val lines = remember(digest) { digest.lines().filter { it.isNotBlank() && !sourceLink.matches(it) } }
@@ -208,20 +207,11 @@ internal fun Briefing(
     }
     LaunchedEffect(Unit) { reload() }
 
-    // Secondary full screen: Acoustic Health & Communication Coaching Analytics
-    if (showHealthSubpage) {
-        BackHandler { showHealthSubpage = false }
-        HealthAndCoachingSubpage(
-            metrics = metrics,
-            history = history,
-            coachMetrics = coachMetrics,
-            onJump = { uuid, offset ->
-                showHealthSubpage = false
-                vm.jump(uuid, offset)
-            },
-            onBack = { showHealthSubpage = false }
-        )
-        return
+    if (briefingRoute != BriefingRoute.HOME) {
+        BackHandler {
+            if (briefingRoute == BriefingRoute.CLASSROOM) reload()
+            briefingRoute = BriefingRoute.HOME
+        }
     }
 
     fun toggleAction(item: ActionItem, checked: Boolean) {
@@ -244,95 +234,7 @@ internal fun Briefing(
         }
     }
 
-    // Modal: Full Daily Briefing + Export + All Action Items
-    if (showDigestSheet) {
-        ModalBottomSheet(onDismissRequest = { showDigestSheet = false }) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = VaultDimens.ScreenHorizontal)
-                    .padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("每日简报", style = MaterialTheme.typography.headlineSmall)
-                    StatusBadge(digestDay, tone = BadgeTone.Secondary)
-                }
-                for (line in lines) {
-                    Text(
-                        text = line.removePrefix("# "),
-                        style = if (line.startsWith("#")) MaterialTheme.typography.titleSmall
-                        else MaterialTheme.typography.bodyMedium
-                    )
-                }
-                if (actionItems.isNotEmpty()) {
-                    VaultDivider()
-                    Text("全部待办 (${actionItems.size})", style = MaterialTheme.typography.titleSmall.tabular())
-                    actionItems.forEach { item ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Checkbox(checked = item.completed, onCheckedChange = { toggleAction(item, it) })
-                            Text(
-                                text = item.description,
-                                style = MaterialTheme.typography.bodyMedium,
-                                textDecoration = if (item.completed) TextDecoration.LineThrough else TextDecoration.None,
-                                color = if (item.completed) MaterialTheme.colorScheme.onSurfaceVariant
-                                else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.weight(1f)
-                            )
-                            TextButton(
-                                onClick = {
-                                    showDigestSheet = false
-                                    vm.jump(item.segmentUuid, item.startOffsetMs)
-                                },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                            ) { Text("回听") }
-                        }
-                    }
-                }
-                VaultDivider()
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    FilledTonalButton(
-                        onClick = {
-                            gate?.suppressNextStopLock()
-                            exportMd.launch("digest-$digestDay.md")
-                        }
-                    ) {
-                        Icon(Icons.Outlined.Share, null, Modifier.size(16.dp))
-                        Text(" 导出 Markdown")
-                    }
-                    if (actionItems.isNotEmpty()) {
-                        OutlinedButton(
-                            onClick = {
-                                gate?.suppressNextStopLock()
-                                exportIcs.launch("todos-$digestDay.ics")
-                            }
-                        ) { Text("导出日历 (.ics)") }
-                    }
-                }
-                message?.let { (msg, tone) ->
-                    InlineStatusBanner(
-                        message = msg,
-                        icon = if (tone == BadgeTone.Success) Icons.Outlined.Check else Icons.Outlined.Info,
-                        tone = tone
-                    )
-                }
-            }
-        }
-    }
-
-    // Modal: Digest generation preconditions (? sheet)
+    // Compact modal: Digest generation preconditions (? sheet)
     if (showConditionsSheet) {
         ModalBottomSheet(onDismissRequest = { showConditionsSheet = false }) {
             Column(
@@ -367,25 +269,67 @@ internal fun Briefing(
         }
     }
 
-    // Modal: Immersive Classroom Live Workbench
-    if (showClassroomSheet) {
-        ModalBottomSheet(onDismissRequest = { showClassroomSheet = false; reload() }) {
+    AnimatedContent(
+        targetState = briefingRoute,
+        transitionSpec = { slideFadeSpec(forward = targetState != BriefingRoute.HOME) },
+        label = "洞察子页切换"
+    ) { activeRoute -> when (activeRoute) {
+        BriefingRoute.HEALTH -> HealthAndCoachingSubpage(
+            metrics = metrics,
+            history = history,
+            coachMetrics = coachMetrics,
+            onJump = { uuid, offset ->
+                briefingRoute = BriefingRoute.HOME
+                vm.jump(uuid, offset)
+            },
+            onBack = { briefingRoute = BriefingRoute.HOME }
+        )
+
+        BriefingRoute.DIGEST -> DigestDetailSubpage(
+            digestDay = digestDay,
+            lines = lines,
+            actionItems = actionItems,
+            message = message,
+            onToggleAction = ::toggleAction,
+            onJump = { uuid, offset ->
+                briefingRoute = BriefingRoute.HOME
+                vm.jump(uuid, offset)
+            },
+            onExportMd = {
+                gate?.suppressNextStopLock()
+                exportMd.launch("digest-$digestDay.md")
+            },
+            onExportIcs = {
+                gate?.suppressNextStopLock()
+                exportIcs.launch("todos-$digestDay.ics")
+            },
+            onBack = { briefingRoute = BriefingRoute.HOME }
+        )
+
+        BriefingRoute.CLASSROOM -> Column(Modifier.fillMaxSize()) {
+            TopAppBar(
+                title = { Text("课堂实时笔记") },
+                navigationIcon = {
+                    IconButton(onClick = {
+                        reload()
+                        briefingRoute = BriefingRoute.HOME
+                    }) {
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回洞察")
+                    }
+                }
+            )
             Column(
                 modifier = Modifier
-                    .fillMaxWidth()
+                    .fillMaxSize()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = VaultDimens.ScreenHorizontal)
-                    .padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .padding(top = 8.dp, bottom = VaultDimens.BottomNavClearance)
             ) {
-                Text("课堂实时笔记", style = MaterialTheme.typography.headlineSmall)
                 Classroom()
             }
         }
-    }
 
-    // Primary Tab 1: Calm 3-Block Insights Home
-    PullToRefreshBox(
+        BriefingRoute.HOME -> PullToRefreshBox(
         isRefreshing = refreshing,
         onRefresh = { reload() },
         modifier = Modifier.fillMaxSize()
@@ -428,7 +372,7 @@ internal fun Briefing(
                     action = {
                         if (digest.isNotEmpty()) {
                             TextButton(
-                                onClick = { showDigestSheet = true },
+                                onClick = { briefingRoute = BriefingRoute.DIGEST },
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                             ) { Text("展开全文") }
                         } else {
@@ -488,7 +432,7 @@ internal fun Briefing(
                         }
                         if (actionItems.size > 5) {
                             TextButton(
-                                onClick = { showDigestSheet = true },
+                                onClick = { briefingRoute = BriefingRoute.DIGEST },
                                 contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
                             ) { Text("查看全部 ${actionItems.size} 条待办 ›") }
                         }
@@ -505,7 +449,7 @@ internal fun Briefing(
                     icon = Icons.Outlined.GraphicEq,
                     action = {
                         FilledTonalButton(
-                            onClick = { showClassroomSheet = true },
+                            onClick = { briefingRoute = BriefingRoute.CLASSROOM },
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
                         ) { Text("开始记录") }
                     }
@@ -577,10 +521,104 @@ internal fun Briefing(
                         }
                     }
                     TextButton(
-                        onClick = { showHealthSubpage = true },
+                        onClick = { briefingRoute = BriefingRoute.HEALTH },
                         contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
                     ) { Text("查看 7/14 天完整图表与复盘 ›") }
                 }
+            }
+        }
+    }
+    }
+    }
+}
+
+private enum class BriefingRoute { HOME, DIGEST, CLASSROOM, HEALTH }
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun DigestDetailSubpage(
+    digestDay: String,
+    lines: List<String>,
+    actionItems: List<ActionItem>,
+    message: Pair<String, BadgeTone>?,
+    onToggleAction: (ActionItem, Boolean) -> Unit,
+    onJump: (String, Long) -> Unit,
+    onExportMd: () -> Unit,
+    onExportIcs: () -> Unit,
+    onBack: () -> Unit
+) {
+    Column(Modifier.fillMaxSize()) {
+        TopAppBar(
+            title = { Text("每日简报") },
+            navigationIcon = {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回洞察")
+                }
+            },
+            actions = {
+                StatusBadge(digestDay, tone = BadgeTone.Secondary)
+                Spacer(Modifier.size(12.dp))
+            }
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = VaultDimens.ScreenHorizontal)
+                .padding(top = 8.dp, bottom = VaultDimens.BottomNavClearance),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            for (line in lines) {
+                Text(
+                    text = line.removePrefix("# "),
+                    style = if (line.startsWith("#")) MaterialTheme.typography.titleSmall
+                    else MaterialTheme.typography.bodyMedium
+                )
+            }
+            if (actionItems.isNotEmpty()) {
+                VaultDivider()
+                Text("全部待办 (${actionItems.size})", style = MaterialTheme.typography.titleSmall.tabular())
+                actionItems.forEach { item ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Checkbox(checked = item.completed, onCheckedChange = { onToggleAction(item, it) })
+                        Text(
+                            text = item.description,
+                            style = MaterialTheme.typography.bodyMedium,
+                            textDecoration = if (item.completed) TextDecoration.LineThrough else TextDecoration.None,
+                            color = if (item.completed) MaterialTheme.colorScheme.onSurfaceVariant
+                            else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = { onJump(item.segmentUuid, item.startOffsetMs) },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                        ) { Text("回听") }
+                    }
+                }
+            }
+            VaultDivider()
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                FilledTonalButton(onClick = onExportMd) {
+                    Icon(Icons.Outlined.Share, null, Modifier.size(16.dp))
+                    Text(" 导出 Markdown")
+                }
+                if (actionItems.isNotEmpty()) {
+                    OutlinedButton(onClick = onExportIcs) { Text("导出日历 (.ics)") }
+                }
+            }
+            message?.let { (msg, tone) ->
+                InlineStatusBanner(
+                    message = msg,
+                    icon = if (tone == BadgeTone.Success) Icons.Outlined.Check else Icons.Outlined.Info,
+                    tone = tone
+                )
             }
         }
     }

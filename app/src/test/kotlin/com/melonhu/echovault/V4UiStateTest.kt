@@ -17,6 +17,10 @@ class V4UiStateTest {
         assertEquals(true, rows.single { it.target == SetupTarget.MODELS }.ready)
         assertNull(rows.single { it.target == SetupTarget.VAULT }.ready)
         assertFalse(state.copy(backgroundRestricted = true).readiness().last { it.target == SetupTarget.APP }.ready!!)
+
+        val fullScope = state.copy(systemUiHookConnected = true, voipHookConnected = true)
+        assertEquals(listOf(true, true), fullScope.readiness().filter { it.target == SetupTarget.SCOPE }.map { it.ready })
+        assertEquals(true, fullScope.readiness().single { it.target == SetupTarget.VAULT }.ready)
     }
 
     @Test fun mapRetainsQuestionAndFilters() {

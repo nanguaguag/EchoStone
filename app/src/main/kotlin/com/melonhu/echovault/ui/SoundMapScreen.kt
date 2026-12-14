@@ -55,7 +55,7 @@ internal fun SoundMapScreen(
     keys: List<String>,
     vm: TimelineViewModel,
     filters: SearchFilters,
-    onOpenCaptureSettings: () -> Unit = {}
+    onOpenSoundMapSettings: () -> Unit = {}
 ) {
     var show by remember { mutableStateOf(false) }
     AssistChip(
@@ -91,11 +91,11 @@ internal fun SoundMapScreen(
                 EmptyStateCard(
                     icon = Icons.Outlined.LocationOn,
                     title = "还没有地点足迹",
-                    subtitle = "在「设置 → 采集与场景」中开启声音地图并授权位置后，可按地点回溯录音。",
+                    subtitle = "点击下方按钮将直达「声音地图与位置授权」，开启开关并授权后即可按地点回溯录音。",
                     action = {
                         Button(onClick = {
                             show = false
-                            onOpenCaptureSettings()
+                            onOpenSoundMapSettings()
                         }) { Text("前往开启") }
                     }
                 )

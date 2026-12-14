@@ -41,6 +41,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -69,8 +70,12 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Star
+import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Whatshot
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -78,6 +83,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -92,6 +98,7 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -175,7 +182,7 @@ internal fun slideFadeSpec(forward: Boolean): ContentTransform {
             fadeIn(tween(180)),
         initialContentExit = slideOutHorizontally(tween(180, easing = FastOutSlowInEasing)) { -dir * it / 6 } +
             fadeOut(tween(130)),
-        sizeTransform = SizeTransform(clip = false)
+        sizeTransform = SizeTransform(clip = true)
     )
 }
 
@@ -269,6 +276,16 @@ internal fun guardianPillStatus(state: DiagnosticsUiState): String = when {
     else -> "录音未开启"
 }
 
+private sealed class MemoryOverlay(val depth: Int) {
+    data object Root : MemoryOverlay(0)
+    data object ExobrainRag : MemoryOverlay(1)
+    data class SettingsSub(val route: SettingsRoute) : MemoryOverlay(1)
+    data class SceneRules(val focusSoundMap: Boolean) : MemoryOverlay(2)
+    data object DeveloperDiagnostics : MemoryOverlay(2)
+    data class ConversationView(val row: SegmentRecord) : MemoryOverlay(3)
+    data class Evidence(val segmentId: Long) : MemoryOverlay(4)
+}
+
 @Composable
 internal fun MemoryScreen(
     vm: TimelineViewModel,
@@ -278,6 +295,11 @@ internal fun MemoryScreen(
     val state by vm.state.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var settingsRoute by rememberSaveable { mutableStateOf(SettingsRoute.ROOT) }
+    var sceneRulesFocus by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    var showDeveloper by rememberSaveable { mutableStateOf(false) }
+    var showRag by rememberSaveable { mutableStateOf(false) }
+    var evidenceSegmentId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var sceneTick by rememberSaveable { mutableIntStateOf(0) }
     var confirmShred by remember { mutableStateOf(false) }
     val row = state.selected
 
@@ -302,8 +324,14 @@ internal fun MemoryScreen(
         )
     }
 
-    if (row != null) {
-        BackHandler { vm.back() }
+    val overlay = when {
+        evidenceSegmentId != null && row != null -> MemoryOverlay.Evidence(row.id)
+        row != null -> MemoryOverlay.ConversationView(row)
+        showDeveloper -> MemoryOverlay.DeveloperDiagnostics
+        sceneRulesFocus != null -> MemoryOverlay.SceneRules(sceneRulesFocus == true)
+        tab == 2 && settingsRoute != SettingsRoute.ROOT -> MemoryOverlay.SettingsSub(settingsRoute)
+        showRag -> MemoryOverlay.ExobrainRag
+        else -> MemoryOverlay.Root
     }
 
     val navItems = listOf(
@@ -312,106 +340,173 @@ internal fun MemoryScreen(
         stringResource(R.string.settings) to Icons.Outlined.Settings
     )
     val navDividerColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-    val showNavBar = !(tab == 2 && settingsRoute != SettingsRoute.ROOT)
 
     AnimatedContent(
-        targetState = row,
-        transitionSpec = { slideFadeSpec(forward = targetState != null) },
-        contentKey = { it?.id },
-        label = "详情页切换"
-    ) { activeRow ->
-        if (activeRow != null) {
-            Conversation(state, activeRow, vm) { confirmShred = true }
-        } else BoxWithConstraints(Modifier.fillMaxSize()) {
-        val wide = maxWidth >= 600.dp
-        Scaffold(
-            containerColor = MaterialTheme.colorScheme.background,
-            bottomBar = {
-                if (!wide && showNavBar) {
-                    NavigationBar(
-                        modifier = Modifier.drawBehind {
-                            drawLine(
-                                color = navDividerColor,
-                                start = Offset(0f, 0f),
-                                end = Offset(size.width, 0f),
-                                strokeWidth = 1.dp.toPx()
-                            )
-                        },
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                        tonalElevation = 0.dp
-                    ) {
-                        navItems.forEachIndexed { i, item ->
-                            NavigationBarItem(
-                                selected = tab == i,
-                                onClick = {
-                                    if (i == 2 && tab == 2) settingsRoute = SettingsRoute.ROOT
-                                    tab = i
+        targetState = overlay,
+        transitionSpec = { slideFadeSpec(forward = targetState.depth >= initialState.depth) },
+        contentKey = { target ->
+            when (target) {
+                is MemoryOverlay.Evidence -> "evidence:${target.segmentId}"
+                is MemoryOverlay.ConversationView -> "conv:${target.row.id}"
+                is MemoryOverlay.SettingsSub -> "settings:${target.route.name}"
+                is MemoryOverlay.SceneRules -> "scene:${target.focusSoundMap}"
+                MemoryOverlay.DeveloperDiagnostics -> "dev"
+                MemoryOverlay.ExobrainRag -> "rag"
+                MemoryOverlay.Root -> "root"
+            }
+        },
+        label = "页面栈切换"
+    ) { active ->
+        when (active) {
+            is MemoryOverlay.Evidence -> EvidenceSubpage(
+                id = active.segmentId,
+                onBack = { evidenceSegmentId = null }
+            )
+
+            is MemoryOverlay.ConversationView -> {
+                val displayRow = if (state.selected?.id == active.row.id) state.selected!! else active.row
+                BackHandler {
+                    evidenceSegmentId = null
+                    vm.back()
+                }
+                Conversation(
+                    state = state,
+                    row = displayRow,
+                    vm = vm,
+                    onOpenEvidence = { evidenceSegmentId = displayRow.id },
+                    shred = { confirmShred = true }
+                )
+            }
+
+            MemoryOverlay.DeveloperDiagnostics -> DeveloperDiagnosticsSubpage(
+                state = diagnosticsState,
+                onRunNativeSmoke = actions.onRunNativeSmoke,
+                onRunRamFreeze = actions.onRunRamFreeze,
+                onRequestPermissions = actions.onRequestPermissions,
+                onOpenUsageAccess = actions.onOpenUsageAccess,
+                onBack = { showDeveloper = false }
+            )
+
+            is MemoryOverlay.SceneRules -> SceneRulesSubpage(
+                focusSoundMap = active.focusSoundMap,
+                stealthMode = diagnosticsState.stealthMode,
+                onSaved = {
+                    sceneTick++
+                    vm.refresh()
+                },
+                onBack = { sceneRulesFocus = null }
+            )
+
+            is MemoryOverlay.SettingsSub -> SettingsSubpage(
+                route = active.route,
+                onRouteChange = { settingsRoute = it },
+                diagnosticsState = diagnosticsState,
+                actions = actions,
+                timelineState = state,
+                timelineVm = vm,
+                onRequestShred = { confirmShred = true },
+                onOpenSceneRules = { sceneRulesFocus = false },
+                onOpenDeveloperDiagnostics = { showDeveloper = true }
+            )
+
+            MemoryOverlay.ExobrainRag -> ExobrainRagSubpage(
+                filters = state.filters,
+                vm = vm,
+                onBack = { showRag = false }
+            )
+
+            MemoryOverlay.Root -> BoxWithConstraints(Modifier.fillMaxSize()) {
+                val wide = maxWidth >= 600.dp
+                Scaffold(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    bottomBar = {
+                        if (!wide) {
+                            NavigationBar(
+                                modifier = Modifier.drawBehind {
+                                    drawLine(
+                                        color = navDividerColor,
+                                        start = Offset(0f, 0f),
+                                        end = Offset(size.width, 0f),
+                                        strokeWidth = 1.dp.toPx()
+                                    )
                                 },
-                                icon = { Icon(item.second, contentDescription = null) },
-                                label = { Text(item.first, maxLines = 1, softWrap = false) }
-                            )
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                tonalElevation = 0.dp
+                            ) {
+                                navItems.forEachIndexed { i, item ->
+                                    NavigationBarItem(
+                                        selected = tab == i,
+                                        onClick = {
+                                            if (i == 2 && tab == 2) settingsRoute = SettingsRoute.ROOT
+                                            tab = i
+                                        },
+                                        icon = { Icon(item.second, contentDescription = null) },
+                                        label = { Text(item.first, maxLines = 1, softWrap = false) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                ) { padding ->
+                    Row(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
+                        if (wide) {
+                            NavigationRail(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+                                Spacer(Modifier.height(12.dp))
+                                navItems.forEachIndexed { i, item ->
+                                    NavigationRailItem(
+                                        selected = tab == i,
+                                        onClick = {
+                                            if (i == 2 && tab == 2) settingsRoute = SettingsRoute.ROOT
+                                            tab = i
+                                        },
+                                        icon = { Icon(item.second, contentDescription = null) },
+                                        label = { Text(item.first, maxLines = 1, softWrap = false) }
+                                    )
+                                }
+                            }
+                            VerticalDivider(thickness = 1.dp, color = navDividerColor)
+                        }
+                        Box(Modifier.weight(1f).fillMaxHeight()) {
+                            AnimatedContent(
+                                targetState = tab,
+                                transitionSpec = { slideFadeSpec(forward = targetState >= initialState) },
+                                label = "主导航切换"
+                            ) { page ->
+                                when (page) {
+                                    0 -> EchoHome(
+                                        state = state,
+                                        vm = vm,
+                                        diagnostics = diagnosticsState,
+                                        actions = actions,
+                                        onRequestShred = { confirmShred = true },
+                                        onOpenRag = { showRag = true },
+                                        onOpenSoundMapSettings = { sceneRulesFocus = true },
+                                        onOpenCaptureSettings = {
+                                            settingsRoute = SettingsRoute.CAPTURE
+                                            tab = 2
+                                        }
+                                    )
+                                    1 -> Briefing(
+                                        vm = vm,
+                                        onOpenModels = {
+                                            settingsRoute = SettingsRoute.AI_SYNC
+                                            tab = 2
+                                        }
+                                    )
+                                    else -> SettingsRootScreen(
+                                        sceneTick = sceneTick,
+                                        diagnosticsState = diagnosticsState,
+                                        actions = actions,
+                                        timelineState = state,
+                                        timelineVm = vm,
+                                        onNavigate = { settingsRoute = it }
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
-        ) { padding ->
-            Row(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
-                if (wide) {
-                    NavigationRail(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
-                        Spacer(Modifier.height(12.dp))
-                        navItems.forEachIndexed { i, item ->
-                            NavigationRailItem(
-                                selected = tab == i,
-                                onClick = {
-                                    if (i == 2 && tab == 2) settingsRoute = SettingsRoute.ROOT
-                                    tab = i
-                                },
-                                icon = { Icon(item.second, contentDescription = null) },
-                                label = { Text(item.first, maxLines = 1, softWrap = false) }
-                            )
-                        }
-                    }
-                    VerticalDivider(thickness = 1.dp, color = navDividerColor)
-                }
-                Box(Modifier.weight(1f).fillMaxHeight()) {
-                    AnimatedContent(
-                        targetState = tab,
-                        transitionSpec = { slideFadeSpec(forward = targetState >= initialState) },
-                        label = "主导航切换"
-                    ) { page ->
-                        when (page) {
-                            0 -> EchoHome(
-                                state = state,
-                                vm = vm,
-                                diagnostics = diagnosticsState,
-                                actions = actions,
-                                onRequestShred = { confirmShred = true },
-                                onOpenCaptureSettings = {
-                                    settingsRoute = SettingsRoute.CAPTURE
-                                    tab = 2
-                                }
-                            )
-                            1 -> Briefing(
-                                vm = vm,
-                                onOpenModels = {
-                                    settingsRoute = SettingsRoute.AI_SYNC
-                                    tab = 2
-                                }
-                            )
-                            else -> SettingsHub(
-                                route = settingsRoute,
-                                onRouteChange = { settingsRoute = it },
-                                diagnosticsState = diagnosticsState,
-                                actions = actions,
-                                timelineState = state,
-                                timelineVm = vm,
-                                onRequestShred = { confirmShred = true }
-                            )
-                        }
-                    }
-                }
-            }
-        }
         }
     }
 }
@@ -424,6 +519,8 @@ private fun EchoHome(
     diagnostics: DiagnosticsUiState,
     actions: GuardianActions,
     onRequestShred: () -> Unit,
+    onOpenRag: () -> Unit,
+    onOpenSoundMapSettings: () -> Unit,
     onOpenCaptureSettings: () -> Unit
 ) {
     val f = state.filters
@@ -433,7 +530,7 @@ private fun EchoHome(
     LaunchedEffect(Unit) { vm.refresh() }
 
     val activeFilterCount = listOfNotNull(f.source, f.emotion, f.speaker, f.anchor, f.cell).size +
-        (if (f.inspirationOnly) 1 else 0) + (if (!f.hybrid) 1 else 0)
+        (if (f.inspirationOnly) 1 else 0) + (if (f.pinnedOnly) 1 else 0) + (if (!f.hybrid) 1 else 0)
 
     if (showFilterSheet) {
         TimelineFilterSheet(
@@ -556,8 +653,8 @@ private fun EchoHome(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            ExobrainRagSheet(f, vm)
-            SoundMapScreen(state.cells, vm, f, onOpenCaptureSettings = onOpenCaptureSettings)
+            ExobrainRagChip(onClick = onOpenRag)
+            SoundMapScreen(state.cells, vm, f, onOpenSoundMapSettings = onOpenSoundMapSettings)
             Spacer(Modifier.weight(1f))
             if (f.cell != null) {
                 InputChip(
@@ -877,6 +974,18 @@ private fun TimelineFilterSheet(
             Text("快捷标记与检索", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 FilterChip(
+                    selected = filters.pinnedOnly,
+                    onClick = { onUpdate(filters.copy(pinnedOnly = !filters.pinnedOnly)) },
+                    label = { Text("仅看收藏") },
+                    leadingIcon = {
+                        Icon(
+                            if (filters.pinnedOnly) Icons.Rounded.Star else Icons.Outlined.StarBorder,
+                            null,
+                            Modifier.size(16.dp)
+                        )
+                    }
+                )
+                FilterChip(
                     selected = filters.inspirationOnly,
                     onClick = { onUpdate(filters.copy(inspirationOnly = !filters.inspirationOnly)) },
                     label = { Text("仅看灵感") },
@@ -995,7 +1104,13 @@ private fun WaveformBar(
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-private fun Conversation(state: TimelineState, row: SegmentRecord, vm: TimelineViewModel, shred: () -> Unit) {
+private fun Conversation(
+    state: TimelineState,
+    row: SegmentRecord,
+    vm: TimelineViewModel,
+    onOpenEvidence: () -> Unit,
+    shred: () -> Unit
+) {
     var dragging by remember { mutableStateOf<Float?>(null) }
     val position = dragging?.toLong() ?: state.positionMs
     val isPinned = row.flags and SegmentRecord.FLAG_PINNED != 0
@@ -1006,23 +1121,24 @@ private fun Conversation(state: TimelineState, row: SegmentRecord, vm: TimelineV
 
     var showMenu by remember { mutableStateOf(false) }
     var showEnroll by remember(row.id) { mutableStateOf(false) }
-    var showEvidence by remember(row.id) { mutableStateOf(false) }
     var metaExpanded by remember(row.id) { mutableStateOf(false) }
-
-    if (showEvidence) {
-        EvidenceSheet(id = row.id, onDismiss = { showEvidence = false })
-    }
 
     if (showEnroll) {
         var name by remember { mutableStateOf("") }
         var self by remember { mutableStateOf(false) }
+        var selectedWindow by remember(row.id) { mutableStateOf(0L to 4000L) }
         AlertDialog(
             onDismissRequest = { showEnroll = false },
             title = { Text("登记授权声纹") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     Text(
-                        "请确认已获本人同意，且片段前 4 秒仅有该人清晰发言。夜间自动提取并合并同名声纹。",
+                        "请确认已获本人同意，并选择仅含该人清晰发言的片段（至少 1 秒）。模型与电量满足条件时会立即提取并更新本片段说话人。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1034,14 +1150,72 @@ private fun Conversation(state: TimelineState, row: SegmentRecord, vm: TimelineV
                         shape = MaterialTheme.shapes.medium,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (state.turns.isNotEmpty()) {
+                        Text(
+                            "选择参考人声时段",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        val options = buildList {
+                            add(Triple("片段前 4 秒 (00:00–00:04)", 0L, 4000L))
+                            state.turns.filter { it.endMs - it.startMs >= 1000L }.take(12).forEach { t ->
+                                val spk = t.speaker?.takeIf { it.isNotBlank() } ?: "未识别"
+                                val preview = t.text.take(22)
+                                add(Triple("${time(t.startMs)}–${time(t.endMs)} · $spk · $preview", t.startMs, t.endMs))
+                            }
+                        }
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 180.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            options.forEach { (label, sMs, eMs) ->
+                                val win = sMs to eMs
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { selectedWindow = win }
+                                        .padding(vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    RadioButton(
+                                        selected = selectedWindow == win,
+                                        onClick = { selectedWindow = win }
+                                    )
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.bodySmall.tabular(),
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { self = !self },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Checkbox(self, { self = it })
-                        Text("这是我的声音（聊天气泡靠右）", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "这是我的声音（勾选显示「本人 · 称呼」并靠右；不勾选显示「已授权 · 称呼」，保持靠左）",
+                            style = MaterialTheme.typography.bodySmall
+                        )
                     }
                 }
             },
             confirmButton = {
-                Button({ vm.enroll(name, self); showEnroll = false }, enabled = name.isNotBlank()) {
+                Button(
+                    onClick = {
+                        vm.enroll(name, self, selectedWindow.first, selectedWindow.second)
+                        showEnroll = false
+                    },
+                    enabled = name.isNotBlank()
+                ) {
                     Text("已获授权，登记")
                 }
             },
@@ -1071,7 +1245,7 @@ private fun Conversation(state: TimelineState, row: SegmentRecord, vm: TimelineV
                 actions = {
                     IconButton(onClick = vm::pin) {
                         Icon(
-                            imageVector = Icons.Outlined.Star,
+                            imageVector = if (isPinned) Icons.Rounded.Star else Icons.Outlined.StarBorder,
                             contentDescription = if (isPinned) "取消收藏" else "收藏",
                             tint = if (isPinned) MaterialTheme.colorScheme.primary
                             else MaterialTheme.colorScheme.onSurfaceVariant
@@ -1088,9 +1262,14 @@ private fun Conversation(state: TimelineState, row: SegmentRecord, vm: TimelineV
                                 onClick = { showMenu = false; showEnroll = true }
                             )
                             DropdownMenuItem(
+                                text = { Text("用最新声纹重新识别说话人") },
+                                enabled = state.turns.isNotEmpty(),
+                                onClick = { showMenu = false; vm.relabelCurrentSegment() }
+                            )
+                            DropdownMenuItem(
                                 text = { Text(if (isPinned) "时间戳存证" else "时间戳存证（需先收藏）") },
                                 enabled = isPinned,
-                                onClick = { showMenu = false; showEvidence = true }
+                                onClick = { showMenu = false; onOpenEvidence() }
                             )
                             DropdownMenuItem(
                                 text = { Text("抹除近 15 分钟", color = MaterialTheme.colorScheme.error) },
@@ -1150,11 +1329,15 @@ private fun Conversation(state: TimelineState, row: SegmentRecord, vm: TimelineV
                             style = MaterialTheme.typography.labelLarge.tabular(),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Button(
+                        FilledIconButton(
                             onClick = { if (state.playing) vm.pause() else vm.seekTo(position) },
-                            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 10.dp)
+                            modifier = Modifier.size(52.dp)
                         ) {
-                            Text(if (state.playing) "暂停" else "播放")
+                            Icon(
+                                imageVector = if (state.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = if (state.playing) "暂停" else "播放",
+                                modifier = Modifier.size(28.dp)
+                            )
                         }
                         Text(
                             text = time(row.durationMs),

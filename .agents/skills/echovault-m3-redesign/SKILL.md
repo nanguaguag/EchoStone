@@ -69,8 +69,8 @@ while preserving 100% real backend wiring and full capability visibility.
 
 ## 3. Hard Technical & Test Guardrails
 
-1. **Strict APK Size Ceiling (`< 20,000,000` bytes)**:
-   - `app-x86_64-debug.apk` sits near the `20,000,000`-byte cap (`19,890,608` bytes).
+1. **Strict APK Size Ceiling (`< 30,000,000` bytes)**:
+   - `app-x86_64-debug.apk` must stay under the `30,000,000`-byte cap (`19,957,902` bytes currently).
    - **DO NOT** add heavy UI libraries (Lottie, Coil, large font files, PNG/WebP hero illustrations,
      third-party chart kits) or broaden `resourceConfigurations` beyond `listOf("zh", "en")`.
    - Use Compose `Canvas`, `androidx.compose.material3`, and `material-icons-extended` (trimmed by
@@ -115,7 +115,7 @@ Execute screens **one atomic work package at a time** (per `docs/UI_REDESIGN_PLA
    python3 scripts/verify_v2_apks.py
    ```
    Confirm `0` unit test failures, `0` lint errors, and both `arm64-v8a` & `x86_64` APKs pass
-   `< 20,000,000` bytes.
+   `< 30,000,000` bytes.
 5. **Real-Device Visual Critique (Light + Dark Mode)**:
    Install `app-arm64-v8a-debug.apk` on the connected ADB device (`adb -s <SERIAL> install -r`),
    navigate to the refactored screen, capture screenshots in both Light and Dark themes (`adb

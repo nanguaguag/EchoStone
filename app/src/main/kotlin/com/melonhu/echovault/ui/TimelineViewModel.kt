@@ -28,7 +28,7 @@ import java.io.File
 internal data class SearchFilters(
     val term: String = "", val source: String? = null, val emotion: String? = null, val anchor: String? = null,
     val speaker: String? = null, val cell: String? = null, val hybrid: Boolean = true,
-    val inspirationOnly: Boolean = false
+    val inspirationOnly: Boolean = false, val pinnedOnly: Boolean = false
 ) {
     fun atPlace(key: String?) = copy(cell = key)
     val related get() = term.isNotBlank() && hybrid && this == SearchFilters(term = term)
@@ -112,7 +112,8 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
             val start = VerificationMetrics.now()
             val term = filter.term.trim()
             val lexical = store.timeline(
-                term, filter.source, filter.emotion, filter.anchor, filter.speaker, filter.cell, filter.inspirationOnly
+                term, filter.source, filter.emotion, filter.anchor, filter.speaker, filter.cell,
+                filter.inspirationOnly, pinnedOnly = filter.pinnedOnly
             )
             val results = if (filter.related) {
                 val models = ModelManager(storage)
@@ -338,14 +339,118 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
         }
     }
 
-    fun enroll(label: String, self: Boolean) {
+    fun enroll(label: String, self: Boolean, startMs: Long = 0L, endMs: Long = 0L) {
+        val row = state.value.selected ?: return
+        val clean = label.trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                require(row.flags and SegmentRecord.FLAG_PINNED != 0 && row.durationMs >= 1000)
+                val models = ModelManager(storage)
+                val file = File(storage.ceAudioRoot(), row.relativePath)
+                val canRunNow = models.installed(ModelManager.camp) &&
+                    file.isFile && file.name.endsWith(".opus.enc") &&
+                    AiBatchPolicy.foregroundAsrEligible(app)
+                if (!canRunNow) {
+                    store.speakers.queue(row.segmentUuid, clean, self)
+                    val windowPrefs = app.getSharedPreferences("enroll_windows", 0)
+                    if (endMs > startMs) {
+                        windowPrefs.edit().putString(row.segmentUuid, "$startMs:$endMs").apply()
+                    } else {
+                        windowPrefs.edit().remove(row.segmentUuid).apply()
+                    }
+                    mutable.update {
+                        it.copy(
+                            status = if (!models.installed(ModelManager.camp)) {
+                                "已加入队列：请先下载 CAM++ 声纹模型后自动提取"
+                            } else {
+                                "当前电量或温度受限，已加入充电声纹登记队列"
+                            }
+                        )
+                    }
+                    return@launch
+                }
+                mutable.update { it.copy(status = "正在提取声纹…") }
+                val engine = SenseVoiceAsrEngine(app, storage)
+                val sample = engine.enroll(
+                    file = file,
+                    startMs = startMs,
+                    endMs = endMs,
+                    foreground = true,
+                    requestId = foregroundAsrSeq.incrementAndGet()
+                )
+                try {
+                    store.speakers.enroll(clean, self, sample)
+                    store.speakers.dropQueued(row.segmentUuid)
+                    app.getSharedPreferences("enroll_windows", 0).edit().remove(row.segmentUuid).apply()
+                } finally {
+                    sample.fill(0f)
+                }
+                val hasTurns = store.transcripts.utterancesForSegment(row.segmentUuid).isNotEmpty()
+                if (hasTurns) {
+                    val relabeled = engine.relabelSegment(
+                        uuid = row.segmentUuid,
+                        foreground = true,
+                        requestId = foregroundAsrSeq.incrementAndGet()
+                    )
+                    relabeled.onSuccess { updatedTurns ->
+                        mutable.update {
+                            if (it.selected?.segmentUuid == row.segmentUuid) {
+                                it.copy(
+                                    turns = updatedTurns,
+                                    status = if (self) "已登记「本人 · $clean」，已更新本片段说话人"
+                                    else "已登记「已授权 · $clean」，已更新本片段说话人（他人气泡保持靠左）"
+                                )
+                            } else it
+                        }
+                        load(state.value.filters)
+                        return@launch
+                    }
+                }
+                mutable.update {
+                    it.copy(
+                        status = if (self) "已登记「本人 · $clean」，新转写将自动识别"
+                        else "已登记「已授权 · $clean」，新转写将自动识别（他人气泡靠左）"
+                    )
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: IllegalArgumentException) {
+                mutable.update { it.copy(status = "无法登记：片段未收藏、同名身份冲突或已达上限") }
+            } catch (_: Exception) {
+                mutable.update { it.copy(status = "提取声纹失败：请确认所选时段含清晰人声（至少 1 秒）") }
+            }
+        }
+    }
+
+    fun relabelCurrentSegment() {
         val row = state.value.selected ?: return
         viewModelScope.launch(Dispatchers.IO) {
-            val success = runCatching {
-                require(row.flags and SegmentRecord.FLAG_PINNED != 0 && row.durationMs >= 1000)
-                store.speakers.queue(row.segmentUuid, label.trim(), self)
-            }.isSuccess
-            mutable.update { it.copy(status = if (success) "已加入夜间声纹登记队列" else "无法登记此片段") }
+            val models = ModelManager(storage)
+            if (!models.installed(ModelManager.camp)) {
+                mutable.update { it.copy(status = "请先在「AI 模型与同步」安装 CAM++ 声纹模型") }
+                return@launch
+            }
+            if (!AiBatchPolicy.foregroundAsrEligible(app)) {
+                mutable.update { it.copy(status = "当前电量或温度受限，请稍后重试") }
+                return@launch
+            }
+            mutable.update { it.copy(status = "正在用最新声纹重新识别说话人…") }
+            val result = SenseVoiceAsrEngine(app, storage).relabelSegment(
+                uuid = row.segmentUuid,
+                foreground = true,
+                requestId = foregroundAsrSeq.incrementAndGet()
+            )
+            result.onSuccess { updatedTurns ->
+                mutable.update {
+                    if (it.selected?.segmentUuid == row.segmentUuid) {
+                        it.copy(turns = updatedTurns, status = "已更新本片段说话人识别")
+                    } else it
+                }
+                load(state.value.filters)
+            }.onFailure {
+                mutable.update { it.copy(status = "重新识别失败，请检查模型与本地音频文件") }
+            }
         }
     }
 

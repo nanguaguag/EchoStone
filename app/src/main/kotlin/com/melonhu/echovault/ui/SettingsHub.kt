@@ -3,19 +3,21 @@ package com.melonhu.echovault.ui
 import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -30,17 +32,18 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -64,7 +67,6 @@ import com.melonhu.echovault.core.sync.ColdConfig
 import com.melonhu.echovault.storage.ActionItem
 import com.melonhu.echovault.storage.SqlcipherSegmentStore
 import com.melonhu.echovault.storage.StorageTierManager
-import com.melonhu.echovault.ui.components.BadgeTone
 import com.melonhu.echovault.ui.components.SettingSwitchRow
 import com.melonhu.echovault.ui.components.TonalSectionCard
 import com.melonhu.echovault.ui.components.VaultDivider
@@ -99,110 +101,121 @@ private data class SettingsRootSummary(
     val obsidianBound: Boolean = false
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun SettingsHub(
+internal fun SettingsRootScreen(
+    sceneTick: Int,
+    diagnosticsState: DiagnosticsUiState,
+    actions: GuardianActions,
+    timelineState: TimelineState,
+    timelineVm: TimelineViewModel,
+    onNavigate: (SettingsRoute) -> Unit
+) {
+    val context = LocalContext.current.applicationContext
+    val gate = (LocalActivity.current as? MainActivity)?.gate
+    var summary by remember { mutableStateOf(SettingsRootSummary()) }
+
+    LaunchedEffect(sceneTick) {
+        actions.onRefresh()
+        timelineVm.models()
+        summary = loadSettingsRootSummary(context)
+    }
+
+    SettingsRootDirectory(
+        diagnosticsState = diagnosticsState,
+        timelineState = timelineState,
+        appLockEnabled = gate?.enabled == true,
+        summary = summary,
+        onNavigate = onNavigate
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+internal fun SettingsSubpage(
     route: SettingsRoute,
     onRouteChange: (SettingsRoute) -> Unit,
     diagnosticsState: DiagnosticsUiState,
     actions: GuardianActions,
     timelineState: TimelineState,
     timelineVm: TimelineViewModel,
-    onRequestShred: () -> Unit
+    onRequestShred: () -> Unit,
+    onOpenSceneRules: () -> Unit,
+    onOpenDeveloperDiagnostics: () -> Unit
 ) {
     val context = LocalContext.current.applicationContext
     val gate = (LocalActivity.current as? MainActivity)?.gate
-    var summary by remember { mutableStateOf(SettingsRootSummary()) }
-    var sceneTick by remember { mutableIntStateOf(0) }
-    var showSceneSheet by remember { mutableStateOf(false) }
+    val onBack = { onRouteChange(SettingsRoute.ROOT) }
+    BackHandler(onBack = onBack)
 
-    if (route != SettingsRoute.ROOT) {
-        BackHandler { onRouteChange(SettingsRoute.ROOT) }
-    }
-
-    LaunchedEffect(route, sceneTick) {
-        if (route == SettingsRoute.ROOT) {
-            actions.onRefresh()
-            timelineVm.models()
-            summary = loadSettingsRootSummary(context)
-        }
-    }
-
-    if (showSceneSheet) {
-        SceneSettingsSheet(
-            stealthMode = diagnosticsState.stealthMode,
-            onSaved = { sceneTick++ },
-            onDismiss = { showSceneSheet = false }
-        )
-    }
-
-    AnimatedContent(
-        targetState = route,
-        transitionSpec = { slideFadeSpec(forward = targetState != SettingsRoute.ROOT) },
-        label = "设置子页切换"
-    ) { activeRoute -> when (activeRoute) {
-        SettingsRoute.ROOT -> SettingsRootDirectory(
-            diagnosticsState = diagnosticsState,
-            timelineState = timelineState,
-            appLockEnabled = gate?.enabled == true,
-            summary = summary,
-            onNavigate = onRouteChange
-        )
+    when (route) {
+        SettingsRoute.ROOT -> Unit
 
         SettingsRoute.CAPTURE -> {
             LaunchedEffect(Unit) { timelineVm.models() }
-            Column(Modifier.fillMaxSize()) {
-                TopAppBar(
-                    title = { Text(stringResource(R.string.console)) },
-                    navigationIcon = {
-                        IconButton(onClick = { onRouteChange(SettingsRoute.ROOT) }) {
-                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回设置")
+            Scaffold(
+                containerColor = MaterialTheme.colorScheme.background,
+                topBar = {
+                    TopAppBar(
+                        title = { Text(stringResource(R.string.console)) },
+                        navigationIcon = {
+                            IconButton(onClick = onBack) {
+                                Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回设置")
+                            }
                         }
-                    }
-                )
-                DebugConsoleScreen(
-                    state = diagnosticsState,
-                    onToggleGuardian = actions.onToggleGuardian,
-                    onToggleSpeakerAntiPollution = actions.onToggleSpeakerAntiPollution,
-                    onToggleMinimalNotification = actions.onToggleMinimalNotification,
-                    onPreferHotword = actions.onPreferHotword,
-                    onToggleStealthMode = actions.onToggleStealthMode,
-                    onRunNativeSmoke = actions.onRunNativeSmoke,
-                    onRunRamFreeze = actions.onRunRamFreeze,
-                    onRequestPermissions = actions.onRequestPermissions,
-                    onOpenUsageAccess = actions.onOpenUsageAccess,
-                    navigate = { target ->
-                        when (target) {
-                            2 -> onRouteChange(SettingsRoute.SECURITY)
-                            3 -> onRouteChange(SettingsRoute.AI_SYNC)
-                            else -> onRouteChange(SettingsRoute.SYSTEM)
-                        }
-                    },
-                    onReview = actions.onOpenSos,
-                    onDashcam = actions.onDashcam,
-                    onFreeze = actions.onFreeze,
-                    onShred = onRequestShred,
-                    onRefresh = actions.onRefresh,
-                    onOpenSceneRules = { showSceneSheet = true },
-                    sileroInstalled = timelineState.models[ModelManager.silero.name] == true
-                )
+                    )
+                }
+            ) { padding ->
+                Box(Modifier.fillMaxSize().padding(padding).navigationBarsPadding()) {
+                    DebugConsoleScreen(
+                        state = diagnosticsState,
+                        onToggleGuardian = actions.onToggleGuardian,
+                        onToggleSpeakerAntiPollution = actions.onToggleSpeakerAntiPollution,
+                        onToggleMinimalNotification = actions.onToggleMinimalNotification,
+                        onPreferHotword = actions.onPreferHotword,
+                        onToggleStealthMode = actions.onToggleStealthMode,
+                        onRunNativeSmoke = actions.onRunNativeSmoke,
+                        onRunRamFreeze = actions.onRunRamFreeze,
+                        onRequestPermissions = actions.onRequestPermissions,
+                        onOpenUsageAccess = actions.onOpenUsageAccess,
+                        navigate = { target ->
+                            when (target) {
+                                2 -> onRouteChange(SettingsRoute.SECURITY)
+                                3 -> onRouteChange(SettingsRoute.AI_SYNC)
+                                else -> onRouteChange(SettingsRoute.SYSTEM)
+                            }
+                        },
+                        onReview = actions.onOpenSos,
+                        onDashcam = actions.onDashcam,
+                        onFreeze = actions.onFreeze,
+                        onShred = onRequestShred,
+                        onRefresh = actions.onRefresh,
+                        onOpenSceneRules = onOpenSceneRules,
+                        sileroInstalled = timelineState.models[ModelManager.silero.name] == true
+                    )
+                }
             }
         }
 
         SettingsRoute.SECURITY -> {
-            Column(Modifier.fillMaxSize()) {
-                TopAppBar(
-                    title = { Text(stringResource(R.string.vault)) },
-                    navigationIcon = {
-                        IconButton(onClick = { onRouteChange(SettingsRoute.ROOT) }) {
-                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回设置")
+            Scaffold(
+                containerColor = MaterialTheme.colorScheme.background,
+                topBar = {
+                    TopAppBar(
+                        title = { Text(stringResource(R.string.vault)) },
+                        navigationIcon = {
+                            IconButton(onClick = onBack) {
+                                Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回设置")
+                            }
                         }
-                    }
-                )
-                VaultSettings(
-                    onOpenSos = actions.onOpenSos,
-                    sosEnabled = diagnosticsState.sosEnabled
-                )
+                    )
+                }
+            ) { padding ->
+                Box(Modifier.fillMaxSize().padding(padding).navigationBarsPadding()) {
+                    VaultSettings(
+                        onOpenSos = actions.onOpenSos,
+                        sosEnabled = diagnosticsState.sosEnabled
+                    )
+                }
             }
         }
 
@@ -218,123 +231,124 @@ internal fun SettingsHub(
                     }.getOrDefault(emptyList())
                 }
             }
-            Column(Modifier.fillMaxSize()) {
-                TopAppBar(
-                    title = { Text(stringResource(R.string.models)) },
-                    navigationIcon = {
-                        IconButton(onClick = { onRouteChange(SettingsRoute.ROOT) }) {
-                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回设置")
-                        }
-                    }
-                )
-                ModelsSection(
-                    state = timelineState,
-                    vm = timelineVm,
-                    header = {
-                        val policy = timelineState.transcriptionSettings
-                        TonalSectionCard(
-                            title = "转录与运行策略",
-                            subtitle = "本地离线转录支持按习惯配置，不再强制等到凌晨或连接 Wi-Fi。",
-                            icon = Icons.Outlined.Tune
-                        ) {
-                            SettingSwitchRow(
-                                title = "插电时自动转录",
-                                subtitle = "不限时段、不要求 Wi-Fi（冷归档上传仍保留 Wi-Fi 约束）",
-                                checked = policy.transcribeOnCharging,
-                                onCheckedChange = {
-                                    timelineVm.updateTranscriptionSettings(policy.copy(transcribeOnCharging = it))
-                                },
-                                switchContentDescription = "插电时自动转录"
-                            )
-                            VaultDivider()
-                            SettingSwitchRow(
-                                title = "插电时仅熄屏后运行",
-                                subtitle = "开启可避免边充电边使用手机时发热或卡顿",
-                                checked = policy.requireScreenOffWhenCharging,
-                                onCheckedChange = {
-                                    timelineVm.updateTranscriptionSettings(policy.copy(requireScreenOffWhenCharging = it))
-                                },
-                                enabled = policy.transcribeOnCharging,
-                                switchContentDescription = "插电时仅熄屏后运行"
-                            )
-                            VaultDivider()
-                            SettingSwitchRow(
-                                title = "打开 App 时自动转录",
-                                subtitle = "回到前台自动开始，首页可随时取消，切后台自动停止",
-                                checked = policy.autoTranscribeOnOpen,
-                                onCheckedChange = {
-                                    timelineVm.updateTranscriptionSettings(policy.copy(autoTranscribeOnOpen = it))
-                                },
-                                switchContentDescription = "打开 App 时自动转录"
-                            )
-                            if (policy.autoTranscribeOnOpen) {
-                                androidx.compose.foundation.layout.FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    TranscriptionPrefs.batteryPresets.forEach { pct ->
-                                        androidx.compose.material3.FilterChip(
-                                            selected = policy.minBatteryPercentOnOpen == pct,
-                                            onClick = {
-                                                timelineVm.updateTranscriptionSettings(
-                                                    policy.copy(minBatteryPercentOnOpen = pct)
-                                                )
-                                            },
-                                            label = { Text("≥$pct%") }
-                                        )
-                                    }
-                                }
-                                Text(
-                                    text = "未充电时电量高于所选阈值且温度正常才自动开始。",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+            Scaffold(
+                containerColor = MaterialTheme.colorScheme.background,
+                topBar = {
+                    TopAppBar(
+                        title = { Text(stringResource(R.string.models)) },
+                        navigationIcon = {
+                            IconButton(onClick = onBack) {
+                                Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回设置")
                             }
                         }
-                    },
-                    syncFooter = {
-                        BriefingSync(syncItems) { gate?.suppressNextStopLock() }
-                    }
-                )
+                    )
+                }
+            ) { padding ->
+                Box(Modifier.fillMaxSize().padding(padding).navigationBarsPadding()) {
+                    ModelsSection(
+                        state = timelineState,
+                        vm = timelineVm,
+                        header = {
+                            val policy = timelineState.transcriptionSettings
+                            TonalSectionCard(
+                                title = "转录与运行策略",
+                                subtitle = "本地离线转录支持按习惯配置，不再强制等到凌晨或连接 Wi-Fi。",
+                                icon = Icons.Outlined.Tune
+                            ) {
+                                SettingSwitchRow(
+                                    title = "插电时自动转录",
+                                    subtitle = "不限时段、不要求 Wi-Fi（冷归档上传仍保留 Wi-Fi 约束）",
+                                    checked = policy.transcribeOnCharging,
+                                    onCheckedChange = {
+                                        timelineVm.updateTranscriptionSettings(policy.copy(transcribeOnCharging = it))
+                                    },
+                                    switchContentDescription = "插电时自动转录"
+                                )
+                                VaultDivider()
+                                SettingSwitchRow(
+                                    title = "插电时仅熄屏后运行",
+                                    subtitle = "开启可避免边充电边使用手机时发热或卡顿",
+                                    checked = policy.requireScreenOffWhenCharging,
+                                    onCheckedChange = {
+                                        timelineVm.updateTranscriptionSettings(policy.copy(requireScreenOffWhenCharging = it))
+                                    },
+                                    enabled = policy.transcribeOnCharging,
+                                    switchContentDescription = "插电时仅熄屏后运行"
+                                )
+                                VaultDivider()
+                                SettingSwitchRow(
+                                    title = "打开 App 时自动转录",
+                                    subtitle = "回到前台自动开始，首页可随时取消，切后台自动停止",
+                                    checked = policy.autoTranscribeOnOpen,
+                                    onCheckedChange = {
+                                        timelineVm.updateTranscriptionSettings(policy.copy(autoTranscribeOnOpen = it))
+                                    },
+                                    switchContentDescription = "打开 App 时自动转录"
+                                )
+                                if (policy.autoTranscribeOnOpen) {
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        TranscriptionPrefs.batteryPresets.forEach { pct ->
+                                            FilterChip(
+                                                selected = policy.minBatteryPercentOnOpen == pct,
+                                                onClick = {
+                                                    timelineVm.updateTranscriptionSettings(
+                                                        policy.copy(minBatteryPercentOnOpen = pct)
+                                                    )
+                                                },
+                                                label = { Text("≥$pct%") }
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = "未充电时电量高于所选阈值且温度正常才自动开始。",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        },
+                        syncFooter = {
+                            BriefingSync(syncItems) { gate?.suppressNextStopLock() }
+                        }
+                    )
+                }
             }
         }
 
         SettingsRoute.SYSTEM -> {
-            var showDeveloper by remember { mutableStateOf(false) }
             var pruneStatus by remember { mutableStateOf<String?>(null) }
             var pruning by remember { mutableStateOf(false) }
             val sysScope = rememberCoroutineScope()
             LaunchedEffect(Unit) { actions.onRefresh() }
-            if (showDeveloper) {
-                DeveloperDiagnosticsSheet(
-                    state = diagnosticsState,
-                    onRunNativeSmoke = actions.onRunNativeSmoke,
-                    onRunRamFreeze = actions.onRunRamFreeze,
-                    onRequestPermissions = actions.onRequestPermissions,
-                    onOpenUsageAccess = actions.onOpenUsageAccess,
-                    dismiss = { showDeveloper = false }
-                )
-            }
-            Column(Modifier.fillMaxSize()) {
-                TopAppBar(
-                    title = { Text("系统与诊断") },
-                    navigationIcon = {
-                        IconButton(onClick = { onRouteChange(SettingsRoute.ROOT) }) {
-                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回设置")
+            Scaffold(
+                containerColor = MaterialTheme.colorScheme.background,
+                topBar = {
+                    TopAppBar(
+                        title = { Text("系统与诊断") },
+                        navigationIcon = {
+                            IconButton(onClick = onBack) {
+                                Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回设置")
+                            }
+                        },
+                        actions = {
+                            IconButton(onClick = actions.onRefresh) {
+                                Icon(Icons.Outlined.Refresh, contentDescription = "刷新就绪状态")
+                            }
                         }
-                    },
-                    actions = {
-                        IconButton(onClick = actions.onRefresh) {
-                            Icon(Icons.Outlined.Refresh, contentDescription = "刷新就绪状态")
-                        }
-                    }
-                )
+                    )
+                }
+            ) { padding ->
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()
+                        .padding(padding)
+                        .navigationBarsPadding()
                         .padding(horizontal = VaultDimens.ScreenHorizontal),
                     verticalArrangement = Arrangement.spacedBy(VaultDimens.SectionGap),
-                    contentPadding = PaddingValues(top = 8.dp, bottom = VaultDimens.BottomNavClearance)
+                    contentPadding = PaddingValues(top = 8.dp, bottom = 28.dp)
                 ) {
                     item {
                         ReadinessChecklist(
@@ -397,7 +411,7 @@ internal fun SettingsHub(
                                 )
                             }
                             OutlinedButton(
-                                onClick = { showDeveloper = true },
+                                onClick = onOpenDeveloperDiagnostics,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Icon(Icons.Outlined.Info, null, Modifier.size(18.dp))
@@ -409,7 +423,6 @@ internal fun SettingsHub(
                 }
             }
         }
-    }
     }
 }
 

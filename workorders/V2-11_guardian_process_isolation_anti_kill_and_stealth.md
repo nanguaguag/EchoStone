@@ -10,7 +10,7 @@
 
 Deliver **zero-touch, swipe-proof, system-level continuous capture** on rooted Chinese OEM ROMs (MIUI / HyperOS `SwipeUpClean` / `LockScreenClean` / `Greeze` / `SmartPower` / `Millet`, ColorOS `Hans`, OriginOS, OneUI):
 1. Isolate all background capture, Telecom `InCallService`, Direct Boot, and Xposed bridge components into a dedicated **`android:process=":guardian"`** process so swiping away or killing the UI task (`MainActivity`) **never interrupts capture or kills the listener**.
-2. Upgrade `magisk-module/` + `priv-app` boot-start + `packageMagiskModule` so the production `com.melonhu.echovault` Magisk ZIP builds cleanly (`< 20 MB` per ABI) and automatically starts `:guardian` on boot without manual UI interaction.
+2. Upgrade `magisk-module/` + `priv-app` boot-start + `packageMagiskModule` so the production `com.melonhu.echovault` Magisk ZIP builds cleanly (`< 30 MB` per ABI) and automatically starts `:guardian` on boot without manual UI interaction.
 3. Implement **P0 mandatory** LSPosed `system_server` + `com.android.systemui` hooks (`OomAdjuster`, `ProcessManagerService` `SwipeUpClean` / `LockScreenClean` / `Greeze` / `Millet` / `Hans` bypass, and optional self-only stealth mode hiding EchoVault's own status-bar notification / green mic dot while keeping third-party privacy indicators and SOS emergency calls/alarms 100% intact per `ADR-019`).
 
 ---
@@ -58,7 +58,7 @@ Currently `EchoRuntimeCoordinator`, `CaptureControls`, and `SosCoordinator` are 
      - Grant `appops set "$ev_package" RUN_IN_BACKGROUND allow` and `RUN_ANY_IN_BACKGROUND allow`;
      - If Guardian is armed in DE prefs (`/data/user_de/0/$ev_package/shared_prefs/echovault_de_boot_prefs.xml` contains `name="guardian_armed" value="true"`) and `:guardian` process is not running, invoke `am start-foreground-service -n "$ev_package/com.melonhu.echovault.service.EchoKeepAliveService"` (fallback `am startservice`) to guarantee immediate boot-time resurrection.
    - Update `packageMagiskModule` in `app/build.gradle.kts`:
-     - Support ABI-split debug APKs (`splits.abi` enabled) via configurable `-PechoMagiskAbi=arm64-v8a` (default `arm64-v8a`), packaging `app-$abi-debug.apk` as `system/priv-app/EchoVault/EchoVault.apk` and asserting packaged APK `< 20 MB` and `com.melonhu.echovault` production ID when building the Magisk ZIP (`-PechoInstallId=com.melonhu.echovault`).
+     - Support ABI-split debug APKs (`splits.abi` enabled) via configurable `-PechoMagiskAbi=arm64-v8a` (default `arm64-v8a`), packaging `app-$abi-debug.apk` as `system/priv-app/EchoVault/EchoVault.apk` and asserting packaged APK `< 30 MB` and `com.melonhu.echovault` production ID when building the Magisk ZIP (`-PechoInstallId=com.melonhu.echovault`).
 
 ### 3.3 P0 Domestic ROM Anti-Kill & Invisible Stealth Hooks (`:xposed-module`, `:app`)
 1. **Extend `ISystemBridge.aidl` & `EchoBridgeProvider.kt`**:
@@ -89,7 +89,7 @@ Currently `EchoRuntimeCoordinator`, `CaptureControls`, and `SosCoordinator` are 
    - Verify `sh -n magisk-module/*.sh`.
    - Verify `:xposed-module:dependencies --configuration debugRuntimeClasspath` remains strictly `kotlin-stdlib` + `annotations` only.
    - Verify `dexdump` retains `HookEntry`, `SystemServerHook`, `SystemUiPrivacyHook`, `IpcBridgeClient` under Debug R8.
-   - Verify `packageMagiskModule` with `-PechoInstallId=com.melonhu.echovault` builds a `< 20 MB` Magisk ZIP containing `system/priv-app/EchoVault/EchoVault.apk` (with `arm64-v8a` `0x4000` ELF alignment).
+   - Verify `packageMagiskModule` with `-PechoInstallId=com.melonhu.echovault` builds a `< 30 MB` Magisk ZIP containing `system/priv-app/EchoVault/EchoVault.apk` (with `arm64-v8a` `0x4000` ELF alignment).
 
 ---
 

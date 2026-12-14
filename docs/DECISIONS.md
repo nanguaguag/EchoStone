@@ -40,7 +40,7 @@
 ## ADR-006: Packaging Topology — Single APK (`:xposed-module` Library)
 * **Status**: `ACCEPTED` *(Confirmed at Checkpoint 1)*
 * **Context**: `:app` (`com.melonhu.echovault`) must reside in `/system/priv-app/` via Magisk; `:xposed-module` must be enabled in LSPosed Manager.
-* **Decision**: Keep `:xposed-module` as a decoupled Gradle Android Library module compiled into the **single `:app` APK** (`com.melonhu.echovault`), while ensuring AI models (V2/V3) are stored externally in `ce_files/models/` rather than APK `assets/` so `/system/priv-app` APK remains lightweight (`< 20 MB`).
+* **Decision**: Keep `:xposed-module` as a decoupled Gradle Android Library module compiled into the **single `:app` APK** (`com.melonhu.echovault`), while ensuring AI models (V2/V3) are stored externally in `ce_files/models/` rather than APK `assets/` so `/system/priv-app` APK remains lightweight (`< 30 MB`).
 * **Rationale**: Single install/update experience and zero cross-APK trust bootstrapping.
 
 ## ADR-007: Static `libopus` in CMake & Pure C++20 Host PC DSP Testing

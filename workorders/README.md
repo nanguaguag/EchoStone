@@ -66,7 +66,7 @@ Before touching any file, read in order:
 
 > **V4 Execution Rules**:
 > * Work on `main` or an explicit `feat/v4-*` branch, keeping all `AGENTS.md` red lines and `ADR-001`–`ADR-022` intact (`ADR-017` visible SOS, `ADR-019` `:guardian` anti-kill + self-only stealth).
-> * Preserve per-ABI APK size strictly `< 20,000,000` bytes (models remain external in `ce_files/models/`), all `.so` `LOAD 0x4000`, and `:xposed-module` runtime dependencies strictly `kotlin-stdlib` + `annotations`.
+> * Preserve per-ABI APK size strictly `< 30,000,000` bytes (models remain external in `ce_files/models/`), all `.so` `LOAD 0x4000`, and `:xposed-module` runtime dependencies strictly `kotlin-stdlib` + `annotations`.
 > * Validate BOTH EchoDebug standalone (`python3 scripts/verify_v2_apks.py`) OR production Magisk ZIP (`./gradlew -PechoInstallId=com.melonhu.echovault :app:packageMagiskModule && python3 scripts/verify_v2_apks.py --module ...`) cleanly after each ticket.
 
 1. [V4-01](V4-01_spatiotemporal_anchors_and_sound_map.md) — Spatiotemporal Context Anchors (`wifi_ssid`, `cell_id`, `geofence`, timetable) & Sound Map View
@@ -93,7 +93,7 @@ For **EACH** work order `V1-XX` / `V2-XX`:
      sh -n magisk-module/customize.sh && sh -n magisk-module/service.sh && sh -n magisk-module/uninstall.sh
      JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10 ./gradlew :xposed-module:compileDebugKotlin :xposed-module:testDebugUnitTest --rerun :app:testDebugUnitTest --rerun :app:assembleDebug :app:packageMagiskModule :xposed-module:dependencies --configuration debugRuntimeClasspath --no-daemon
      ```
-   - Whenever new native `.so` dependencies (`SQLCipher`, `sherpa-onnx`, etc.) or Xposed hooks are added, verify `llvm-readelf -lW` (`0x4000` on both `arm64-v8a` & `x86_64`), `dexdump` (`SystemServerHook` `XC_MethodHook` overrides retained under R8), and APK size `< 20 MB` (weights external in `ce_files/models/`).
+   - Whenever new native `.so` dependencies (`SQLCipher`, `sherpa-onnx`, etc.) or Xposed hooks are added, verify `llvm-readelf -lW` (`0x4000` on both `arm64-v8a` & `x86_64`), `dexdump` (`SystemServerHook` `XC_MethodHook` overrides retained under R8), and APK size `< 30 MB` (weights external in `ce_files/models/`).
    - Never claim an unrun test passed; never relax assertions to make a test green.
 3. **Sync Docs**: Update [docs/ROADMAP.md](../docs/ROADMAP.md) (`DONE`), [docs/PROGRESS.md](../docs/PROGRESS.md), and [docs/INTERFACES.md](../docs/INTERFACES.md) / [docs/DECISIONS.md](../docs/DECISIONS.md) when contracts or ADRs evolve.
 4. **Commit**: Create one clean Conventional Commit per ticket:

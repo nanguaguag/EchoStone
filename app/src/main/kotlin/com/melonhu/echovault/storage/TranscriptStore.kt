@@ -42,6 +42,28 @@ internal class TranscriptStore(private val connection: () -> SQLiteDatabase) {
         }
     }
 
+    fun updateSpeakers(uuid: String, updates: Map<Int, String>) {
+        if (updates.isEmpty()) return
+        val db = connection()
+        db.beginTransaction()
+        try {
+            db.compileStatement(
+                "UPDATE $TABLE SET speaker_label=? WHERE segment_uuid=? AND utterance_index=?"
+            ).use { stmt ->
+                for ((index, label) in updates) {
+                    stmt.clearBindings()
+                    stmt.bindString(1, label)
+                    stmt.bindString(2, uuid)
+                    stmt.bindLong(3, index.toLong())
+                    stmt.executeUpdateDelete()
+                }
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     fun deleteBySegmentUuids(uuids: Collection<String>) {
         val db = connection()
         db.beginTransaction()

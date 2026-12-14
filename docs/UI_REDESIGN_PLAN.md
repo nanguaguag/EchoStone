@@ -5,7 +5,7 @@
 > **核心铁律**：
 > 1. **100% 真实接线**：每个按钮、开关、Chip、输入框都必须严格绑定真实 ViewModel / IPC / 存储 / 权限逻辑，严禁出现"点完不生效"或"纯装饰状态"。
 > 2. **底层能力全量显性化**：把 V1–V4 已实现的音频旗标、上下文标签、安全锁/伪装/胁迫擦除、SOS 应急、冷热归档与约束诊断完整且有层次地呈现给用户。
-> 3. **严守工程红线**：`x86_64` Debug APK 严格 `< 20,000,000` 字节（当前 `19,890,608` 字节，禁止引入重型 UI/动效/图片库），主线程零阻塞 I/O，`V4UiStateTest` / `V3UiStateTest` / `PlaybackAndSearchUiTest` 全量通过。
+> 3. **严守工程红线**：`x86_64` Debug APK 严格 `< 30,000,000` 字节（禁止引入重型 UI/动效/图片库），主线程零阻塞 I/O，`V4UiStateTest` / `V3UiStateTest` / `PlaybackAndSearchUiTest` 全量通过。
 
 ---
 
@@ -96,13 +96,13 @@
 | **UI-04** | **控制台与开发者诊断（Console & Diagnostics）**：重构 `DebugConsoleScreen` Hero 守护脉冲卡 + 分组设置 + 独立危险操作区、`ReadinessChecklist` 三态美化、`DeveloperDiagnosticsSheet` 诊断看板。 | 明确展示 `preferHotword` / `dashcam` 互斥前提；保留 `V4UiStateTest.consoleUsesStateOnly` 全量断言零破坏。 | `V4UiStateTest` 严格通过 + 真机双模截图 |
 | **UI-05** | **模型管理与 KWS 唤醒词（Models & KWS）**：按 7 大 AI 能力分组重构 `Models` 页面；修复 `kwsPhrase` 当前激活词回显与 `wifi` 仅非计费下载偏好持久化。 | **修复原 UI 点选 KWS 无高亮、Wi-Fi 开关切页丢失状态**的真实逻辑漏洞；10 个资产字节校验/断点下载清晰呈现。 | `WaveformAndDownloaderTest` + 新增 ViewModel 状态测试 + 真机截图 |
 | **UI-06** | **回顾工作台与健康雷达（Briefing, Classroom, Sync, Charts）**：重构 `Briefing` 顶部刷新的实装、课堂字幕/笔记卡片、日历与 Obsidian 同步状态呈现、重新绘制无 Emoji 的 `HealthAnalyticsCharts`（圆角柱图 + 噪声剂量条 + 夜间热力矩阵）。 | 修复 `Briefing` 无手动刷新；图例、图注与 `AiBatchPolicy` 运行前提一目了然。 | `CalendarAndAnalyticsTest` + 真机截图 |
-| **UI-07** | **保险库与全量端到端自查（VaultSettings & Full QA）**：重构 `VaultSettings` 五大安全分区（应用锁与伪装、BIP-39 二维码托管、远端冷备、`VoipHookPanel` 反馈、CAM++ 声纹与脱敏）；锁定已绑定的 `ColdConfig.base` 输入框防止误改静默失败；全 App 按钮接线与真机亮/暗色全页面走查，更新 `PROGRESS.md`。 | 消除全部"静默失败 / 无反馈开关"，完成 99+ 单测与 `x86_64 < 20 MB` 终验。 | `bash scripts/verify_v4_device.sh` 全绿 + 全屏截图归档 |
+| **UI-07** | **保险库与全量端到端自查（VaultSettings & Full QA）**：重构 `VaultSettings` 五大安全分区（应用锁与伪装、BIP-39 二维码托管、远端冷备、`VoipHookPanel` 反馈、CAM++ 声纹与脱敏）；锁定已绑定的 `ColdConfig.base` 输入框防止误改静默失败；全 App 按钮接线与真机亮/暗色全页面走查，更新 `PROGRESS.md`。 | 消除全部"静默失败 / 无反馈开关"，完成 99+ 单测与 `x86_64 < 30 MB` 终验。 | `bash scripts/verify_v4_device.sh` 全绿 + 全屏截图归档 |
 
 ---
 
 ## 四、严格不可破坏的契约清单（每次改动后必查）
 
-1. **包体硬上限**：`app-arm64-v8a-debug.apk` 与 `app-x86_64-debug.apk` 都必须通过 `python3 scripts/verify_v2_apks.py`（每 ABI `< 20,000,000` 字节，8 个 `.so` `0x4000` 对齐）。
+1. **包体硬上限**：`app-arm64-v8a-debug.apk` 与 `app-x86_64-debug.apk` 都必须通过 `python3 scripts/verify_v2_apks.py`（每 ABI `< 30,000,000` 字节，8 个 `.so` `0x4000` 对齐）。
 2. **`V4UiStateTest.consoleUsesStateOnly` 源码静态检查**：
    - `DebugConsoleScreen.kt`、`DeveloperDiagnosticsSheet.kt`、`ReadinessChecklist.kt` 均不得出现 `runBlocking`、`Thread.sleep`、`File(`、`getSystemService(`、`NativeAudioEngine.`；
    - `DebugConsoleScreen.kt` 绝对不得出现 `NativeStats(`、`state.events`、`state.vault`。

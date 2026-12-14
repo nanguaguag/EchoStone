@@ -73,6 +73,12 @@ internal object EchoRuntimeCoordinator {
     private val _bridgeApiVersion = MutableStateFlow<Int?>(null)
     val bridgeApiVersion: StateFlow<Int?> = _bridgeApiVersion.asStateFlow()
 
+    private val _systemUiHookSeen = MutableStateFlow(false)
+    val systemUiHookSeen: StateFlow<Boolean> = _systemUiHookSeen.asStateFlow()
+
+    private val _voipHookSeen = MutableStateFlow(false)
+    val voipHookSeen: StateFlow<Boolean> = _voipHookSeen.asStateFlow()
+
     private val _captureMetrics = MutableStateFlow(NativeCaptureMetrics())
     val captureMetrics: StateFlow<NativeCaptureMetrics> = _captureMetrics.asStateFlow()
 
@@ -108,6 +114,18 @@ internal object EchoRuntimeCoordinator {
     fun noteBridgeHeartbeat(apiVersion: Int) {
         _bridgeApiVersion.value = apiVersion
         recordEvent("Bridge", "System hook heartbeat received")
+    }
+
+    fun noteSystemUiHookSeen() {
+        if (_systemUiHookSeen.compareAndSet(expect = false, update = true)) {
+            recordEvent("Bridge", "SystemUI hook connected")
+        }
+    }
+
+    fun noteVoipHookSeen(pkg: String) {
+        if (_voipHookSeen.compareAndSet(expect = false, update = true)) {
+            recordEvent("Bridge", "VoIP hook connected ($pkg)")
+        }
     }
 
     fun recordNativeDelta(current: LongArray, previous: LongArray) {

@@ -2,6 +2,7 @@ package com.melonhu.echovault
 
 import com.melonhu.echovault.core.ai.ModelManager
 import com.melonhu.echovault.core.ai.SpeakerClusters
+import com.melonhu.echovault.core.ai.trimSilenceForEmbedding
 import com.melonhu.echovault.storage.Voice
 import com.melonhu.echovault.storage.normalize
 import org.junit.Assert.*
@@ -9,6 +10,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.IOException
+import kotlin.math.sqrt
 
 class SpeakerDiarizationTest {
     @get:Rule val temp = TemporaryFolder()
@@ -24,6 +26,35 @@ class SpeakerDiarizationTest {
         assertNull(SpeakerClusters(profiles, true).assign(floatArrayOf(0f, 1f)))
         assertNull(SpeakerClusters(profiles, true).assign(null))
         assertThrows(IllegalArgumentException::class.java) { normalize(floatArrayOf(Float.NaN)) }
+    }
+
+    @Test
+    fun campThresholdsAndCentroidMergePreventOverSplitting() {
+        // Enrolled voice matches at cosine ~0.62 (below legacy 0.72, above 0.58).
+        val enrolledX = 0.62f
+        val enrolledY = sqrt(1f - enrolledX * enrolledX)
+        assertEquals("本人 · 测试", SpeakerClusters(profiles, false).assign(floatArrayOf(enrolledX, enrolledY)))
+
+        // Same unknown speaker with moderate prosody drift (~0.56 cosine) merges into A
+        // and shifts the cluster centroid so a third nearby sample also stays in A.
+        val clusters = SpeakerClusters(emptyList(), false)
+        assertEquals("说话人 A", clusters.assign(floatArrayOf(1f, 0f)))
+        assertEquals("说话人 A", clusters.assign(floatArrayOf(0.56f, sqrt(1f - 0.56f * 0.56f))))
+        assertEquals("说话人 A", clusters.assign(floatArrayOf(0.20f, sqrt(1f - 0.20f * 0.20f))))
+        // Orthogonal / opposite speaker still splits cleanly into B.
+        assertEquals("说话人 B", clusters.assign(floatArrayOf(-1f, 0f)))
+    }
+
+    @Test
+    fun silenceTrimCompactsPausesAndPreservesQuietFallback() {
+        // 3s buffer: 1s silence + 1.2s loud speech + 0.8s silence.
+        val withPauses = FloatArray(48000) { idx -> if (idx in 16000 until 35200) 0.1f else 0.0f }
+        val trimmed = trimSilenceForEmbedding(withPauses)
+        assertTrue("Expected silence trimmed, got ${trimmed.size}", trimmed.size in 19200..22000)
+
+        // Uniformly quiet speech must fall back rather than returning empty/short audio.
+        val quiet = FloatArray(32000) { 0.005f }
+        assertEquals(quiet.size, trimSilenceForEmbedding(quiet).size)
     }
 
     @Test

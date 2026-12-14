@@ -45,6 +45,8 @@ internal object IpcBridgeClient {
     @Volatile private var systemContext: Context? = null
     @Volatile private var systemUiContext: Context? = null
     @Volatile private var cachedBridge: ISystemBridge? = null
+    @Volatile private var heartbeatBridge: ISystemBridge? = null
+    @Volatile private var cachedApiVersion: Int = 0
     @Volatile private var cachedAntiKillProtected: Boolean = false
     @Volatile private var cachedStealthMode: Boolean = false
     @Volatile private var cachedGuardianActive: Boolean = false
@@ -108,6 +110,7 @@ internal object IpcBridgeClient {
         sendHeartbeatAsync(worker) {
             try {
                 systemContext = context()
+                cachedApiVersion = apiVersion
                 startSystemPolicyPolling()
                 sendHeartbeat(apiVersion, context, attempt = 0)
             } catch (error: Throwable) {
@@ -175,14 +178,14 @@ internal object IpcBridgeClient {
             val bridge = systemContext?.let(::acquireBridge)
             if (bridge != null) {
                 cachedBridge = bridge
-                val bootEpoch = System.currentTimeMillis() - SystemClock.elapsedRealtime()
-                bridge.onHookHeartbeat(apiVersion, bootEpoch)
+                sendHeartbeatOnceForBinder(bridge, apiVersion)
                 updateSystemPolicyFromBridge(bridge)
                 return
             }
         } catch (error: Throwable) {
             if (error is VirtualMachineError) throw error
             cachedBridge = null
+            heartbeatBridge = null
             if (error is LinkageError) return
             // The provider can be unavailable while Android is still starting services.
         }
@@ -221,15 +224,26 @@ internal object IpcBridgeClient {
                 recordSystemFailure(immediateClear = false)
                 return
             }
+            val api = cachedApiVersion
+            if (api > 0) sendHeartbeatOnceForBinder(bridge, api)
             updateSystemPolicyFromBridge(bridge)
         } catch (_: DeadObjectException) {
             cachedBridge = null
+            heartbeatBridge = null
             recordSystemFailure(immediateClear = true)
         } catch (error: Throwable) {
             if (error is VirtualMachineError) throw error
             cachedBridge = null
+            heartbeatBridge = null
             recordSystemFailure(immediateClear = false)
         }
+    }
+
+    private fun sendHeartbeatOnceForBinder(bridge: ISystemBridge, apiVersion: Int) {
+        if (bridge === heartbeatBridge) return
+        val bootEpoch = System.currentTimeMillis() - SystemClock.elapsedRealtime()
+        bridge.onHookHeartbeat(apiVersion, bootEpoch)
+        heartbeatBridge = bridge
     }
 
     private fun updateSystemPolicyFromBridge(bridge: ISystemBridge) {

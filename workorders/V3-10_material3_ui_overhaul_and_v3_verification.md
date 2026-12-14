@@ -22,7 +22,7 @@ Execute the comprehensive **Material 3** UI overhaul across all EchoVault screen
    - **Health Radar & Sound Map**: Sleep snoring/apnea/bruxism/cough trends, daily `>85 dB` noise dosimeter gauge, and coarse spatiotemporal location filter.
    - **Vault, Security & Diagnostics Console**: Cold backup S3/WebDAV config + BIP-39 mnemonic/QR wizard, App Lock & launcher disguise controls, Duress PIN setup, `ModelManager` hub (`SenseVoice`, `Silero`, `CAM++`, `CED`, `bge-small-zh`, `3B LLM`), and MIUI/HyperOS Recents-lock / Autostart / `OomAdjuster` health check.
 2. **V3 Device Verification Harness (`scripts/verify_v3_device.sh`, `docs/V3_DEVICE_VERIFICATION.md`)**:
-   - Extend verification checks to cover: PC `age`/CLI cold archive decryption check, S3/WebDAV `HTTP Range` playback, VoIP hook + `IVoipStreamSink`, BT mic routing, `CAM++` + `sqlite-vec` + 3B LLM memory peak (`< LMK`) under `Charging + Idle`, `llvm-readelf -lW` `0x4000` on **all** `.so` binaries, `< 20 MB` per-ABI APK check, and zero PII/plaintext leaks.
+   - Extend verification checks to cover: PC `age`/CLI cold archive decryption check, S3/WebDAV `HTTP Range` playback, VoIP hook + `IVoipStreamSink`, BT mic routing, `CAM++` + `sqlite-vec` + 3B LLM memory peak (`< LMK`) under `Charging + Idle`, `llvm-readelf -lW` `0x4000` on **all** `.so` binaries, `< 30 MB` per-ABI APK check, and zero PII/plaintext leaks.
 3. **UI & Regression Tests (`app/src/test/kotlin/com/melonhu/echovault/V3UiStateTest.kt`)**:
    - Verify immutable UI states, hybrid search filter composition, speaker-bubble alignment logic (`Self` right vs others left), cold-playback unlock state transitions, and zero blocking work on Main thread.
 

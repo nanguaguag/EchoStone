@@ -4,6 +4,35 @@
 
 ## Current Status
 
+### 30MB Cap, Nav/Transition Polish, Favorite Filter, Speaker Clustering & Enrollment, LSPosed Readiness, and Subpage Refactors · 2026-12-15
+
+1. **APK Size Budget Raised (`20 MB` → `30 MB`)**: Updated `docs/DECISIONS.md`, `docs/ROADMAP.md`, `docs/UI_REDESIGN_PLAN.md`, `docs/AUDIT_V4_WHITEBOX.md`, `docs/V3_DEVICE_VERIFICATION.md`, `workorders/README.md`, `workorders/V*.md`, `.agents/skills/echovault-m3-redesign/SKILL.md`, plus build/audit gates (`app/build.gradle.kts`, `scripts/verify_v2_apks.py`) to `30_000_000` bytes.
+2. **Settings Pop Flicker Fix (`MemoryScreen.kt`, `SettingsHub.kt`)**: Removed conditional `showNavBar` toggling from the root `Scaffold` (which snapped `NavigationBar` back in on frame 1 of pop, jumping bottom padding by ~80 dp). Lifted `SettingsSubpage`, `SceneRulesSubpage`, `DeveloperDiagnosticsSubpage`, `ExobrainRagSubpage`, `ConversationView`, and `EvidenceSubpage` into an outer `AnimatedContent` overlay stack (`slideFadeSpec`, `SizeTransform(clip = true)`) above the steady root `Scaffold`.
+3. **Player & Filter UI (`MemoryScreen.kt`, `TimelineViewModel.kt`, `SqlcipherSegmentStore.kt`)**: Switched top-right unpinned star to hollow `Icons.Outlined.StarBorder` (filled `Icons.Rounded.Star` when pinned), replaced bottom `"播放"/"暂停"` text button with 52 dp `FilledIconButton` (`Icons.Rounded.PlayArrow` / `Icons.Rounded.Pause`), and added `SearchFilters.pinnedOnly` + `"仅看收藏"` `FilterChip`.
+4. **Speaker Clustering & Voiceprint Enrollment (`SpeakerDiarization.kt`, `AiInferenceService.kt`, `SenseVoiceAsrEngine.kt`, `NightlyAiBatchWorker.kt`, `TranscriptStore.kt`, `TimelineViewModel.kt`, `MemoryScreen.kt`)**:
+   - Tuned CAM++ cosine thresholds (`0.72 → 0.58` enrolled, `0.65 → 0.50` segment-local clusters matching `sherpa-onnx` default), added running-centroid updates in `SpeakerClusters`, and added `trimSilenceForEmbedding()` (20 ms RMS compaction with quiet-speech fallback) so pauses stop fracturing one speaker into A/B/C/D/E.
+   - Upgraded voiceprint enrollment to support choosing a specific turn `[startMs, endMs]` (or default `0–4 s`), immediate foreground extraction when eligible (with charging-queue fallback preserving `"enroll_windows"`), in-place `relabel=true` speaker re-attribution (plus `"用最新声纹重新识别说话人"` menu item), and clearer left/right copy (`"本人 · ..."` right vs `"已授权 · ..."` left). Synced `docs/INTERFACES.md`.
+5. **LSPosed Readiness Self-Verification (`IpcBridgeClient.kt`, `RuntimeRegistry.kt`, `EchoBridgeProvider.kt`, `GuardianControlService.kt`, `GuardianControlClient.kt`, `DiagnosticsViewModel.kt`, `ReadinessChecklist.kt`, `DeveloperDiagnosticsSheet.kt`)**:
+   - Re-sends `onHookHeartbeat` once per newly acquired `ISystemBridge` binder in `IpcBridgeClient.refreshSystemPolicy()` so `LSPosed · 系统框架` recovers automatically after APK updates or `:guardian` restarts without rebooting.
+   - Added separate `systemUiHook` (recorded when verified system-signed `com.android.systemui` calls `query_stealth_state`) and `voipHook` (recorded when verified whitelisted VoIP apps call `acquire_voip_sink`) runtime signals so `LSPosed · 系统界面` and `VoIP · 通话作用域` turn `"已就绪"` once actually reported.
+6. **Sound Map Onboarding & Bottom Sheet Audit (`SceneSettings.kt`, `SoundMapScreen.kt`, `EvidenceActions.kt`, `ExobrainRagSheet.kt`, `DeveloperDiagnosticsSheet.kt`, `Briefing.kt`)**:
+   - Redirected Sound Map `"前往开启"` straight to `SceneRulesSubpage(focusSoundMap = true)` with highlighted `"声音地图与位置授权"` card and live foreground/background location badges.
+   - Promoted 6 heavy/long sheets (`SceneSettings`, `Evidence`, `DeveloperDiagnostics`, `ExobrainRag`, `DigestDetail`, `Classroom`) to full-screen push subpages with `TopAppBar` + `BackHandler`; kept 4 compact sheets (`GuardianQuickControlSheet`, `TimelineFilterSheet`, `SoundMapScreen`, `showConditionsSheet`).
+7. **Verification (`bash scripts/verify_v4_device.sh`, `task-151`)**:
+   ```text
+   1/1 Test #1: echovault_dsp_host_tests ......... Passed 0.10 sec (ECHOVAULT_HAS_OPUS=1)
+   app [113, 0, 0, 0]
+   xposed-module [17, 0, 0, 0]
+   PASS Xposed runtime
+   PASS arm64-v8a 20268074 bytes, 8 libraries, signature, identity, ZIP and Xposed
+   PASS x86_64 22083114 bytes, 8 libraries, signature, identity, ZIP and Xposed
+   PASS arm64-v8a 20267974 bytes, 8 libraries, signature, identity, ZIP and Xposed
+   PASS module 19969612 bytes
+   PENDING_DEVICE no device accessed during host checks
+   ```
+
+Next focus — install updated `arm64-v8a` APK / Magisk module on device (when user approves) to verify pop animation smoothness, Sound Map flow, LSPosed scope reporting, and Dario clip clustering/relabeling on device.
+
 ### DSP Onset/LSTM Tuning, SenseVoice Valley Chunking, BT Mic Pill, Colored Speaker Avatars, Global Transitions & Orphan Index Cleanup · 2026-12-15
 
 1. **Pre-Silero Audio Cleanup (`192.168.31.180:5554`)**:

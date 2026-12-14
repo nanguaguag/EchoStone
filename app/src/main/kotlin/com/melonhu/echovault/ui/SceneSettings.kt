@@ -2,23 +2,27 @@ package com.melonhu.echovault.ui
 
 import android.Manifest
 import android.content.pm.PackageManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LocationOn
@@ -26,12 +30,15 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -42,6 +49,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import com.melonhu.echovault.audio.SceneAutomationEngine
 import com.melonhu.echovault.audio.SceneRules
 import com.melonhu.echovault.audio.WeeklyClass
@@ -51,6 +60,7 @@ import com.melonhu.echovault.ui.components.SettingSwitchRow
 import com.melonhu.echovault.ui.components.StatusBadge
 import com.melonhu.echovault.ui.components.TonalSectionCard
 import com.melonhu.echovault.ui.components.VaultDivider
+import com.melonhu.echovault.ui.components.VaultSurfaceTone
 import com.melonhu.echovault.ui.theme.VaultDimens
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -73,10 +83,11 @@ internal fun sceneRulesSummary(rules: SceneRules?): String {
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-internal fun SceneSettingsSheet(
+internal fun SceneRulesSubpage(
+    focusSoundMap: Boolean = false,
     stealthMode: Boolean = false,
     onSaved: () -> Unit = {},
-    onDismiss: () -> Unit
+    onBack: () -> Unit
 ) {
     val context = LocalContext.current.applicationContext
     val gate = (LocalActivity.current as? MainActivity)?.gate
@@ -88,31 +99,115 @@ internal fun SceneSettingsSheet(
     var accessory by remember { mutableStateOf("") }
     var schedule by remember { mutableStateOf("") }
     var feedback by remember { mutableStateOf<Pair<String, BadgeTone>?>(null) }
-    val grant = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
-        val ok = results.values.any { it }
-        feedback = if (ok) {
-            "位置权限已更新，请在系统设置确认始终允许精确位置" to BadgeTone.Success
-        } else {
-            "未授予位置权限，隐私区与网络规则将保持保守静音" to BadgeTone.Warning
+    var hasFineLocation by remember { mutableStateOf(false) }
+    var hasCoarseLocation by remember { mutableStateOf(false) }
+    var hasBgLocation by remember { mutableStateOf(false) }
+
+    fun refreshLocationGrants() {
+        hasCoarseLocation = context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+        hasFineLocation = context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+        hasBgLocation = context.checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+    }
+
+    val grant = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        refreshLocationGrants()
+        feedback = when {
+            hasFineLocation && hasBgLocation -> "精确位置与后台位置已就绪，开启声音地图并保存即可生效" to BadgeTone.Success
+            hasFineLocation -> "已授予前台精确位置；如需熄屏持续记录地点，请再点击授权选择「始终允许」" to BadgeTone.Warning
+            else -> "未授予位置权限，隐私区与网络规则将保持保守静音" to BadgeTone.Warning
         }
     }
+
+    BackHandler(onBack = onBack)
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refreshLocationGrants() }
+
     LaunchedEffect(Unit) {
+        refreshLocationGrants()
         rules = withContext(Dispatchers.IO) { runCatching { engine.load() }.getOrNull() }
         schedule = rules?.classes.orEmpty().joinToString("\n")
         if (rules == null) feedback = "暂时无法读取场景配置" to BadgeTone.Error
     }
+
     val current = rules
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    val locationReady = hasFineLocation && hasCoarseLocation && hasBgLocation
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            TopAppBar(
+                title = { Text("录音场景与静音区") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
+                    }
+                }
+            )
+        },
+        bottomBar = {
+            if (current != null) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = VaultDimens.ScreenHorizontal, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(onClick = onBack, modifier = Modifier.weight(1f)) { Text("取消") }
+                        Button(
+                            onClick = {
+                                scope.launch {
+                                    val ok = withContext(Dispatchers.IO) {
+                                        runCatching {
+                                            fun hash(value: String, previous: ByteArray?) =
+                                                if (value.isBlank()) previous else engine.hash(value)
+                                            engine.save(current.copy(
+                                                classes = schedule.lines().filter(String::isNotBlank).map(WeeklyClass::parse),
+                                                privateWifi = hash(privacy, current.privateWifi),
+                                                classroomWifi = hash(classroom, current.classroomWifi),
+                                                classroomDevice = hash(accessory, current.classroomDevice)
+                                            ))
+                                        }.isSuccess
+                                    }
+                                    if (ok) {
+                                        onSaved()
+                                        onBack()
+                                    } else {
+                                        feedback = "保存失败，请检查课表格式（如 1 08:00-09:30）" to BadgeTone.Error
+                                    }
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("保存配置") }
+                    }
+                }
+            }
+        }
+    ) { padding ->
         Column(
             modifier = Modifier
-                .fillMaxWidth()
+                .fillMaxSize()
+                .padding(padding)
                 .imePadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = VaultDimens.ScreenHorizontal)
-                .padding(bottom = 28.dp),
+                .padding(horizontal = VaultDimens.ScreenHorizontal, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(VaultDimens.SectionGap)
         ) {
-            Text("录音场景与时空规则", style = MaterialTheme.typography.headlineSmall)
+            if (focusSoundMap) {
+                InlineStatusBanner(
+                    message = "开启「声音地图」开关，授予「始终允许精确位置」，并点击底部「保存配置」，新录音即可自动按地点分组。",
+                    icon = Icons.Outlined.LocationOn,
+                    tone = BadgeTone.Primary
+                )
+            }
+
             Text(
                 "所有规则保存在设备加密区，仅保存网络与基站加盐摘要，不采集 GPS 坐标。",
                 style = MaterialTheme.typography.bodySmall,
@@ -128,6 +223,73 @@ internal fun SceneSettingsSheet(
             }
 
             if (current != null) {
+                if (focusSoundMap) {
+                    TonalSectionCard(
+                        title = "声音地图与位置授权",
+                        subtitle = "开启后按脱敏 Wi-Fi 与粗略基站记录地点足迹，隐身模式开启时会暂停记录。",
+                        icon = Icons.Outlined.LocationOn,
+                        tone = VaultSurfaceTone.Primary,
+                        badge = {
+                            StatusBadge(
+                                label = if (current.mapEnabled && locationReady) "已就绪" else "待配置",
+                                tone = if (current.mapEnabled && locationReady) BadgeTone.Success else BadgeTone.Warning
+                            )
+                        }
+                    ) {
+                        SettingSwitchRow(
+                            title = "声音地图（隐身时停用）",
+                            subtitle = "记录脱敏后的 Wi-Fi 与粗略基站分组以便按地点回溯",
+                            checked = current.mapEnabled,
+                            onCheckedChange = { rules = current.copy(mapEnabled = it) },
+                            switchContentDescription = "声音地图"
+                        )
+                        if (stealthMode && current.mapEnabled) {
+                            InlineStatusBanner(
+                                message = "当前已开启「隐藏自身绿点」，声音地图将暂不记录地点。",
+                                icon = Icons.Outlined.Info,
+                                tone = BadgeTone.Warning
+                            )
+                        }
+                        VaultDivider()
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            StatusBadge(
+                                label = if (hasFineLocation && hasCoarseLocation) "前台定位：已授权" else "前台定位：未授权",
+                                tone = if (hasFineLocation && hasCoarseLocation) BadgeTone.Success else BadgeTone.Warning
+                            )
+                            StatusBadge(
+                                label = if (hasBgLocation) "后台定位：已授权" else "后台定位：未授权",
+                                tone = if (hasBgLocation) BadgeTone.Success else BadgeTone.Warning
+                            )
+                        }
+                        FilledTonalButton(
+                            onClick = {
+                                gate?.suppressNextStopLock()
+                                val toRequest = if (hasFineLocation && hasCoarseLocation) {
+                                    arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                                } else {
+                                    arrayOf(
+                                        Manifest.permission.ACCESS_COARSE_LOCATION,
+                                        Manifest.permission.ACCESS_FINE_LOCATION
+                                    )
+                                }
+                                grant.launch(toRequest)
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                if (hasFineLocation && hasCoarseLocation && !hasBgLocation) {
+                                    "授权后台位置（始终允许）"
+                                } else {
+                                    "授权系统识别 Wi-Fi 与基站"
+                                }
+                            )
+                        }
+                    }
+                }
+
                 TonalSectionCard(title = "自动化策略") {
                     SettingSwitchRow(
                         title = "优先使用蓝牙麦克风",
@@ -152,20 +314,22 @@ internal fun SceneSettingsSheet(
                         onCheckedChange = { rules = current.copy(economy = it) },
                         switchContentDescription = "日常省电模式"
                     )
-                    VaultDivider()
-                    SettingSwitchRow(
-                        title = "声音地图（隐身时停用）",
-                        subtitle = "记录脱敏后的 Wi-Fi 与粗略基站分组以便按地点回溯",
-                        checked = current.mapEnabled,
-                        onCheckedChange = { rules = current.copy(mapEnabled = it) },
-                        switchContentDescription = "声音地图"
-                    )
-                    if (stealthMode && current.mapEnabled) {
-                        InlineStatusBanner(
-                            message = "当前已开启隐藏自身绿点，声音地图将暂不记录地点。",
-                            icon = Icons.Outlined.Info,
-                            tone = BadgeTone.Warning
+                    if (!focusSoundMap) {
+                        VaultDivider()
+                        SettingSwitchRow(
+                            title = "声音地图（隐身时停用）",
+                            subtitle = "记录脱敏后的 Wi-Fi 与粗略基站分组以便按地点回溯",
+                            checked = current.mapEnabled,
+                            onCheckedChange = { rules = current.copy(mapEnabled = it) },
+                            switchContentDescription = "声音地图"
                         )
+                        if (stealthMode && current.mapEnabled) {
+                            InlineStatusBanner(
+                                message = "当前已开启隐藏自身绿点，声音地图将暂不记录地点。",
+                                icon = Icons.Outlined.Info,
+                                tone = BadgeTone.Warning
+                            )
+                        }
                     }
                 }
 
@@ -180,6 +344,21 @@ internal fun SceneSettingsSheet(
                         )
                     }
                 ) {
+                    if (!focusSoundMap) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            StatusBadge(
+                                label = if (hasFineLocation && hasCoarseLocation) "前台定位：已授权" else "前台定位：未授权",
+                                tone = if (hasFineLocation && hasCoarseLocation) BadgeTone.Success else BadgeTone.Warning
+                            )
+                            StatusBadge(
+                                label = if (hasBgLocation) "后台定位：已授权" else "后台定位：未授权",
+                                tone = if (hasBgLocation) BadgeTone.Success else BadgeTone.Warning
+                            )
+                        }
+                    }
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -203,22 +382,20 @@ internal fun SceneSettingsSheet(
                                 Text("清除全部隐私区（${current.zones.size}）")
                             }
                         }
-                        TextButton(onClick = {
-                            gate?.suppressNextStopLock()
-                            val hasFg = context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) ==
-                                PackageManager.PERMISSION_GRANTED &&
-                                context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ==
-                                PackageManager.PERMISSION_GRANTED
-                            val toRequest = if (hasFg) {
-                                arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
-                            } else {
-                                arrayOf(
-                                    Manifest.permission.ACCESS_COARSE_LOCATION,
-                                    Manifest.permission.ACCESS_FINE_LOCATION
-                                )
-                            }
-                            grant.launch(toRequest)
-                        }) { Text("授权系统识别 Wi-Fi 与基站") }
+                        if (!focusSoundMap) {
+                            TextButton(onClick = {
+                                gate?.suppressNextStopLock()
+                                val toRequest = if (hasFineLocation && hasCoarseLocation) {
+                                    arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                                } else {
+                                    arrayOf(
+                                        Manifest.permission.ACCESS_COARSE_LOCATION,
+                                        Manifest.permission.ACCESS_FINE_LOCATION
+                                    )
+                                }
+                                grant.launch(toRequest)
+                            }) { Text("授权系统识别 Wi-Fi 与基站") }
+                        }
                     }
                 }
 
@@ -283,42 +460,7 @@ internal fun SceneSettingsSheet(
                         }) { Text("清除已保存的名称摘要") }
                     }
                 }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.weight(1f)
-                    ) { Text("取消") }
-                    Button(
-                        onClick = {
-                            scope.launch {
-                                val ok = withContext(Dispatchers.IO) {
-                                    runCatching {
-                                        fun hash(value: String, previous: ByteArray?) =
-                                            if (value.isBlank()) previous else engine.hash(value)
-                                        engine.save(current.copy(
-                                            classes = schedule.lines().filter(String::isNotBlank).map(WeeklyClass::parse),
-                                            privateWifi = hash(privacy, current.privateWifi),
-                                            classroomWifi = hash(classroom, current.classroomWifi),
-                                            classroomDevice = hash(accessory, current.classroomDevice)
-                                        ))
-                                    }.isSuccess
-                                }
-                                if (ok) {
-                                    onSaved()
-                                    onDismiss()
-                                } else {
-                                    feedback = "保存失败，请检查课表格式（如 1 08:00-09:30）" to BadgeTone.Error
-                                }
-                            }
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) { Text("保存配置") }
-                }
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(12.dp))
             }
         }
     }

@@ -347,7 +347,7 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
     fun timeline(
         term: String, source: String?, emotion: String?, anchor: String?,
         speaker: String? = null, cell: String? = null, inspirationOnly: Boolean = false,
-        fromMs: Long = 0L, untilMs: Long = Long.MAX_VALUE
+        fromMs: Long = 0L, untilMs: Long = Long.MAX_VALUE, pinnedOnly: Boolean = false
     ): List<Triple<SegmentRecord, String, Long>> {
         val args = mutableListOf<String>()
         val fts = term.codePointCount(0, term.length) >= 3
@@ -362,6 +362,9 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
             append("WHERE a.storage_tier='CE_HOT' AND (a.flags & 4)=0 ")
             if (inspirationOnly) {
                 append("AND (a.flags & ${SegmentRecord.FLAG_INSPIRATION})!=0 ")
+            }
+            if (pinnedOnly) {
+                append("AND (a.flags & ${SegmentRecord.FLAG_PINNED})!=0 ")
             }
             if (term.isNotBlank()) {
                 append(if (fts) "AND transcript_fts MATCH ? " else "AND instr(lower(t.text),lower(?))>0 ")

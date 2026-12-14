@@ -5,9 +5,63 @@ import com.k2fsa.sherpa.onnx.SpeakerEmbeddingExtractor
 import com.k2fsa.sherpa.onnx.SpeakerEmbeddingExtractorConfig
 import com.melonhu.echovault.storage.Voice
 import com.melonhu.echovault.storage.normalize
+import org.json.JSONArray
+import org.json.JSONObject
+import kotlin.math.sqrt
+
+internal fun trimSilenceForEmbedding(
+    samples: FloatArray,
+    frameSamples: Int = 320,
+    rmsThreshold: Float = 0.015f,
+    minSamples: Int = 16000
+): FloatArray {
+    if (samples.size < minSamples || frameSamples <= 0) return samples
+    val frameCount = samples.size / frameSamples
+    if (frameCount <= 0) return samples
+    val rms = FloatArray(frameCount)
+    var peak = 0f
+    for (f in 0 until frameCount) {
+        val off = f * frameSamples
+        var sum = 0.0
+        for (i in off until off + frameSamples) {
+            val v = samples[i].toDouble()
+            sum += v * v
+        }
+        val value = sqrt(sum / frameSamples).toFloat()
+        rms[f] = value
+        if (value > peak) peak = value
+    }
+    fun compact(threshold: Float): FloatArray? {
+        val keep = BooleanArray(frameCount)
+        for (f in 0 until frameCount) {
+            if (rms[f] >= threshold) {
+                keep[f] = true
+                if (f > 0) keep[f - 1] = true
+                if (f + 1 < frameCount) keep[f + 1] = true
+            }
+        }
+        val keptFrames = keep.count { it }
+        val keptSamples = keptFrames * frameSamples
+        if (keptSamples < minSamples) return null
+        if (keptFrames == frameCount) return samples
+        val out = FloatArray(keptSamples)
+        var dst = 0
+        for (f in 0 until frameCount) {
+            if (!keep[f]) continue
+            samples.copyInto(out, dst, f * frameSamples, (f + 1) * frameSamples)
+            dst += frameSamples
+        }
+        return out
+    }
+    return compact(rmsThreshold)
+        ?: compact(maxOf(0.003f, peak * 0.15f))
+        ?: samples
+}
 
 internal class SpeakerClusters(private val profiles: List<Voice>, private val knownOnly: Boolean) {
-    private val unknown = mutableListOf<FloatArray>()
+    private class Cluster(var centroid: FloatArray, var count: Int)
+
+    private val unknown = mutableListOf<Cluster>()
 
     fun assign(sample: FloatArray?): String? {
         if (sample == null) return if (knownOnly) null else "未识别"
@@ -17,17 +71,30 @@ internal class SpeakerClusters(private val profiles: List<Voice>, private val kn
             return unit.indices.sumOf { unit[it].toDouble() * other[it] }
         }
         val match = profiles.maxByOrNull { cosine(it.embedding) }
-        if (match != null && cosine(match.embedding) >= 0.72) {
+        if (match != null && cosine(match.embedding) >= PROFILE_MATCH_THRESHOLD) {
             return if (match.self) "本人 · ${match.label}" else "已授权 · ${match.label}"
         }
         if (knownOnly) return null
-        val nearest = unknown.indices.maxByOrNull { cosine(unknown[it]) }
-        val index = if (nearest != null && cosine(unknown[nearest]) >= 0.65) nearest else {
+        val nearest = unknown.indices.maxByOrNull { cosine(unknown[it].centroid) }
+        val index = if (nearest != null && cosine(unknown[nearest].centroid) >= CLUSTER_MATCH_THRESHOLD) {
+            val cluster = unknown[nearest]
+            val merged = FloatArray(unit.size) { cluster.centroid[it] * cluster.count + unit[it] }
+            runCatching { normalize(merged) }.getOrNull()?.let {
+                cluster.centroid = it
+                cluster.count += 1
+            }
+            nearest
+        } else {
             if (unknown.size == 32) return "未识别"
-            unknown.add(unit)
+            unknown.add(Cluster(unit, 1))
             unknown.lastIndex
         }
         return "说话人 " + if (index < 26) ('A' + index).toString() else (index + 1).toString()
+    }
+
+    companion object {
+        const val PROFILE_MATCH_THRESHOLD = 0.58
+        const val CLUSTER_MATCH_THRESHOLD = 0.50
     }
 }
 
@@ -81,17 +148,86 @@ internal class SpeakerDiarization(manager: ModelManager, options: Bundle) : Auto
         }
     }
 
+    fun relabelRanges(input: java.io.InputStream, rangesJson: String, guard: () -> Unit): String {
+        check(extractor != null)
+        data class Range(val index: Int, val startSample: Long, val endSample: Long)
+        val parsed = JSONArray(rangesJson)
+        val ranges = List(parsed.length()) { i ->
+            val obj = parsed.getJSONObject(i)
+            val start = obj.getLong("start").coerceAtLeast(0L) * 16L
+            val rawEnd = obj.getLong("end").coerceAtLeast(start / 16L + 1L) * 16L
+            Range(obj.getInt("index"), start, minOf(rawEnd, start + 160_000L))
+        }.sortedBy { it.startSample }
+        if (ranges.isEmpty()) return "[]"
+        val out = JSONArray()
+        var rangeIdx = 0
+        var active = ranges[0]
+        var buf = FloatArray((active.endSample - active.startSample).toInt().coerceAtLeast(16))
+        var used = 0
+        var samplePos = 0L
+        fun flushActive() {
+            guard()
+            val slice = if (used == buf.size) buf else buf.copyOf(used)
+            try {
+                val speaker = identify(slice) ?: "未识别"
+                out.put(JSONObject().put("index", active.index).put("speaker", speaker))
+            } finally {
+                if (slice !== buf) slice.fill(0f)
+                buf.fill(0f)
+                used = 0
+            }
+            rangeIdx++
+            if (rangeIdx < ranges.size) {
+                active = ranges[rangeIdx]
+                val needed = (active.endSample - active.startSample).toInt().coerceAtLeast(16)
+                if (buf.size != needed) buf = FloatArray(needed)
+            }
+        }
+        try {
+            com.melonhu.echovault.audio.OpusStream.decode(input) { pcm, count ->
+                var offset = 0
+                while (offset < count && rangeIdx < ranges.size) {
+                    val chunkStart = samplePos + offset
+                    val chunkEnd = samplePos + count
+                    if (chunkEnd <= active.startSample) break
+                    if (chunkStart < active.startSample) {
+                        offset += (active.startSample - chunkStart).toInt()
+                        continue
+                    }
+                    if (chunkStart >= active.endSample) {
+                        flushActive()
+                        continue
+                    }
+                    val copy = minOf(count - offset, (active.endSample - chunkStart).toInt(), buf.size - used)
+                    if (copy > 0) {
+                        pcm.copyInto(buf, used, offset, offset + copy)
+                        used += copy
+                        offset += copy
+                    }
+                    if (samplePos + offset >= active.endSample) flushActive()
+                }
+                samplePos += count
+            }
+            while (rangeIdx < ranges.size) flushActive()
+            return out.toString()
+        } finally {
+            buf.fill(0f)
+        }
+    }
+
     fun identify(samples: FloatArray) = clusters.assign(extract(samples))
 
     fun extract(samples: FloatArray): FloatArray? {
         val engine = extractor ?: return null
         if (samples.size < 16000) return null
+        val voiced = trimSilenceForEmbedding(samples)
         val stream = engine.createStream()
         return try {
-            stream.acceptWaveform(samples, 16000)
+            stream.acceptWaveform(voiced, 16000)
             stream.inputFinished()
             if (engine.isReady(stream)) normalize(engine.compute(stream)) else null
         } finally {
+            if (voiced !== samples) voiced.fill(0f)
             stream.release()
         }
     }

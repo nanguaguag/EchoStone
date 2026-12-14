@@ -2,7 +2,7 @@
 
 > **基线提交**: `50adca2` (`IA-05`, `0.4.0-v4`, `versionCode=4`)
 > **审计范围**: `:app`（`audio/`、`boot/`、`core/`、`crypto/`、`ipc/`、`playback/`、`service/`、`sos/`、`storage/`、`ui/`、`aidl/`、`segment_schema.sql`、`AndroidManifest.xml`）、`:native-audio-engine`、`:xposed-module`、`magisk-module/` 及全部单元测试套件。
-> **门禁约束**: 零新增重型依赖；`x86_64` Debug APK `< 20,000,000` 字节；每批次修复后实跑 `bash scripts/verify_v4_device.sh`，更新本表状态与 `docs/PROGRESS.md` 后提交。
+> **门禁约束**: 零新增重型依赖；`x86_64` Debug APK `< 30,000,000` 字节；每批次修复后实跑 `bash scripts/verify_v4_device.sh`，更新本表状态与 `docs/PROGRESS.md` 后提交。
 
 ---
 

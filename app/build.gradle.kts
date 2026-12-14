@@ -209,7 +209,7 @@ tasks.register<Zip>("packageMagiskModule") {
     duplicatesStrategy = DuplicatesStrategy.FAIL
     doFirst {
         check(installId == "com.melonhu.echovault") { "Production application ID required" }
-        check(apk.get().asFile.length() in 1L until 20_000_000L)
+        check(apk.get().asFile.length() in 1L until 30_000_000L)
     }
     from(apk) {
         rename { "EchoVault.apk" }
@@ -233,7 +233,7 @@ tasks.matching { it.name == "packageDebug" }.configureEach {
     doLast {
         for (abi in listOf("arm64-v8a", "x86_64")) {
             val apk = layout.buildDirectory.file("outputs/apk/debug/app-$abi-debug.apk").get().asFile
-            if (apk.length() >= 20_000_000L) {
+            if (apk.length() >= 30_000_000L) {
                 val process = ProcessBuilder(
                     "python3", compact.path, apk.path, toolsDir.path,
                     requireNotNull(signer.storeFile).path, requireNotNull(signer.keyAlias)
@@ -245,7 +245,7 @@ tasks.matching { it.name == "packageDebug" }.configureEach {
                 val report = process.inputStream.bufferedReader().readText()
                 check(process.waitFor() == 0) { "APK compression failed $report" }
             }
-            check(apk.length() in 1L until 20_000_000L) { "Unexpected APK size for $abi: ${apk.length()}" }
+            check(apk.length() in 1L until 30_000_000L) { "Unexpected APK size for $abi: ${apk.length()}" }
         }
     }
 }

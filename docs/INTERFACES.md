@@ -362,7 +362,7 @@ calls run on I/O workers. The binding timeout does not interrupt in-flight Binde
   Fields are pid, armed, running, mode, mic, foreground, speaker, native, optional pinned
   and bridge, metrics (five native counters in JNI order), events (id, time, source,
   message), ramEnabled, ramActive, sosEnabled, available, recording, review, `voipActive`,
-  queue (up to ten relative vault paths), `minimalNotification`, and `stealthMode`. No audio
+  queue (up to ten relative vault paths), `minimalNotification`, `stealthMode`, `systemUiHook`, and `voipHook`. No audio
   bytes or transcript text cross this channel.
 * `setArmed` persists the DE setting and stops on disable. A visible UI starts the
   service after successful opt-in. `setSpeakerAntiPollution`, `setRamMode`,
@@ -489,11 +489,15 @@ IAiInference.transcribe adds a Bundle containing profiles and knownOnly. Enrollm
 sets enroll=true and returns one bounded vector. ASR returns speaker in each JSON row.
 With [CAM++](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models)
 3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx (28281165 bytes, SHA-256
-53cab20ba8f2eb2f6e2d89ecc18e88ef3222169b61b4419cbc13666744a4574b) use 4 s windows,
-minimum 1 s for attribution, cosine 0.72 for enrolled and 0.65 for segment-local
-clusters. Only positive self matches appear on the right. Overlap, short turns and
-similar voices can lead to errors. The optional known-only filter drops unmatched
-windows before ASR. It cannot guarantee removal of overlapping voices or hot audio.
+53cab20ba8f2eb2f6e2d89ecc18e88ef3222169b61b4419cbc13666744a4574b) use 4–10 s valley-split windows,
+energy-trimmed embeddings, minimum 1 s for attribution, cosine 0.58 for enrolled and 0.50 for
+segment-local running-centroid clusters. Enrollment supports optional `[startMs, endMs]` turn windows
+(defaulting to the first 4 s) and foreground extraction when `AiBatchPolicy.foregroundAsrEligible`
+holds, plus in-place `relabel=true` speaker re-attribution for existing utterances without re-running ASR.
+Only positive self matches (`本人 · ...`) appear on the right; authorized third-party voices
+(`已授权 · ...`) remain left-aligned. Overlap, short turns and similar voices can lead to errors.
+The optional known-only filter drops unmatched windows before ASR. It cannot guarantee removal of
+overlapping voices or hot audio.
 
 ### V3-07 acoustic events & live KWS
 
@@ -596,6 +600,9 @@ The local HTTP ServerSocket tests exercise transfer only, never production URL s
 
 Readiness is derived from DiagnosticsUiState on the UI thread. IO refresh samples Bluetooth,
 background AppOps and external file sizes. Model hashes are checked on the Models tab.
-System framework heartbeat does not establish System UI or VoIP readiness. Unknown scopes
-require separate verification. The map selection key remains a local opaque filter for RAG
-and timeline queries. Developer controls and live diagnostics are only in the secondary sheet.
+System framework heartbeat does not establish System UI or VoIP readiness. Separate runtime
+signals from kernel-verified `com.android.systemui` (`query_stealth_state`) and whitelisted VoIP
+callers (`acquire_voip_sink`) report `systemUiHook` and `voipHook` independently. The map selection
+key remains a local opaque filter for RAG and timeline queries. Heavy workflows (`SceneRules`,
+`Evidence`, `DeveloperDiagnostics`, `ExobrainRag`, `DigestDetail`, `Classroom`) use full-screen
+push subpages rather than long bottom sheets.

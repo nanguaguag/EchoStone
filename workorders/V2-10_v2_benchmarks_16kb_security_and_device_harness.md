@@ -8,7 +8,7 @@
 
 ## 1. Objective
 
-Perform full end-to-end V2 verification across host tests, 16KB ELF alignment of all native libraries, APK `< 20 MB` budget, R8 Xposed retention, security/privacy red lines, and automated on-device verification harness for V2 KPIs (`< 5m` 1h charging ASR, `< 100ms` FTS5 search, `< 5s` 5x-power SOS first slice).
+Perform full end-to-end V2 verification across host tests, 16KB ELF alignment of all native libraries, APK `< 30 MB` budget, R8 Xposed retention, security/privacy red lines, and automated on-device verification harness for V2 KPIs (`< 5m` 1h charging ASR, `< 100ms` FTS5 search, `< 5s` 5x-power SOS first slice).
 
 ---
 
@@ -25,7 +25,7 @@ Perform full end-to-end V2 verification across host tests, 16KB ELF alignment of
    - Run `:xposed-module:dependencies --configuration debugRuntimeClasspath` verifying zero Compose/DB/AI pollution.
    - Run `llvm-readelf -lW` on **every** `.so` packaged inside `app-debug.apk` (`libechovault_jni.so`, `libc++_shared.so`, `libsqlcipher.so`, `libsherpa-onnx-jni.so`, `libonnxruntime.so`, etc.) verifying `Align 0x4000`.
    - Run `dexdump` verifying `SystemServerHook` `XC_MethodHook` overrides and `IpcBridgeClient` survive R8.
-   - Verify `app-debug.apk` size `< 20 MB` (weights strictly external in `ce_files/models/`).
+   - Verify `app-debug.apk` size `< 30 MB` (weights strictly external in `ce_files/models/`).
 3. **Documentation Sync (`docs/V2_DEVICE_VERIFICATION.md`, `docs/ARCHITECTURE.md`, `docs/ROADMAP.md`, `docs/PROGRESS.md`)**:
    - Record exact host/build results and mark any unrun hardware benchmarks explicitly as `PENDING_DEVICE` (never fabricate metrics!).
 

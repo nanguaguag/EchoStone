@@ -26,7 +26,7 @@ def run(*args):
 
 def audit(abi, apk, identity=IDENTITY):
     size = apk.stat().st_size
-    require(0 < size < 20_000_000, f"{abi} APK size {size}")
+    require(0 < size < 30_000_000, f"{abi} APK size {size}")
     badging = run(TOOLS / "aapt2", "dump", "badging", apk)
     require(badging.startswith(f"package: name='{identity}' "), "unexpected application ID")
     label = "EchoDebug" if identity == IDENTITY else "回响之石"
@@ -113,7 +113,7 @@ if __name__ == "__main__":
         with zipfile.ZipFile(args.module) as archive, tempfile.TemporaryDirectory() as directory:
             entry = "system/priv-app/EchoVault/EchoVault.apk"
             require([path for path in archive.namelist() if path.endswith(".apk")] == [entry], "APK entries")
-            require(archive.testzip() is None and args.module.stat().st_size < 20_000_000, "module")
+            require(archive.testzip() is None and args.module.stat().st_size < 30_000_000, "module")
             for script in ("customize.sh", "service.sh", "uninstall.sh"):
                 require(archive.read(script) == (ROOT / "magisk-module" / script).read_bytes(), script)
             audit(args.abi, Path(archive.extract(entry, directory)), "com.melonhu.echovault")

@@ -79,13 +79,80 @@ internal class SenseVoiceAsrEngine(
         }
     }
 
-    suspend fun enroll(file: File): FloatArray {
-        check(AiBatchPolicy.eligible(context))
+    suspend fun enroll(
+        file: File,
+        startMs: Long = 0L,
+        endMs: Long = 0L,
+        foreground: Boolean = false,
+        requestId: Long = 0L
+    ): FloatArray {
+        fun allowed() = if (foreground) AiBatchPolicy.foregroundAsrEligible(context) else AiBatchPolicy.eligible(context)
+        check(allowed())
         val root = storage.ceAudioRoot().canonicalFile
         require(file.canonicalFile.parentFile?.parentFile == root && file.name.endsWith(".opus.enc"))
-        val values = JSONArray(infer(file, android.os.Bundle().apply { putBoolean("enroll", true) }))
+        val options = android.os.Bundle().apply {
+            putBoolean("enroll", true)
+            if (endMs > startMs) {
+                putLong("startMs", startMs.coerceAtLeast(0L))
+                putLong("endMs", endMs)
+            }
+            if (foreground) {
+                putBoolean("foreground", true)
+                putLong("requestId", requestId)
+            }
+        }
+        val values = JSONArray(infer(file, options, foreground, requestId, ::allowed))
         require(values.length() in 1..1024)
         return FloatArray(values.length()) { values.getDouble(it).toFloat() }
+    }
+
+    suspend fun relabelSegment(
+        uuid: String,
+        foreground: Boolean = true,
+        requestId: Long = 0L
+    ): Result<List<Utterance>> = withContext(Dispatchers.IO) {
+        fun allowed() = if (foreground) AiBatchPolicy.foregroundAsrEligible(context) else AiBatchPolicy.eligible(context)
+        try {
+            storage.requireCeAvailable()
+            check(allowed())
+            SqlcipherSegmentStore(context, storage).use { store ->
+                val row = store.byUuid(uuid) ?: throw IOException("Missing segment")
+                val file = File(storage.ceAudioRoot(), row.relativePath).canonicalFile
+                val root = storage.ceAudioRoot().canonicalFile
+                require(file.parentFile?.parentFile == root && file.isFile)
+                val turns = store.transcripts.utterancesForSegment(uuid)
+                if (turns.isEmpty()) return@withContext Result.success(emptyList())
+                val ranges = JSONArray().apply {
+                    turns.forEach { t ->
+                        put(org.json.JSONObject().put("index", t.index).put("start", t.startMs).put("end", t.endMs))
+                    }
+                }
+                val options = store.speakers.options(knownOnly = false).apply {
+                    putBoolean("relabel", true)
+                    putString("ranges", ranges.toString())
+                    if (foreground) {
+                        putBoolean("foreground", true)
+                        putLong("requestId", requestId)
+                    }
+                }
+                val raw = infer(file, options, foreground, requestId, ::allowed)
+                val parsed = JSONArray(raw)
+                val updates = buildMap {
+                    for (i in 0 until parsed.length()) {
+                        val obj = parsed.getJSONObject(i)
+                        put(obj.getInt("index"), obj.getString("speaker"))
+                    }
+                }
+                currentCoroutineContext().ensureActive()
+                check(allowed())
+                store.transcripts.updateSpeakers(uuid, updates)
+                Result.success(store.transcripts.utterancesForSegment(uuid))
+            }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            Result.failure(IOException("Relabel unavailable"))
+        }
     }
 
     suspend fun health(file: File, sleep: Boolean, phrase: String): JSONArray {

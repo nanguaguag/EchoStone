@@ -45,8 +45,8 @@ internal fun DiagnosticsUiState.readiness(): List<SetupItem> = with(privileges) 
             SetupTarget.APP),
         SetupItem("麦克风和通知", recordAudioGranted && notificationsGranted, SetupTarget.PERMISSION),
         SetupItem("LSPosed · 系统框架", bridgeApiVersion?.let { it > 0 }, SetupTarget.SCOPE),
-        SetupItem("LSPosed · 系统界面", null, SetupTarget.SCOPE),
-        SetupItem("VoIP · 通话作用域", true.takeIf { voipActive }, SetupTarget.VAULT),
+        SetupItem("LSPosed · 系统界面", true.takeIf { systemUiHookConnected }, SetupTarget.SCOPE),
+        SetupItem("VoIP · 通话作用域", true.takeIf { voipActive || voipHookConnected }, SetupTarget.VAULT),
         SetupItem("电池优化豁免", dozeExempt, SetupTarget.BATTERY),
         SetupItem("后台运行权限", if (backgroundRestricted) false else backgroundOps, SetupTarget.APP),
         SetupItem("使用情况访问", usageAccessGranted, SetupTarget.USAGE),
@@ -57,9 +57,9 @@ internal fun DiagnosticsUiState.readiness(): List<SetupItem> = with(privileges) 
 }
 
 private fun readinessHint(item: SetupItem): String = when {
-    item.label.startsWith("LSPosed · 系统界面") -> "无法由应用自检，需在 LSPosed 手工勾选系统界面作用域"
-    item.label.startsWith("LSPosed · 系统框架") -> "依赖系统框架开机心跳回报，重启后自动刷新"
-    item.label.startsWith("VoIP") -> "仅在白名单 VoIP 通话激活时上报，平时待机显示待核对"
+    item.label.startsWith("LSPosed · 系统界面") -> "由系统界面进程回报；勾选后如仍待核对，请重启系统界面或手机"
+    item.label.startsWith("LSPosed · 系统框架") -> "由系统框架心跳回报；刚勾选或重装应用后请亮屏等待数秒或重启"
+    item.label.startsWith("VoIP") -> "白名单通话应用启动并上报后即显示已就绪（需同时在 LSPosed 勾选）"
     item.label.startsWith("系统安装") -> "刷入 Magisk/KSU 特权模块后可获开机直启与通话录制"
     item.label.startsWith("模型文件") -> "按文件大小快速计数，完整 SHA-256 校验请进入模型页"
     item.label.startsWith("使用情况") -> "用于区分外放媒体与会议应用（可选授权）"

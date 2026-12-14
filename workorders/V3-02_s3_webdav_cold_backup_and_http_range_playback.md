@@ -15,7 +15,7 @@ Implement `ColdBackupPort` for S3-compatible object storage (Cloudflare R2, Back
 ## 2. Deliverables
 
 1. **Verified Lightweight HTTP / S3 SigV4 & WebDAV Client (`core/sync/`, `gradle/libs.versions.toml`)**:
-   - Declare verified `OkHttp` (or minimal HTTP stack) in `gradle/libs.versions.toml` — avoid bloated full cloud SDKs that blow past the `< 20 MB` per-ABI APK budget.
+   - Declare verified `OkHttp` (or minimal HTTP stack) in `gradle/libs.versions.toml` — avoid bloated full cloud SDKs that blow past the `< 30 MB` per-ABI APK budget.
    - Implement AWS Signature Version 4 (`PutObject`, `HeadObject`, `GetObject` with `Range: bytes=start-end`) and WebDAV (`MKCOL`, `PUT`, `HEAD`, `GET` with `Range`).
    - Store endpoint URLs and credentials strictly in Keystore-encrypted CE config (`ce_files/vault/`), never in plain SharedPreferences or Logcat; obfuscate remote object keys via salted SHA-256 (`YYYY/<salted_hash>.agebin`).
 2. **Nightly Cold Archiver Worker (`core/sync/ColdArchiveWorker.kt`, `core/ports/ColdBackupPort`)**:

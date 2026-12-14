@@ -15,7 +15,7 @@ Implement `LlmSummarizerPort` backed by a 4-bit quantized 3B local LLM (`llama.c
 ## 2. Deliverables
 
 1. **Verified `llama.cpp` / `MNN-LLM` Native Target & 16KB Check (`gradle/libs.versions.toml` / CMake)**:
-   - Integrate verified `llama.cpp` or `MNN-LLM` native library targeting `arm64-v8a` & `x86_64`, verifying `llvm-readelf -lW` `0x4000` ELF alignment and keeping APK `< 20 MB` per ABI (model weights strictly external in `ce_files/models/`).
+   - Integrate verified `llama.cpp` or `MNN-LLM` native library targeting `arm64-v8a` & `x86_64`, verifying `llvm-readelf -lW` `0x4000` ELF alignment and keeping APK `< 30 MB` per ABI (model weights strictly external in `ce_files/models/`).
    - Pin official 4-bit quantized 3B model metadata (size + SHA-256) in `ModelManager`.
 2. **Strict Memory & Power Preflight (`core/ai/AiBatchPolicy.kt`, `core/ai/LocalLlmEngine.kt`)**:
    - Enforce **unattended batch gate**: `ActivityManager.MemoryInfo.totalMem >= 7_500_000_000L` (8 GB+ devices), `lowMemory == false`, `Charging + Screen Off + Idle + Unlocked + Unmetered Wi-Fi + Non-Severe Thermal`.
