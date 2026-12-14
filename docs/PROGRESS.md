@@ -4,6 +4,28 @@
 
 ## Current Status
 
+### Fix `:ai` CED Short-Window `SIGABRT` & Foreground ASR 32-Item Cap · 2026-12-14
+
+1. **Root Cause (Live ADB `192.168.31.180:5554`)**: While plugged in (`AC powered: true`, `Thermal Status: 0`), `NightlyAiBatchWorker` ran `AudioHealthTagger` (`ced.int8.onnx`) on the shared `:ai` process and repeatedly crashed it with `SIGABRT` (`Ort::Exception` in `/patch_embed/proj/Conv`: `Invalid input shape: {64,9}`) on trailing audio windows shorter than 16 Mel frames. When `:ai` died, foreground ASR received `IOException("ASR unavailable")` and aborted immediately at `1/32`.
+2. **Fixes**:
+   - `AudioHealthTagger`: Added `AcousticCounts.MIN_CED_SAMPLES = 16000` (1.0 s) and `shouldRunCedTagging()`; short trailing windows still compute SPL dose and KWS without invoking CED `Conv`.
+   - `NightlyAiBatchWorker`: Added `blockedHealthUuids` to isolate non-corrupt health failures and prevent 16-pass crash/retry loops.
+   - `SqlcipherSegmentStore` / `TimelineViewModel`: Added `pendingAsrCount()` for the true total, `pendingAsr(newestFirst = false)`, batched foreground ASR loop processing all pending segments newest-first, and tolerated up to 2 transient `:ai` restarts (`consecutiveFailures >= 3` breaks cleanly).
+   - Added `cedSkipsShortTrailingWindowsToPreventNativeShapeAbort` in `HealthRadarAndKwsTest`.
+
+```text
+1/1 Test #1: echovault_dsp_host_tests ......... Passed 0.09 sec (ECHOVAULT_HAS_OPUS=1)
+app [109, 0, 0, 0]
+xposed-module [17, 0, 0, 0]
+PASS Xposed runtime
+PASS arm64-v8a 18647206 bytes, 8 libraries, signature, identity, ZIP and Xposed
+PASS x86_64 19998862 bytes, 8 libraries, signature, identity, ZIP and Xposed
+PASS module 18380004 bytes
+PENDING_DEVICE no device accessed during host checks
+```
+
+Next focus — optional user confirmation to install updated `arm64-v8a` APK / Magisk module on `192.168.31.180:5554` and verify zero `:ai` crashes plus continuous foreground ASR beyond 32 items. *(Note: `x86_64` APK has ~1.1 KB headroom under 20 MB.)*
+
 ### EchoStone Rebrand, Configurable Charging/Foreground ASR & UX Polish (`ADR-024`) · 2026-12-14
 
 1. **ADB Diagnosis (External Mic Backoff)**: Confirmed on `192.168.31.180:5554` that `dumpsys audio` had `MODE_NORMAL` and zero active recorders (`com.miui.voiceassist` ended at `19:36:00`), while `com.melonhu.echovault` was still running the pre-Batch-B1 APK (`lastUpdateTime=2026-12-14 16:13:43`, `:guardian` pid `3296` alive since `16:20:03`). After `src:MIC` (`session:129`, Classroom live captions) ended at `16:24:03`, `classroomMicActive = true` remained latched because that older build lacked `IBinder` leases and `NonCancellable` cleanup (already fixed in `AUDIT-B1`).

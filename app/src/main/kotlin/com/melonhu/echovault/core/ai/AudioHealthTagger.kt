@@ -42,6 +42,10 @@ internal class AcousticCounts {
     companion object {
         // Default 0 dBFS -> 94 dB SPL nominal MEMS microphone reference (can be adjusted per device).
         const val DEFAULT_REFERENCE_SPL_DB = 94.0
+        // CED /patch_embed/proj/Conv requires >= 16 Mel frames; skipping windows < 1.0 s prevents native Ort::Exception SIGABRT.
+        const val MIN_CED_SAMPLES = 16000
+
+        fun shouldRunCedTagging(sampleCount: Int): Boolean = sampleCount >= MIN_CED_SAMPLES
 
         fun estimateSplDb(samples: FloatArray, count: Int, referenceSplDb: Double = DEFAULT_REFERENCE_SPL_DB): Double {
             if (count <= 0) return 0.0
@@ -124,13 +128,17 @@ internal class AudioHealthTagger(private val models: ModelManager, private val c
                     val duration = used / 16L
                     val slice = if (used == samples.size) samples else samples.copyOf(used)
                     val db = AcousticCounts.estimateSplDb(slice, used)
-                    val window = tagger.createStream()
-                    try {
-                        window.acceptWaveform(slice, 16000)
-                        val labels = tagger.compute(window, 10).filter { it.prob >= 0.35f }.map { it.index }.toSet()
-                        counts.observe(labels, position, duration, sleep, calibratedDb = db)
-                    } finally {
-                        window.release()
+                    if (AcousticCounts.shouldRunCedTagging(used)) {
+                        val window = tagger.createStream()
+                        try {
+                            window.acceptWaveform(slice, 16000)
+                            val labels = tagger.compute(window, 10).filter { it.prob >= 0.35f }.map { it.index }.toSet()
+                            counts.observe(labels, position, duration, sleep, calibratedDb = db)
+                        } finally {
+                            window.release()
+                        }
+                    } else {
+                        counts.observe(emptySet(), position, duration, sleep, calibratedDb = db)
                     }
                     if (stream != null) {
                         checkpoint()

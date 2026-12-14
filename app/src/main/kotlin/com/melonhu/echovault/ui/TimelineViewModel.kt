@@ -231,30 +231,48 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
                 if (!settings.autoTranscribeOnOpen || !AiBatchPolicy.foregroundAsrEligible(app)) return@launch
                 val models = ModelManager(storage)
                 if (!models.installed(ModelManager.sense) || !models.installed(ModelManager.tokens)) return@launch
-                val pending = runCatching { store.pendingAsr() }.getOrDefault(emptyList())
-                if (pending.isEmpty()) return@launch
-                val total = pending.size
+                var total = runCatching { store.pendingAsrCount() }.getOrDefault(0)
+                if (total <= 0) return@launch
                 val engine = SenseVoiceAsrEngine(app, storage)
+                val failedIds = mutableSetOf<Long>()
                 var done = 0
+                var consecutiveFailures = 0
                 mutable.update { it.copy(foregroundAsr = ForegroundAsrProgress(0, total, true)) }
-                for (row in pending.asReversed()) {
-                    ensureActive()
-                    if (!AiBatchPolicy.foregroundAsrEligible(app)) break
-                    val file = File(storage.ceAudioRoot(), row.relativePath)
-                    if (!file.isFile || file.length() != row.sizeBytes || !file.canRead()) {
-                        runCatching { store.skipAsr(row.id) }
-                    } else {
-                        val reqId = foregroundAsrSeq.incrementAndGet()
-                        val res = engine.transcribeSegment(file.path, foreground = true, requestId = reqId)
-                        if (res.exceptionOrNull() is CorruptAudioException) {
+                while (isActive && AiBatchPolicy.foregroundAsrEligible(app)) {
+                    val batch = runCatching { store.pendingAsr(newestFirst = true) }
+                        .getOrDefault(emptyList())
+                        .filterNot { it.id in failedIds }
+                    if (batch.isEmpty()) break
+                    for (row in batch) {
+                        ensureActive()
+                        if (!AiBatchPolicy.foregroundAsrEligible(app)) return@launch
+                        val file = File(storage.ceAudioRoot(), row.relativePath)
+                        if (!file.isFile || file.length() != row.sizeBytes || !file.canRead()) {
                             runCatching { store.skipAsr(row.id) }
-                        } else if (res.isFailure) {
-                            break
+                            consecutiveFailures = 0
+                            done++
+                        } else {
+                            val reqId = foregroundAsrSeq.incrementAndGet()
+                            val res = engine.transcribeSegment(file.path, foreground = true, requestId = reqId)
+                            if (res.isSuccess) {
+                                consecutiveFailures = 0
+                                done++
+                            } else if (res.exceptionOrNull() is CorruptAudioException) {
+                                runCatching { store.skipAsr(row.id) }
+                                consecutiveFailures = 0
+                                done++
+                            } else {
+                                failedIds.add(row.id)
+                                consecutiveFailures++
+                                if (consecutiveFailures >= 3) return@launch
+                                delay(400)
+                                continue
+                            }
                         }
+                        if (done > total) total = done
+                        mutable.update { it.copy(foregroundAsr = ForegroundAsrProgress(done, total, true)) }
+                        load(state.value.filters)
                     }
-                    done++
-                    mutable.update { it.copy(foregroundAsr = ForegroundAsrProgress(done, total, true)) }
-                    load(state.value.filters)
                 }
             } catch (cancel: CancellationException) {
                 throw cancel

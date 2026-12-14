@@ -65,9 +65,10 @@ internal class NightlyAiBatchWorker(context: Context, params: WorkerParameters) 
                 }
                 if (models.installed(ModelManager.ced) && models.installed(ModelManager.labels)) {
                     val phrase = context.getSharedPreferences("kws", 0).getString("phrase", "").orEmpty()
+                    val blockedHealthUuids = mutableSetOf<String>()
                     var healthPasses = 0
                     while (allowed() && healthPasses < 16) {
-                        val batch = store.pendingHealth()
+                        val batch = store.pendingHealth().filterNot { it.segmentUuid in blockedHealthUuids }
                         if (batch.isEmpty()) break
                         healthPasses++
                         for (row in batch) {
@@ -90,7 +91,8 @@ internal class NightlyAiBatchWorker(context: Context, params: WorkerParameters) 
                             } catch (_: CorruptAudioException) {
                                 if (allowed()) store.health.skipCorrupt(row.segmentUuid)
                             } catch (_: Exception) {
-                                // Keep transient failures pending independently of ASR.
+                                // Isolate transient failures so one segment cannot loop or block remaining segments.
+                                blockedHealthUuids.add(row.segmentUuid)
                             }
                         }
                     }

@@ -86,4 +86,13 @@ class HealthRadarAndKwsTest {
         assertEquals("记 录 @记录", com.melonhu.echovault.audio.SherpaLiveKwsBackend.encodeCustomKeywords("记录", tokens, builtins))
         assertNull(com.melonhu.echovault.audio.SherpaLiveKwsBackend.encodeCustomKeywords("火星", tokens, builtins))
     }
+
+    @Test
+    fun cedSkipsShortTrailingWindowsToPreventNativeShapeAbort() {
+        assertFalse(AcousticCounts.shouldRunCedTagging(0))
+        assertFalse(AcousticCounts.shouldRunCedTagging(1600))
+        assertFalse(AcousticCounts.shouldRunCedTagging(AcousticCounts.MIN_CED_SAMPLES - 1))
+        assertTrue(AcousticCounts.shouldRunCedTagging(AcousticCounts.MIN_CED_SAMPLES))
+        assertTrue(AcousticCounts.shouldRunCedTagging(80000))
+    }
 }

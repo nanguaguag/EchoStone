@@ -434,10 +434,17 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
         }
     }
 
-    fun pendingAsr() = query(
+    fun pendingAsr(newestFirst: Boolean = false) = query(
         "storage_tier='CE_HOT' AND asr_status=0 AND (flags & 5)=0",
-        null, "start_epoch_ms ASC, id ASC", "32"
+        null,
+        if (newestFirst) "start_epoch_ms DESC, id DESC" else "start_epoch_ms ASC, id ASC",
+        "32"
     )
+
+    fun pendingAsrCount(): Int = readable().rawQuery(
+        "SELECT count(*) FROM audio_segments WHERE storage_tier='CE_HOT' AND asr_status=0 AND (flags & 5)=0",
+        emptyArray()
+    ).use { if (it.moveToFirst()) it.getInt(0) else 0 }
 
     fun skipAsr(id: Long) {
         writable().execSQL("UPDATE audio_segments SET asr_status=2 WHERE id=? AND asr_status=0", arrayOf(id))
