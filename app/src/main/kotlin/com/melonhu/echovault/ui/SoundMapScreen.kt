@@ -51,11 +51,16 @@ import java.util.Date
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun SoundMapScreen(keys: List<String>, vm: TimelineViewModel, filters: SearchFilters) {
+internal fun SoundMapScreen(
+    keys: List<String>,
+    vm: TimelineViewModel,
+    filters: SearchFilters,
+    onOpenCaptureSettings: () -> Unit = {}
+) {
     var show by remember { mutableStateOf(false) }
     AssistChip(
         onClick = { show = true },
-        label = { Text(if (filters.cell != null) "声音地图 · 已选" else "声音地图") },
+        label = { Text(if (filters.cell != null) "地点 · 已选" else "地点") },
         leadingIcon = { Icon(Icons.Outlined.LocationOn, null, Modifier.size(16.dp)) }
     )
     if (!show) return
@@ -81,12 +86,18 @@ internal fun SoundMapScreen(keys: List<String>, vm: TimelineViewModel, filters: 
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(VaultDimens.SectionGap)
         ) {
-            Text("声音地图 · 时空足迹", style = MaterialTheme.typography.headlineSmall)
+            Text("声音地图", style = MaterialTheme.typography.headlineSmall)
             if (keys.isEmpty()) {
                 EmptyStateCard(
                     icon = Icons.Outlined.LocationOn,
-                    title = "暂无可回溯的地点分组",
-                    subtitle = "请在右上角「录音场景」中开启声音地图并授权位置权限，仅保存本地加盐摘要。"
+                    title = "还没有地点足迹",
+                    subtitle = "在「设置 → 采集与场景」中开启声音地图并授权位置后，可按地点回溯录音。",
+                    action = {
+                        Button(onClick = {
+                            show = false
+                            onOpenCaptureSettings()
+                        }) { Text("前往开启") }
+                    }
                 )
                 return@Column
             }

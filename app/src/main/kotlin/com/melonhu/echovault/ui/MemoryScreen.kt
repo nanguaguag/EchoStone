@@ -8,24 +8,100 @@ import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Article
-import androidx.compose.material.icons.outlined.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.CloudDone
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Lightbulb
+import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.PlayCircle
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Star
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Whatshot
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.InputChip
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -33,19 +109,23 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.melonhu.echovault.R
-import com.melonhu.echovault.audio.SceneAutomationEngine
-import com.melonhu.echovault.audio.SceneRules
+import com.melonhu.echovault.audio.CaptureSourceMode
+import com.melonhu.echovault.core.ai.DownloadState
 import com.melonhu.echovault.core.ai.ModelAsset
 import com.melonhu.echovault.core.ai.ModelManager
 import com.melonhu.echovault.storage.SegmentRecord
 import com.melonhu.echovault.ui.components.BadgeTone
 import com.melonhu.echovault.ui.components.EmptyStateCard
+import com.melonhu.echovault.ui.components.HelpInfoButton
 import com.melonhu.echovault.ui.components.InlineStatusBanner
 import com.melonhu.echovault.ui.components.SettingSwitchRow
 import com.melonhu.echovault.ui.components.StatusBadge
@@ -53,18 +133,15 @@ import com.melonhu.echovault.ui.components.TonalSectionCard
 import com.melonhu.echovault.ui.components.VaultDivider
 import com.melonhu.echovault.ui.components.VaultSurfaceTone
 import com.melonhu.echovault.ui.theme.VaultDimens
+import com.melonhu.echovault.ui.theme.VaultTheme
 import com.melonhu.echovault.ui.theme.tabular
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.ui.input.pointer.pointerInput
 
 private val date = DateTimeFormatter.ofPattern("MM 月 dd 日  HH:mm").withZone(ZoneId.systemDefault())
 private fun time(ms: Long) = "%02d:%02d".format(ms / 60000, ms / 1000 % 60)
+
 internal fun sourceDisplayLabel(tag: String) = when (tag) {
     "bt" -> "蓝牙"
     "amb" -> "环境音"
@@ -82,57 +159,76 @@ internal fun emotionDisplayLabel(tag: String?) = when (tag?.uppercase()) {
     else -> tag.orEmpty()
 }
 
+internal fun guardianPillStatus(state: DiagnosticsUiState): String = when {
+    state.pid <= 0 -> "正在连接录音服务…"
+    state.ramActive -> "仅内存回溯 · 运行中"
+    state.serviceRunning -> when (state.activeMode) {
+        CaptureSourceMode.AMBIENT_GUARDIAN -> "正在聆听 · 环境音"
+        CaptureSourceMode.CELLULAR_VOICE_CALL -> "正在录制 · 蜂窝通话"
+        CaptureSourceMode.VOIP_BYPASS -> "正在录制 · 网络通话"
+        CaptureSourceMode.MEDIA_PLAYBACK_SUPPRESSED -> "外放播放 · 已自动暂停"
+        CaptureSourceMode.EXTERNAL_APP_BACKOFF -> "其他应用用麦 · 已退避"
+        CaptureSourceMode.PRIVACY_MUTED -> "隐私静音区 · 已暂停"
+        CaptureSourceMode.IDLE -> "录音守护 · 待机中"
+    }
+    state.guardianArmed && !state.privileges.recordAudioGranted -> "缺少麦克风权限"
+    state.guardianArmed -> "录音守护已启用 · 待恢复"
+    else -> "录音未开启"
+}
+
 @Composable
 internal fun MemoryScreen(
-    vm: TimelineViewModel, review: () -> Unit, diagnostics: @Composable (() -> Unit, (Int) -> Unit) -> Unit
+    vm: TimelineViewModel,
+    diagnosticsState: DiagnosticsUiState,
+    actions: GuardianActions
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
-    var tab by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(0) }
-    var confirm by remember { mutableStateOf(false) }
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var settingsRoute by rememberSaveable { mutableStateOf(SettingsRoute.ROOT) }
+    var confirmShred by remember { mutableStateOf(false) }
     val row = state.selected
-    if (confirm) {
+
+    if (confirmShred) {
         AlertDialog(
-            onDismissRequest = { confirm = false },
+            onDismissRequest = { confirmShred = false },
             icon = {
-                Icon(
-                    Icons.Outlined.Delete,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.error
-                )
+                Icon(Icons.Outlined.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error)
             },
-            title = { Text("删除最近 15 分钟？") },
-            text = { Text("与这段时间重叠的整条录音、收藏和转写会被永久删除，全部内存回溯也会清空。该操作无法撤销。") },
+            title = { Text("抹除最近 15 分钟？") },
+            text = { Text("这 15 分钟内的录音、收藏和文字都会被永久删除，内存回溯也会清空。操作无法撤销。") },
             confirmButton = {
                 Button(
-                    onClick = { confirm = false; vm.shred() },
+                    onClick = { confirmShred = false; vm.shred() },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.error,
                         contentColor = MaterialTheme.colorScheme.onError
                     )
-                ) { Text("永久删除") }
+                ) { Text("永久抹除") }
             },
-            dismissButton = { TextButton({ confirm = false }) { Text("取消") } }
+            dismissButton = { TextButton({ confirmShred = false }) { Text("取消") } }
         )
     }
+
     if (row != null) {
         BackHandler { vm.back() }
-        Conversation(state, row, vm) { confirm = true }
+        Conversation(state, row, vm) { confirmShred = true }
         return
     }
+
     val navItems = listOf(
         stringResource(R.string.timeline) to Icons.Outlined.GraphicEq,
         stringResource(R.string.briefing) to Icons.AutoMirrored.Outlined.Article,
-        stringResource(R.string.vault) to Icons.Outlined.Lock,
-        stringResource(R.string.models) to Icons.Outlined.Memory,
-        stringResource(R.string.console) to Icons.Outlined.Tune
+        stringResource(R.string.settings) to Icons.Outlined.Settings
     )
     val navDividerColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+    val showNavBar = !(tab == 2 && settingsRoute != SettingsRoute.ROOT)
+
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 600.dp
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
             bottomBar = {
-                if (!wide) {
+                if (!wide && showNavBar) {
                     NavigationBar(
                         modifier = Modifier.drawBehind {
                             drawLine(
@@ -148,7 +244,10 @@ internal fun MemoryScreen(
                         navItems.forEachIndexed { i, item ->
                             NavigationBarItem(
                                 selected = tab == i,
-                                onClick = { tab = i },
+                                onClick = {
+                                    if (i == 2 && tab == 2) settingsRoute = SettingsRoute.ROOT
+                                    tab = i
+                                },
                                 icon = { Icon(item.second, contentDescription = null) },
                                 label = { Text(item.first, maxLines = 1, softWrap = false) }
                             )
@@ -159,14 +258,15 @@ internal fun MemoryScreen(
         ) { padding ->
             Row(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
                 if (wide) {
-                    NavigationRail(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                    ) {
+                    NavigationRail(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
                         Spacer(Modifier.height(12.dp))
                         navItems.forEachIndexed { i, item ->
                             NavigationRailItem(
                                 selected = tab == i,
-                                onClick = { tab = i },
+                                onClick = {
+                                    if (i == 2 && tab == 2) settingsRoute = SettingsRoute.ROOT
+                                    tab = i
+                                },
                                 icon = { Icon(item.second, contentDescription = null) },
                                 label = { Text(item.first, maxLines = 1, softWrap = false) }
                             )
@@ -178,14 +278,36 @@ internal fun MemoryScreen(
                     Crossfade(
                         targetState = tab,
                         animationSpec = tween(160),
-                        label = "页面切换"
+                        label = "主导航切换"
                     ) { page ->
                         when (page) {
-                            0 -> Timeline(state, vm, review)
-                            1 -> Briefing(vm)
-                            2 -> VaultSettings(review)
-                            3 -> Models(state, vm)
-                            else -> diagnostics({ confirm = true }, { tab = it })
+                            0 -> EchoHome(
+                                state = state,
+                                vm = vm,
+                                diagnostics = diagnosticsState,
+                                actions = actions,
+                                onRequestShred = { confirmShred = true },
+                                onOpenCaptureSettings = {
+                                    settingsRoute = SettingsRoute.CAPTURE
+                                    tab = 2
+                                }
+                            )
+                            1 -> Briefing(
+                                vm = vm,
+                                onOpenModels = {
+                                    settingsRoute = SettingsRoute.AI_SYNC
+                                    tab = 2
+                                }
+                            )
+                            else -> SettingsHub(
+                                route = settingsRoute,
+                                onRouteChange = { settingsRoute = it },
+                                diagnosticsState = diagnosticsState,
+                                actions = actions,
+                                timelineState = state,
+                                timelineVm = vm,
+                                onRequestShred = { confirmShred = true }
+                            )
                         }
                     }
                 }
@@ -196,24 +318,22 @@ internal fun MemoryScreen(
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-private fun Timeline(state: TimelineState, vm: TimelineViewModel, review: () -> Unit) {
-    val context = LocalContext.current.applicationContext
-    val gate = (LocalActivity.current as? MainActivity)?.gate
+private fun EchoHome(
+    state: TimelineState,
+    vm: TimelineViewModel,
+    diagnostics: DiagnosticsUiState,
+    actions: GuardianActions,
+    onRequestShred: () -> Unit,
+    onOpenCaptureSettings: () -> Unit
+) {
     val f = state.filters
     var showFilterSheet by remember { mutableStateOf(false) }
-    var sceneTick by remember { mutableIntStateOf(0) }
-    var sceneRules by remember { mutableStateOf<SceneRules?>(null) }
+    var showQuickControl by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) { vm.refresh() }
-    LaunchedEffect(sceneTick) {
-        sceneRules = withContext(Dispatchers.IO) {
-            runCatching { SceneAutomationEngine(context).load() }.getOrNull()
-        }
-    }
 
-    val extraFilterCount = listOfNotNull(f.source, f.emotion, f.speaker, f.anchor, f.cell).size +
+    val activeFilterCount = listOfNotNull(f.source, f.emotion, f.speaker, f.anchor, f.cell).size +
         (if (f.inspirationOnly) 1 else 0) + (if (!f.hybrid) 1 else 0)
-    val sceneSummary = remember(sceneRules) { sceneRulesSummary(sceneRules) }
 
     if (showFilterSheet) {
         TimelineFilterSheet(
@@ -225,65 +345,43 @@ private fun Timeline(state: TimelineState, vm: TimelineViewModel, review: () -> 
         )
     }
 
+    if (showQuickControl) {
+        GuardianQuickControlSheet(
+            state = diagnostics,
+            actions = actions,
+            onRequestShred = {
+                showQuickControl = false
+                onRequestShred()
+            },
+            onOpenCaptureSettings = {
+                showQuickControl = false
+                onOpenCaptureSettings()
+            },
+            onDismiss = { showQuickControl = false }
+        )
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = VaultDimens.ScreenHorizontal),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 12.dp, bottom = 2.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = stringResource(R.string.app_name),
-                    color = MaterialTheme.colorScheme.primary,
-                    style = MaterialTheme.typography.labelLarge
-                )
-                Text(
-                    text = stringResource(R.string.timeline_title),
-                    style = MaterialTheme.typography.headlineMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            SceneSettings(onSaved = { sceneTick++ })
-            if (gate != null) {
-                IconButton({ gate.authenticate(true) }) {
-                    Icon(
-                        if (gate.enabled) Icons.Outlined.Lock else Icons.Outlined.LockOpen,
-                        if (gate.enabled) "关闭应用锁" else "开启应用锁"
-                    )
-                }
-            }
-            IconButton({ vm.refresh() }) { Icon(Icons.Outlined.Refresh, "刷新") }
-            FilledTonalButton(
-                onClick = review,
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-            ) { Text("SOS") }
-        }
+        Text(
+            text = stringResource(R.string.timeline),
+            style = MaterialTheme.typography.headlineMedium,
+            modifier = Modifier.padding(top = 14.dp)
+        )
 
-        if (sceneSummary.isNotEmpty()) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                StatusBadge(
-                    label = "场景：$sceneSummary",
-                    icon = Icons.Outlined.Settings,
-                    tone = BadgeTone.Secondary
-                )
-            }
-        }
+        // Block 1: Single-row Live Guardian Status Pill
+        LiveGuardianPill(
+            state = diagnostics,
+            onToggleGuardian = actions.onToggleGuardian,
+            onFreeze = actions.onFreeze,
+            onOpenQuickSheet = { showQuickControl = true }
+        )
 
-        if (gate != null && gate.message.isNotEmpty()) {
-            InlineStatusBanner(gate.message, icon = Icons.Outlined.Info, tone = BadgeTone.Error)
-        }
-
+        // Block 2: Search bar + 3 disciplined utility pills (Ask / Place / Filter)
         OutlinedTextField(
             value = f.term,
             onValueChange = { vm.filters(f.copy(term = it)) },
@@ -329,47 +427,23 @@ private fun Timeline(state: TimelineState, vm: TimelineViewModel, review: () -> 
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                ExobrainRagSheet(f, vm)
-                SoundMapScreen(state.cells, vm, f)
-                if (f.cell != null) {
-                    InputChip(
-                        selected = true,
-                        onClick = { vm.filters(f.atPlace(null)) },
-                        label = { Text("清除地点") },
-                        trailingIcon = { Icon(Icons.Outlined.Close, null, Modifier.size(16.dp)) }
-                    )
-                }
-                FilterChip(
-                    selected = f == SearchFilters(),
-                    onClick = { vm.filters(SearchFilters()) },
-                    label = { Text("全部") }
-                )
-                FilterChip(
-                    selected = f.inspirationOnly,
-                    onClick = { vm.filters(f.copy(inspirationOnly = !f.inspirationOnly)) },
-                    label = { Text("灵感") },
-                    leadingIcon = { Icon(Icons.Outlined.Lightbulb, null, Modifier.size(16.dp)) }
-                )
-                FilterChip(
-                    selected = f.emotion == "ANGRY",
-                    onClick = { vm.filters(f.copy(emotion = "ANGRY".takeUnless { it == f.emotion })) },
-                    label = { Text("冲突") },
-                    leadingIcon = { Icon(Icons.Outlined.Whatshot, null, Modifier.size(16.dp)) }
+            ExobrainRagSheet(f, vm)
+            SoundMapScreen(state.cells, vm, f, onOpenCaptureSettings = onOpenCaptureSettings)
+            Spacer(Modifier.weight(1f))
+            if (f.cell != null) {
+                InputChip(
+                    selected = true,
+                    onClick = { vm.filters(f.atPlace(null)) },
+                    label = { Text("清除地点") },
+                    trailingIcon = { Icon(Icons.Outlined.Close, null, Modifier.size(16.dp)) }
                 )
             }
             FilterChip(
-                selected = extraFilterCount > 0,
+                selected = activeFilterCount > 0,
                 onClick = { showFilterSheet = true },
                 label = {
                     Text(
-                        if (extraFilterCount > 0) "筛选($extraFilterCount)" else "筛选",
+                        if (activeFilterCount > 0) "筛选($activeFilterCount)" else "筛选",
                         style = MaterialTheme.typography.labelLarge.tabular()
                     )
                 },
@@ -381,7 +455,8 @@ private fun Timeline(state: TimelineState, vm: TimelineViewModel, review: () -> 
             InlineStatusBanner(state.status, icon = Icons.Outlined.Info, tone = BadgeTone.Error)
         }
 
-        androidx.compose.material3.pulltorefresh.PullToRefreshBox(
+        // Block 3: Clean breathing memory timeline (pull-to-refresh)
+        PullToRefreshBox(
             isRefreshing = state.refreshing,
             onRefresh = vm::refresh,
             modifier = Modifier.weight(1f)
@@ -390,9 +465,9 @@ private fun Timeline(state: TimelineState, vm: TimelineViewModel, review: () -> 
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     EmptyStateCard(
                         icon = Icons.Outlined.GraphicEq,
-                        title = if (f == SearchFilters()) "还没有录音记忆" else "没有匹配的片段",
-                        subtitle = if (f == SearchFilters()) "可在控制台开启录音守护并核查权限就绪状态"
-                        else "试试更短的关键词，或清除当前筛选条件",
+                        title = if (f == SearchFilters()) "还没有录音记忆" else "没有找到匹配的片段",
+                        subtitle = if (f == SearchFilters()) "轻点上方「开启」即可开始静默记录"
+                        else "换个关键词试试，或清除当前筛选",
                         action = if (f != SearchFilters()) {
                             { FilledTonalButton({ vm.filters(SearchFilters()) }) { Text("清除筛选") } }
                         } else null
@@ -422,6 +497,145 @@ private fun Timeline(state: TimelineState, vm: TimelineViewModel, review: () -> 
     }
 }
 
+@Composable
+private fun LiveGuardianPill(
+    state: DiagnosticsUiState,
+    onToggleGuardian: (Boolean) -> Unit,
+    onFreeze: () -> Unit,
+    onOpenQuickSheet: () -> Unit
+) {
+    val active = state.serviceRunning
+    val armed = state.serviceRunning || state.guardianArmed
+    val dotColor = if (active) VaultTheme.semanticColors.success else MaterialTheme.colorScheme.outline
+    val pulse = if (active) {
+        rememberInfiniteTransition(label = "pillPulse").animateFloat(
+            initialValue = 0.45f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(1100), RepeatMode.Reverse),
+            label = "dot"
+        ).value
+    } else 1f
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.large)
+            .clickable(onClick = onOpenQuickSheet),
+        shape = MaterialTheme.shapes.large,
+        color = if (active) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+        else MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(
+            1.dp,
+            if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
+            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+        )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Canvas(Modifier.size(12.dp)) {
+                if (active) {
+                    drawCircle(color = dotColor.copy(alpha = 0.25f * pulse), radius = size.minDimension / 2f)
+                }
+                drawCircle(color = dotColor, radius = size.minDimension * 0.34f)
+            }
+            Text(
+                text = guardianPillStatus(state),
+                style = MaterialTheme.typography.titleSmall,
+                color = if (active) MaterialTheme.colorScheme.onPrimaryContainer
+                else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            if (state.ramActive) {
+                OutlinedButton(
+                    onClick = onFreeze,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                ) { Text("存下来", style = MaterialTheme.typography.labelMedium) }
+            }
+            FilledTonalButton(
+                onClick = { onToggleGuardian(!armed) },
+                enabled = state.pid > 0,
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                modifier = Modifier.semantics { contentDescription = "录音守护" }
+            ) {
+                Text(if (armed) "暂停" else "开启", style = MaterialTheme.typography.labelLarge)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun GuardianQuickControlSheet(
+    state: DiagnosticsUiState,
+    actions: GuardianActions,
+    onRequestShred: () -> Unit,
+    onOpenCaptureSettings: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val armed = state.serviceRunning || state.guardianArmed
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = VaultDimens.ScreenHorizontal)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text("录音快控", style = MaterialTheme.typography.headlineSmall)
+            InlineStatusBanner(
+                message = guardianPillStatus(state),
+                icon = Icons.Outlined.GraphicEq,
+                tone = if (state.serviceRunning) BadgeTone.Success else BadgeTone.Neutral
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Button(
+                    onClick = { actions.onToggleGuardian(!armed) },
+                    enabled = state.pid > 0,
+                    modifier = Modifier.weight(1f)
+                ) { Text(if (armed) "暂停录音守护" else "开启录音守护") }
+                if (state.ramActive) {
+                    FilledTonalButton(
+                        onClick = { actions.onFreeze(); onDismiss() },
+                        modifier = Modifier.weight(1f)
+                    ) { Text("保存内存回溯") }
+                }
+            }
+            VaultDivider()
+            OutlinedButton(
+                onClick = onRequestShred,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Outlined.Delete, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.error)
+                Spacer(Modifier.size(8.dp))
+                Text("抹除最近 15 分钟录音", color = MaterialTheme.colorScheme.error)
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { onDismiss(); actions.onOpenSos() },
+                    modifier = Modifier.weight(1f)
+                ) { Text("应急求助 (SOS)") }
+                TextButton(
+                    onClick = onOpenCaptureSettings,
+                    modifier = Modifier.weight(1f)
+                ) { Text("采集与场景设置 ›") }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SegmentTimelineCard(
@@ -433,9 +647,6 @@ private fun SegmentTimelineCard(
 ) {
     val isPinned = row.flags and SegmentRecord.FLAG_PINNED != 0
     val isInspiration = row.flags and SegmentRecord.FLAG_INSPIRATION != 0
-    val isSleep = row.flags and SegmentRecord.FLAG_SLEEP != 0
-    val isFlashback = row.flags and SegmentRecord.FLAG_RAM_FLASHBACK != 0
-    val isRedacted = row.flags and SegmentRecord.FLAG_REDACTED != 0
 
     Surface(
         onClick = onClick,
@@ -449,17 +660,21 @@ private fun SegmentTimelineCard(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = date.format(Instant.ofEpochMilli(row.startEpochMs)),
+                        text = "${date.format(Instant.ofEpochMilli(row.startEpochMs))} · ${sourceDisplayLabel(row.sourceType)}",
                         style = MaterialTheme.typography.labelLarge.tabular(),
-                        color = MaterialTheme.colorScheme.primary
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
+                    Spacer(Modifier.width(8.dp))
                     Text(
                         text = if (offsetMs > 0L) "${time(offsetMs)} / ${time(row.durationMs)}" else time(row.durationMs),
                         style = MaterialTheme.typography.labelMedium.tabular(),
@@ -470,8 +685,8 @@ private fun SegmentTimelineCard(
                 Text(
                     text = excerpt.ifBlank {
                         when (row.asrStatus) {
-                            0 -> "等待离线转写"
-                            2 -> "已跳过转写（可直接回听）"
+                            0 -> "等待夜间转写，可直接点击收听"
+                            2 -> "已跳过转写，可直接收听"
                             else -> "暂无文字摘要"
                         }
                     },
@@ -482,32 +697,21 @@ private fun SegmentTimelineCard(
                     overflow = TextOverflow.Ellipsis
                 )
 
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    StatusBadge(sourceDisplayLabel(row.sourceType), tone = BadgeTone.Secondary)
-                    if (isPinned) StatusBadge("收藏", icon = Icons.Outlined.Star, tone = BadgeTone.Primary)
-                    if (isInspiration) StatusBadge("灵感", icon = Icons.Outlined.Lightbulb, tone = BadgeTone.Highlight)
-                    if (hasConflict) StatusBadge("冲突", icon = Icons.Outlined.Whatshot, tone = BadgeTone.Error)
-                    if (isSleep) StatusBadge("睡眠", tone = BadgeTone.Tertiary)
-                    if (isFlashback) StatusBadge("内存转存", tone = BadgeTone.Secondary)
-                    if (isRedacted) StatusBadge("已声纹抹除", tone = BadgeTone.Success)
-                    if (row.coldArchiveKey != null) {
-                        StatusBadge("已冷归档", icon = Icons.Outlined.CloudDone, tone = BadgeTone.Neutral)
-                    }
-                    if (!row.btDeviceName.isNullOrBlank()) {
-                        StatusBadge(row.btDeviceName, tone = BadgeTone.Neutral)
-                    }
-                    if (!row.peerDisplayRedacted.isNullOrBlank()) {
-                        StatusBadge(row.peerDisplayRedacted, tone = BadgeTone.Neutral)
+                if (isPinned || isInspiration || hasConflict) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (isInspiration) StatusBadge("灵感", icon = Icons.Outlined.Lightbulb, tone = BadgeTone.Highlight)
+                        if (isPinned) StatusBadge("收藏", icon = Icons.Outlined.Star, tone = BadgeTone.Primary)
+                        if (hasConflict) StatusBadge("冲突", icon = Icons.Outlined.Whatshot, tone = BadgeTone.Error)
                     }
                 }
             }
 
             Box(
                 modifier = Modifier
-                    .size(42.dp)
+                    .size(40.dp)
                     .clip(CircleShape)
                     .background(MaterialTheme.colorScheme.primaryContainer),
                 contentAlignment = Alignment.Center
@@ -515,7 +719,7 @@ private fun SegmentTimelineCard(
                 Icon(
                     imageVector = Icons.Outlined.PlayCircle,
                     contentDescription = "播放",
-                    modifier = Modifier.size(24.dp),
+                    modifier = Modifier.size(22.dp),
                     tint = MaterialTheme.colorScheme.onPrimaryContainer
                 )
             }
@@ -546,28 +750,28 @@ private fun TimelineFilterSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("高级筛选", style = MaterialTheme.typography.headlineSmall)
+                Text("筛选记忆", style = MaterialTheme.typography.headlineSmall)
                 TextButton(onClick = { onUpdate(SearchFilters(term = filters.term)); onDismiss() }) {
-                    Text("重置条件")
+                    Text("重置")
                 }
             }
 
-            Text("检索引擎与特殊标记", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+            Text("快捷标记与检索", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                FilterChip(
-                    selected = filters.hybrid,
-                    onClick = { onUpdate(filters.copy(hybrid = !filters.hybrid)) },
-                    label = { Text("语义关联（BGE + FTS5）") }
-                )
                 FilterChip(
                     selected = filters.inspirationOnly,
                     onClick = { onUpdate(filters.copy(inspirationOnly = !filters.inspirationOnly)) },
-                    label = { Text("仅看灵感胶囊") },
+                    label = { Text("仅看灵感") },
                     leadingIcon = { Icon(Icons.Outlined.Lightbulb, null, Modifier.size(16.dp)) }
+                )
+                FilterChip(
+                    selected = filters.hybrid,
+                    onClick = { onUpdate(filters.copy(hybrid = !filters.hybrid)) },
+                    label = { Text("开启语义关联") }
                 )
             }
 
-            Text("采集来源", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+            Text("来源", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 for (tag in listOf("amb", "call", "voip", "bt", "sos")) {
                     FilterChip(
@@ -578,7 +782,7 @@ private fun TimelineFilterSheet(
                 }
             }
 
-            Text("情绪雷达", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+            Text("情绪", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 for ((tag, label) in listOf("ANGRY" to "冲突/生气", "HAPPY" to "开心", "SAD" to "悲伤", "NEUTRAL" to "平静")) {
                     FilterChip(
@@ -593,7 +797,7 @@ private fun TimelineFilterSheet(
             }
 
             if (speakers.isNotEmpty()) {
-                Text("已识别说话人", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                Text("说话人", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     for (name in speakers) {
                         FilterChip(
@@ -606,7 +810,7 @@ private fun TimelineFilterSheet(
             }
 
             if (anchors.isNotEmpty()) {
-                Text("应用 / 蓝牙上下文锚点", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                Text("场景锚点", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     for (anchor in anchors) {
                         FilterChip(
@@ -618,7 +822,7 @@ private fun TimelineFilterSheet(
                 }
             }
 
-            Button(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text("应用并查看结果") }
+            Button(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text("查看结果") }
         }
     }
 }
@@ -681,18 +885,26 @@ private fun Conversation(state: TimelineState, row: SegmentRecord, vm: TimelineV
     val isSleep = row.flags and SegmentRecord.FLAG_SLEEP != 0
     val isFlashback = row.flags and SegmentRecord.FLAG_RAM_FLASHBACK != 0
     val isRedacted = row.flags and SegmentRecord.FLAG_REDACTED != 0
+
+    var showMenu by remember { mutableStateOf(false) }
     var showEnroll by remember(row.id) { mutableStateOf(false) }
+    var showEvidence by remember(row.id) { mutableStateOf(false) }
+    var metaExpanded by remember(row.id) { mutableStateOf(false) }
+
+    if (showEvidence) {
+        EvidenceSheet(id = row.id, onDismiss = { showEvidence = false })
+    }
 
     if (showEnroll) {
         var name by remember { mutableStateOf("") }
         var self by remember { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { showEnroll = false },
-            title = { Text("确认已获得本人授权") },
+            title = { Text("登记授权声纹") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        "请确保片段开头 4 秒仅有该人清晰发言。夜间由 CAM++ 提取声纹向量，同名声纹将自动合并。",
+                        "请确认已获本人同意，且片段前 4 秒仅有该人清晰发言。夜间自动提取并合并同名声纹。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -706,7 +918,7 @@ private fun Conversation(state: TimelineState, row: SegmentRecord, vm: TimelineV
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(self, { self = it })
-                        Text("这是我的声音（聊天记录显示在右侧）", style = MaterialTheme.typography.bodyMedium)
+                        Text("这是我的声音（聊天气泡靠右）", style = MaterialTheme.typography.bodyMedium)
                     }
                 }
             },
@@ -747,12 +959,26 @@ private fun Conversation(state: TimelineState, row: SegmentRecord, vm: TimelineV
                             else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    IconButton(onClick = shred) {
-                        Icon(
-                            imageVector = Icons.Outlined.Delete,
-                            contentDescription = "删除近 15 分钟",
-                            tint = MaterialTheme.colorScheme.error
-                        )
+                    Box {
+                        IconButton(onClick = { showMenu = true }) {
+                            Icon(Icons.Outlined.MoreVert, contentDescription = "更多操作")
+                        }
+                        DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                            DropdownMenuItem(
+                                text = { Text(if (isPinned) "登记授权声纹" else "登记授权声纹（需先收藏）") },
+                                enabled = isPinned,
+                                onClick = { showMenu = false; showEnroll = true }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (isPinned) "时间戳存证" else "时间戳存证（需先收藏）") },
+                                enabled = isPinned,
+                                onClick = { showMenu = false; showEvidence = true }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("抹除近 15 分钟", color = MaterialTheme.colorScheme.error) },
+                                onClick = { showMenu = false; shred() }
+                            )
+                        }
                     }
                 }
             )
@@ -810,7 +1036,7 @@ private fun Conversation(state: TimelineState, row: SegmentRecord, vm: TimelineV
                             onClick = { if (state.playing) vm.pause() else vm.seekTo(position) },
                             contentPadding = PaddingValues(horizontal = 24.dp, vertical = 10.dp)
                         ) {
-                            Text(if (state.playing) "暂停播放" else "开始播放")
+                            Text(if (state.playing) "暂停" else "播放")
                         }
                         Text(
                             text = time(row.durationMs),
@@ -829,63 +1055,68 @@ private fun Conversation(state: TimelineState, row: SegmentRecord, vm: TimelineV
                 .padding(horizontal = VaultDimens.ScreenHorizontal),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            TonalSectionCard(
-                tone = VaultSurfaceTone.Low,
-                contentPadding = 12.dp,
-                contentSpacing = 8.dp
+            // Collapsible full metadata & flags strip (keeps details accessible without cluttering playback)
+            Surface(
+                onClick = { metaExpanded = !metaExpanded },
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    StatusBadge(
-                        label = "${row.sampleRateHz / 1000} kHz · ${if (row.channels == 2) "双声道" else "单声道"}",
-                        tone = BadgeTone.Neutral
-                    )
-                    StatusBadge(
-                        label = when (row.asrStatus) {
-                            1 -> "已完成转写"
-                            2 -> "已跳过转写"
-                            else -> "待离线转写"
-                        },
-                        tone = if (row.asrStatus == 1) BadgeTone.Success else BadgeTone.Neutral
-                    )
-                    if (isPinned) StatusBadge("已收藏", icon = Icons.Outlined.Star, tone = BadgeTone.Primary)
-                    if (isInspiration) StatusBadge("灵感", icon = Icons.Outlined.Lightbulb, tone = BadgeTone.Highlight)
-                    if (isSleep) StatusBadge("睡眠时段", tone = BadgeTone.Tertiary)
-                    if (isFlashback) StatusBadge("内存转存", tone = BadgeTone.Secondary)
-                    if (isRedacted) StatusBadge("已声纹抹除", tone = BadgeTone.Success)
-                    if (row.coldArchiveKey != null) {
-                        StatusBadge("已冷归档", icon = Icons.Outlined.CloudDone, tone = BadgeTone.Neutral)
-                    }
-                    if (!row.btDeviceName.isNullOrBlank()) {
-                        StatusBadge("蓝牙：${row.btDeviceName}", tone = BadgeTone.Secondary)
-                    }
-                    if (!row.peerDisplayRedacted.isNullOrBlank()) {
-                        StatusBadge("通话：${row.peerDisplayRedacted}", tone = BadgeTone.Secondary)
-                    }
-                    if (!row.foregroundAppPkg.isNullOrBlank()) {
-                        StatusBadge("应用：${row.foregroundAppPkg}", tone = BadgeTone.Neutral)
-                    }
-                    if (!row.wifiSsid.isNullOrBlank()) {
-                        StatusBadge("隐私网络分组", icon = Icons.Outlined.LocationOn, tone = BadgeTone.Neutral)
-                    }
-                    if (!row.cellId.isNullOrBlank()) {
-                        StatusBadge("基站区域分组", icon = Icons.Outlined.LocationOn, tone = BadgeTone.Neutral)
-                    }
-                }
-                if (isPinned) {
-                    VaultDivider()
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        AssistChip(
-                            onClick = { showEnroll = true },
-                            label = { Text("登记授权声纹") },
-                            leadingIcon = { Icon(Icons.Outlined.GraphicEq, null, Modifier.size(16.dp)) }
+                        Text(
+                            text = "来源与标记 · ${row.sampleRateHz / 1000} kHz ${if (row.channels == 2) "双声道" else "单声道"}",
+                            style = MaterialTheme.typography.labelMedium.tabular(),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        EvidenceActions(row.id)
+                        Text(
+                            text = if (metaExpanded) "收起" else "展开详情",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    if (metaExpanded) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            StatusBadge(
+                                label = when (row.asrStatus) {
+                                    1 -> "已完成转写"
+                                    2 -> "已跳过转写"
+                                    else -> "待夜间转写"
+                                },
+                                tone = if (row.asrStatus == 1) BadgeTone.Success else BadgeTone.Neutral
+                            )
+                            if (isPinned) StatusBadge("已收藏", icon = Icons.Outlined.Star, tone = BadgeTone.Primary)
+                            if (isInspiration) StatusBadge("灵感", icon = Icons.Outlined.Lightbulb, tone = BadgeTone.Highlight)
+                            if (isSleep) StatusBadge("睡眠时段", tone = BadgeTone.Tertiary)
+                            if (isFlashback) StatusBadge("内存转存", tone = BadgeTone.Secondary)
+                            if (isRedacted) StatusBadge("已路人抹除", tone = BadgeTone.Success)
+                            if (row.coldArchiveKey != null) {
+                                StatusBadge("已云端归档", icon = Icons.Outlined.CloudDone, tone = BadgeTone.Neutral)
+                            }
+                            if (!row.btDeviceName.isNullOrBlank()) {
+                                StatusBadge("蓝牙：${row.btDeviceName}", tone = BadgeTone.Secondary)
+                            }
+                            if (!row.peerDisplayRedacted.isNullOrBlank()) {
+                                StatusBadge("通话：${row.peerDisplayRedacted}", tone = BadgeTone.Secondary)
+                            }
+                            if (!row.foregroundAppPkg.isNullOrBlank()) {
+                                StatusBadge("应用：${row.foregroundAppPkg}", tone = BadgeTone.Neutral)
+                            }
+                            if (!row.wifiSsid.isNullOrBlank()) {
+                                StatusBadge("网络分组", icon = Icons.Outlined.LocationOn, tone = BadgeTone.Neutral)
+                            }
+                            if (!row.cellId.isNullOrBlank()) {
+                                StatusBadge("地点区域", icon = Icons.Outlined.LocationOn, tone = BadgeTone.Neutral)
+                            }
+                        }
                     }
                 }
             }
@@ -899,8 +1130,8 @@ private fun Conversation(state: TimelineState, row: SegmentRecord, vm: TimelineV
                     item {
                         EmptyStateCard(
                             icon = Icons.Outlined.GraphicEq,
-                            title = "暂无离线转写",
-                            subtitle = "您可以直接拖动下方波形或进度条收听原始加密录音。"
+                            title = "暂无文字转写",
+                            subtitle = "你可以直接拖动下方波形或点击播放收听原声。"
                         )
                     }
                 }
@@ -993,51 +1224,51 @@ internal data class ModelCapabilityGroup(
 internal val modelCapabilityGroups: List<ModelCapabilityGroup> = listOf(
     ModelCapabilityGroup(
         id = "asr",
-        title = "语音转写与情绪 · SenseVoice",
-        description = "多语种离线语音转写、情绪雷达标签与课堂实时字幕引擎。",
-        constraintHint = "夜间充电+熄屏+Wi-Fi 自动批处理，或课堂模式前台按需启动",
+        title = "语音转写与情绪",
+        description = "多语种离线语音转文字、情绪识别与课堂实时字幕。",
+        constraintHint = "SenseVoice · 夜间充电自动转写，或课堂模式实时运行",
         assets = listOf(ModelManager.sense, ModelManager.tokens)
     ),
     ModelCapabilityGroup(
         id = "rag",
-        title = "中文语义向量 · BGE-small-zh",
-        description = "本地语义检索（Hybrid RRF）与外挂大脑跨记录向量召回。",
-        constraintHint = "夜间生成向量索引，前台查询实时执行单句编码",
+        title = "中文语义理解",
+        description = "按意思搜记忆、外挂大脑智能问答召回。",
+        constraintHint = "BGE-small-zh · 夜间建立索引，搜索时本地实时匹配",
         assets = listOf(ModelManager.bge, ModelManager.vocab)
     ),
     ModelCapabilityGroup(
         id = "llm",
-        title = "本地 3B 大模型 · Qwen2.5-3B (GGUF)",
-        description = "每日简报总结、口头待办提取、课堂提纲与外挂大脑离线问答。",
-        constraintHint = "需 >= 8 GB 内存且温控正常；夜间仅在充电+熄屏+Wi-Fi 下运行",
+        title = "每日简报与本地问答",
+        description = "自动总结每日简报、提取待办与课堂提纲自测。",
+        constraintHint = "Qwen 3B · 需至少 8 GB 内存，充电休息时自动运行",
         assets = listOf(ModelManager.qwen)
     ),
     ModelCapabilityGroup(
         id = "health",
-        title = "声学健康雷达 · CED AudioSet 527",
-        description = "夜间识别鼾声、磨牙、咳嗽、喷嚏与呼吸间隔，辅助健康趋势统计。",
-        constraintHint = "夜间低功耗批处理，仅作趋势参考，不构成临床诊断",
+        title = "睡眠与声音健康",
+        description = "识别夜间鼾声、磨牙、咳嗽、喷嚏与呼吸间隔。",
+        constraintHint = "CED AudioSet · 夜间自动分析，仅作日常趋势参考",
         assets = listOf(ModelManager.ced, ModelManager.labels)
     ),
     ModelCapabilityGroup(
         id = "speaker",
-        title = "声纹识别与路人脱敏 · CAM++",
-        description = "授权声纹聚类区分本人/他人气泡，并支持夜间自动抹除未登记路人原声。",
-        constraintHint = "在收藏片段中登记单人授权样本后于夜间执行提取与匹配",
+        title = "说话人识别与路人脱敏",
+        description = "区分本人与他人气泡，支持夜间抹除未登记路人原声。",
+        constraintHint = "CAM++ · 需在收藏片段中先登记授权声纹",
         assets = listOf(ModelManager.camp)
     ),
     ModelCapabilityGroup(
         id = "vad",
-        title = "人声端点检测 · Silero VAD (L3)",
-        description = "在环境音/蓝牙单声道采集热路径过滤静默与噪音，减少无效存储与转写耗电。",
-        constraintHint = "未安装时自动回退 L1/L2 能量+ZCR+WebRTC VAD 过滤",
+        title = "精准人声过滤",
+        description = "更精准地跳过静默和环境底噪，减少无效存储与耗电。",
+        constraintHint = "Silero VAD · 未安装时自动使用基础音量门限过滤",
         assets = listOf(ModelManager.silero)
     ),
     ModelCapabilityGroup(
         id = "kws",
-        title = "灵感唤醒词 · WenetSpeech KWS (5 件套)",
-        description = "零额外麦克风占用的离线关键词唤醒，自动为命中片段打标「灵感」并收藏。",
-        constraintHint = "5 个文件共用一个 32.7 MB 官方压缩包，下载任一项即一次性安装全部 5 件套",
+        title = "灵感语音唤醒词",
+        description = "说出指定短语时自动为片段打标「灵感」并收藏。",
+        constraintHint = "WenetSpeech KWS · 5 个文件共用一个 32.7 MB 官方包",
         assets = ModelManager.kws
     )
 )
@@ -1061,7 +1292,11 @@ private fun officialModelUrl(asset: ModelAsset): String = when {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Models(state: TimelineState, vm: TimelineViewModel) {
+internal fun ModelsSection(
+    state: TimelineState,
+    vm: TimelineViewModel,
+    syncFooter: (@Composable () -> Unit)? = null
+) {
     val context = LocalContext.current
     val gate = (LocalActivity.current as? MainActivity)?.gate
     val wifi = state.wifiOnlyDownload
@@ -1083,38 +1318,22 @@ private fun Models(state: TimelineState, vm: TimelineViewModel) {
             .fillMaxSize()
             .padding(horizontal = VaultDimens.ScreenHorizontal),
         verticalArrangement = Arrangement.spacedBy(VaultDimens.SectionGap),
-        contentPadding = PaddingValues(top = 12.dp, bottom = VaultDimens.BottomNavClearance)
+        contentPadding = PaddingValues(top = 8.dp, bottom = VaultDimens.BottomNavClearance)
     ) {
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(stringResource(R.string.models_title), style = MaterialTheme.typography.headlineMedium)
-                    Text(
-                        "仅从官方源下载并逐字节校验 SHA-256，全部权重隔离存放于 CE 私有目录。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                IconButton(onClick = { vm.models() }, enabled = !busy) {
-                    Icon(Icons.Outlined.Refresh, contentDescription = "重新校验全部模型")
-                }
-            }
-        }
-
-        item {
             TonalSectionCard(
-                title = "离线 AI 能力总览",
+                title = "离线语音与摘要引擎",
+                subtitle = "所有模型均在手机本地运行，不上传任何语音。",
                 icon = Icons.Outlined.Memory,
                 tone = VaultSurfaceTone.Primary,
-                badge = {
-                    StatusBadge(
-                        label = "$readyGroups / ${modelCapabilityGroups.size} 能力就绪",
-                        tone = if (readyGroups == modelCapabilityGroups.size) BadgeTone.Success else BadgeTone.Neutral
+                action = {
+                    HelpInfoButton(
+                        title = "离线模型与安全校验",
+                        body = "全部模型文件均来自官方开源仓库，下载与导入时会校验文件大小与 SHA-256 指纹，并隔离保存在本机加密私有目录。除课堂字幕与主动问答外，批量转写与摘要仅在充电且熄屏的夜间自动运行，不影响日常续航。"
                     )
+                    IconButton(onClick = { vm.models() }, enabled = !busy) {
+                        Icon(Icons.Outlined.Refresh, contentDescription = "重新校验全部模型")
+                    }
                 }
             ) {
                 LinearProgressIndicator(
@@ -1126,14 +1345,14 @@ private fun Models(state: TimelineState, vm: TimelineViewModel) {
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        "已校验资产：$verifiedAssets / $totalAssets 文件",
-                        style = MaterialTheme.typography.labelMedium.tabular(),
+                        "已就绪 $readyGroups / ${modelCapabilityGroups.size} 项能力",
+                        style = MaterialTheme.typography.labelLarge.tabular(),
                         color = MaterialTheme.colorScheme.onPrimaryContainer
                     )
                     Text(
-                        "电量策略：充电+熄屏+Wi-Fi",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f)
+                        "$verifiedAssets / $totalAssets 文件",
+                        style = MaterialTheme.typography.labelMedium.tabular(),
+                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
                     )
                 }
                 Surface(
@@ -1142,9 +1361,9 @@ private fun Models(state: TimelineState, vm: TimelineViewModel) {
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     SettingSwitchRow(
-                        title = "仅在非计费 Wi-Fi 下下载",
-                        subtitle = "切换后自动持久化，避免消耗蜂窝流量；断点续传自动校验 Range",
-                        blockerReason = if (busy) "当前存在进行中的下载任务，暂停或完成后可切换" else null,
+                        title = "仅在连接 Wi-Fi 时下载",
+                        subtitle = "避免消耗蜂窝流量，支持断点续传",
+                        blockerReason = if (busy) "下载进行中，暂停或完成后可修改" else null,
                         checked = wifi,
                         onCheckedChange = vm::setWifiOnlyDownload,
                         switchContentDescription = "仅在非计费 Wi-Fi 下下载",
@@ -1167,15 +1386,15 @@ private fun Models(state: TimelineState, vm: TimelineViewModel) {
 
         item {
             TonalSectionCard(
-                title = "灵感胶囊唤醒词（离线 KWS）",
-                subtitle = "启用后在实时录音与夜间批处理中自动为命中片段打标「灵感」并收藏。",
+                title = "灵感唤醒词",
+                subtitle = "说出唤醒词时自动打标「灵感」并收藏。",
                 icon = Icons.Outlined.Lightbulb,
                 badge = {
                     StatusBadge(
                         label = when {
-                            !kwsReady -> "需先安装 KWS 5 件套"
-                            state.kwsPhrase.isBlank() -> "当前已关闭"
-                            else -> "已激活：${state.kwsPhrase}"
+                            !kwsReady -> "需先下载唤醒包"
+                            state.kwsPhrase.isBlank() -> "未启用"
+                            else -> state.kwsPhrase
                         },
                         tone = when {
                             !kwsReady -> BadgeTone.Warning
@@ -1187,7 +1406,7 @@ private fun Models(state: TimelineState, vm: TimelineViewModel) {
             ) {
                 if (!kwsReady) {
                     InlineStatusBanner(
-                        message = "请先在下方「灵感唤醒词 · WenetSpeech KWS」分组中下载或导入全部 5 个校验文件，完成后即可配置激活词。",
+                        message = "先在下方「灵感语音唤醒词」分组下载 5 件套后即可选择或自定义唤醒短语。",
                         icon = Icons.Outlined.Info,
                         tone = BadgeTone.Warning
                     )
@@ -1201,7 +1420,7 @@ private fun Models(state: TimelineState, vm: TimelineViewModel) {
                             FilterChip(
                                 selected = selected,
                                 onClick = { vm.keyword(word) },
-                                label = { Text(word.ifEmpty { "关闭唤醒" }) },
+                                label = { Text(word.ifEmpty { "关闭" }) },
                                 leadingIcon = if (selected) {
                                     { Icon(Icons.Outlined.Check, null, Modifier.size(16.dp)) }
                                 } else null
@@ -1219,8 +1438,8 @@ private fun Models(state: TimelineState, vm: TimelineViewModel) {
                             supportingText = {
                                 Text(
                                     if (state.kwsPhrase.isNotBlank() && state.kwsPhrase !in presets)
-                                        "当前生效自定义词：${state.kwsPhrase}"
-                                    else "支持最多 24 字中文短语"
+                                        "当前生效：${state.kwsPhrase}"
+                                    else "最多 24 字中文短语"
                                 )
                             },
                             singleLine = true,
@@ -1249,7 +1468,7 @@ private fun Models(state: TimelineState, vm: TimelineViewModel) {
                 subtitle = group.description,
                 badge = {
                     StatusBadge(
-                        label = if (groupComplete) "已就绪" else "$groupVerified / ${group.assets.size} 文件",
+                        label = if (groupComplete) "已就绪" else "$groupVerified/${group.assets.size}",
                         icon = if (groupComplete) Icons.Outlined.Check else null,
                         tone = when {
                             groupComplete -> BadgeTone.Success
@@ -1265,7 +1484,7 @@ private fun Models(state: TimelineState, vm: TimelineViewModel) {
                         },
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                     ) {
-                        Text(if (expanded) "收起" else "展开 ($totalSizeLabel)", style = MaterialTheme.typography.labelMedium.tabular())
+                        Text(if (expanded) "收起" else totalSizeLabel, style = MaterialTheme.typography.labelMedium.tabular())
                     }
                 }
             ) {
@@ -1299,6 +1518,10 @@ private fun Models(state: TimelineState, vm: TimelineViewModel) {
                 }
             }
         }
+
+        if (syncFooter != null) {
+            item { syncFooter() }
+        }
     }
 }
 
@@ -1307,7 +1530,7 @@ private fun Models(state: TimelineState, vm: TimelineViewModel) {
 private fun ModelAssetItem(
     asset: ModelAsset,
     verified: Boolean,
-    transfer: com.melonhu.echovault.core.ai.DownloadState?,
+    transfer: DownloadState?,
     busy: Boolean,
     wifiOnly: Boolean,
     onDownload: () -> Unit,
@@ -1336,13 +1559,13 @@ private fun ModelAssetItem(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "校验大小：${Formatter.formatFileSize(context, asset.size)} · SHA-256 ${asset.sha256.take(10)}…",
+                    text = "${Formatter.formatFileSize(context, asset.size)} · ${asset.sha256.take(10)}…",
                     style = MaterialTheme.typography.bodySmall.tabular(),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             StatusBadge(
-                label = if (verified) "已验证" else "未就绪",
+                label = if (verified) "已就绪" else "未安装",
                 icon = if (verified) Icons.Outlined.Check else null,
                 tone = if (verified) BadgeTone.Success else BadgeTone.Warning
             )

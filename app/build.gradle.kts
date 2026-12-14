@@ -82,6 +82,10 @@ android {
             merges += "/META-INF/LICENSE.md"
             excludes += "/META-INF/versions/9/OSGI-INF/MANIFEST.MF"
             excludes += "/org/apache/commons/codec/language/bm/**"
+            excludes += "/org/apache/commons/codec/language/dmrules.txt"
+            excludes += "/org/bouncycastle/**/CertPathReviewerMessages*.properties"
+            excludes += "/kotlin/**/*.kotlin_builtins"
+            excludes += "/DebugProbesKt.bin"
         }
     }
 }

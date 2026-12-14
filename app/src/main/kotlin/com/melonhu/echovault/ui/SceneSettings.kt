@@ -73,12 +73,16 @@ internal fun sceneRulesSummary(rules: SceneRules?): String {
     return parts.joinToString(" · ")
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun SceneSettings(onSaved: () -> Unit = {}) {
     var visible by remember { mutableStateOf(false) }
     IconButton({ visible = true }) { Icon(Icons.Outlined.Settings, "录音场景") }
-    if (!visible) return
+    if (visible) SceneSettingsSheet(onSaved = onSaved, onDismiss = { visible = false })
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+internal fun SceneSettingsSheet(onSaved: () -> Unit = {}, onDismiss: () -> Unit) {
     val context = LocalContext.current.applicationContext
     val gate = (LocalActivity.current as? MainActivity)?.gate
     val engine = remember { SceneAutomationEngine(context) }
@@ -94,7 +98,7 @@ internal fun SceneSettings(onSaved: () -> Unit = {}) {
         feedback = if (ok) {
             "位置权限已更新，请在系统设置确认始终允许精确位置" to BadgeTone.Success
         } else {
-            "未授予位置权限，基站与 Wi-Fi 规则将保持保守静音" to BadgeTone.Warning
+            "未授予位置权限，隐私区与网络规则将保持保守静音" to BadgeTone.Warning
         }
     }
     LaunchedEffect(Unit) {
@@ -103,7 +107,7 @@ internal fun SceneSettings(onSaved: () -> Unit = {}) {
         if (rules == null) feedback = "暂时无法读取场景配置" to BadgeTone.Error
     }
     val current = rules
-    ModalBottomSheet(onDismissRequest = { visible = false }) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -283,7 +287,7 @@ internal fun SceneSettings(onSaved: () -> Unit = {}) {
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     OutlinedButton(
-                        onClick = { visible = false },
+                        onClick = onDismiss,
                         modifier = Modifier.weight(1f)
                     ) { Text("取消") }
                     Button(
@@ -303,7 +307,7 @@ internal fun SceneSettings(onSaved: () -> Unit = {}) {
                                 }
                                 if (ok) {
                                     onSaved()
-                                    visible = false
+                                    onDismiss()
                                 } else {
                                     feedback = "保存失败，请检查课表格式（如 1 08:00-09:30）" to BadgeTone.Error
                                 }

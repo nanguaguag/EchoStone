@@ -1,5 +1,6 @@
 package com.melonhu.echovault.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -10,19 +11,24 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Article
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.PlayCircle
-import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -30,9 +36,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -47,6 +55,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.melonhu.echovault.R
 import com.melonhu.echovault.core.ai.DigestFormat
@@ -59,7 +68,9 @@ import com.melonhu.echovault.storage.DailyHealthMetric
 import com.melonhu.echovault.storage.SqlcipherSegmentStore
 import com.melonhu.echovault.storage.StorageTierManager
 import com.melonhu.echovault.ui.components.BadgeTone
+import com.melonhu.echovault.ui.components.HelpInfoButton
 import com.melonhu.echovault.ui.components.InlineStatusBanner
+import com.melonhu.echovault.ui.components.KeyValueRow
 import com.melonhu.echovault.ui.components.StatusBadge
 import com.melonhu.echovault.ui.components.TonalSectionCard
 import com.melonhu.echovault.ui.components.VaultDivider
@@ -89,6 +100,7 @@ private data class BriefingSnapshot(
     val coachMetrics: List<CoachMetric>,
     val metrics: List<DailyHealthMetric>,
     val history: AcousticHistory,
+    val savedClassroomCount: Int,
     val qwenInstalled: Boolean,
     val cedInstalled: Boolean,
     val computeReady: Boolean
@@ -96,7 +108,10 @@ private data class BriefingSnapshot(
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-internal fun Briefing(vm: TimelineViewModel) {
+internal fun Briefing(
+    vm: TimelineViewModel,
+    onOpenModels: () -> Unit = {}
+) {
     val context = LocalContext.current.applicationContext
     val gate = (LocalActivity.current as? MainActivity)?.gate
     var digest by remember { mutableStateOf("") }
@@ -105,12 +120,18 @@ internal fun Briefing(vm: TimelineViewModel) {
     var coachMetrics by remember { mutableStateOf(emptyList<CoachMetric>()) }
     var history by remember { mutableStateOf<AcousticHistory?>(null) }
     var metrics by remember { mutableStateOf(emptyList<DailyHealthMetric>()) }
+    var classroomCount by remember { mutableStateOf(0) }
     var qwenInstalled by remember { mutableStateOf(false) }
     var cedInstalled by remember { mutableStateOf(false) }
     var computeReady by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
-    var digestExpanded by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<Pair<String, BadgeTone>?>(null) }
+
+    var showDigestSheet by remember { mutableStateOf(false) }
+    var showConditionsSheet by remember { mutableStateOf(false) }
+    var showClassroomSheet by remember { mutableStateOf(false) }
+    var showHealthSubpage by remember { mutableStateOf(false) }
+
     val scope = rememberCoroutineScope()
     val lines = remember(digest) { digest.lines().filter { it.isNotBlank() && !sourceLink.matches(it) } }
 
@@ -131,7 +152,8 @@ internal fun Briefing(vm: TimelineViewModel) {
                         val coach = store.digests.recentCoachMetrics(5)
                         val health = store.health.recent()
                         val hist = store.health.analytics(LocalDate.now())
-                        BriefingSnapshot(latest, day, items, coach, health, hist, qwenOk, cedOk, llmEligible)
+                        val notes = store.digests.recentClassroomNotes(10).size
+                        BriefingSnapshot(latest, day, items, coach, health, hist, notes, qwenOk, cedOk, llmEligible)
                     }
                 }
                 digest = snap.digest
@@ -140,11 +162,12 @@ internal fun Briefing(vm: TimelineViewModel) {
                 coachMetrics = snap.coachMetrics
                 metrics = snap.metrics
                 history = snap.history
+                classroomCount = snap.savedClassroomCount
                 qwenInstalled = snap.qwenInstalled
                 cedInstalled = snap.cedInstalled
                 computeReady = snap.computeReady
             } catch (_: Exception) {
-                message = "无法读取加密回顾记录" to BadgeTone.Error
+                message = "暂时无法读取加密洞察记录" to BadgeTone.Error
             } finally {
                 refreshing = false
             }
@@ -166,7 +189,7 @@ internal fun Briefing(vm: TimelineViewModel) {
             message = withContext(Dispatchers.IO) {
                 runCatching {
                     checkNotNull(context.contentResolver.openOutputStream(uri, "wt")).use { it.write(content.toByteArray()) }
-                    "已导出明文 Markdown 日报" to BadgeTone.Success
+                    "已导出 Markdown 日报" to BadgeTone.Success
                 }.getOrDefault("导出 Markdown 失败" to BadgeTone.Error)
             }
         }
@@ -186,290 +209,467 @@ internal fun Briefing(vm: TimelineViewModel) {
 
     LaunchedEffect(Unit) { reload() }
 
-    Column(Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = VaultDimens.ScreenHorizontal)
-                .padding(top = 12.dp, bottom = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(stringResource(R.string.briefing_title), style = MaterialTheme.typography.headlineMedium)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+    // Secondary full screen: Acoustic Health & Communication Coaching Analytics
+    if (showHealthSubpage) {
+        BackHandler { showHealthSubpage = false }
+        HealthAndCoachingSubpage(
+            metrics = metrics,
+            history = history,
+            coachMetrics = coachMetrics,
+            onJump = { uuid, offset ->
+                showHealthSubpage = false
+                vm.jump(uuid, offset)
+            },
+            onBack = { showHealthSubpage = false }
+        )
+        return
+    }
+
+    // Modal: Full Daily Briefing + Export
+    if (showDigestSheet) {
+        ModalBottomSheet(onDismissRequest = { showDigestSheet = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = VaultDimens.ScreenHorizontal)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    StatusBadge(
-                        label = if (qwenInstalled) "3B 模型已就绪" else "3B 模型未安装",
-                        tone = if (qwenInstalled) BadgeTone.Success else BadgeTone.Neutral
-                    )
-                    StatusBadge(
-                        label = if (cedInstalled) "健康标签已就绪" else "健康标签未安装",
-                        tone = if (cedInstalled) BadgeTone.Success else BadgeTone.Neutral
-                    )
-                    StatusBadge(
-                        label = if (computeReady) "内存/温控正常" else "算力或温控受限",
-                        tone = if (computeReady) BadgeTone.Secondary else BadgeTone.Warning
+                    Text("每日简报", style = MaterialTheme.typography.headlineSmall)
+                    StatusBadge(digestDay, tone = BadgeTone.Secondary)
+                }
+                for (line in lines) {
+                    Text(
+                        text = line.removePrefix("# "),
+                        style = if (line.startsWith("#")) MaterialTheme.typography.titleSmall
+                        else MaterialTheme.typography.bodyMedium
                     )
                 }
-            }
-            IconButton(onClick = { reload() }, enabled = !refreshing) {
-                Icon(Icons.Outlined.Refresh, contentDescription = "刷新回顾与健康数据")
+                VaultDivider()
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilledTonalButton(
+                        onClick = {
+                            gate?.suppressNextStopLock()
+                            exportMd.launch("digest-$digestDay.md")
+                        }
+                    ) {
+                        Icon(Icons.Outlined.Share, null, Modifier.size(16.dp))
+                        Text(" 导出 Markdown")
+                    }
+                    if (actionItems.isNotEmpty()) {
+                        OutlinedButton(
+                            onClick = {
+                                gate?.suppressNextStopLock()
+                                exportIcs.launch("todos-$digestDay.ics")
+                            }
+                        ) { Text("导出日历 (.ics)") }
+                    }
+                }
+                message?.let { (msg, tone) ->
+                    InlineStatusBanner(
+                        message = msg,
+                        icon = if (tone == BadgeTone.Success) Icons.Outlined.Check else Icons.Outlined.Info,
+                        tone = tone
+                    )
+                }
             }
         }
+    }
 
-        PullToRefreshBox(
-            isRefreshing = refreshing,
-            onRefresh = { reload() },
-            modifier = Modifier.weight(1f)
-        ) {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(
-                    start = VaultDimens.ScreenHorizontal,
-                    end = VaultDimens.ScreenHorizontal,
-                    top = 6.dp,
-                    bottom = VaultDimens.BottomNavClearance
-                ),
-                verticalArrangement = Arrangement.spacedBy(VaultDimens.SectionGap)
+    // Modal: Digest generation preconditions (? sheet)
+    if (showConditionsSheet) {
+        ModalBottomSheet(onDismissRequest = { showConditionsSheet = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = VaultDimens.ScreenHorizontal)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                item {
-                    TonalSectionCard(
-                        title = "课堂模式 · 实时字幕与笔记",
-                        subtitle = "前台按需开启并自动协调 :guardian 麦克风退避。",
-                        icon = Icons.Outlined.GraphicEq
-                    ) {
-                        Classroom()
-                    }
+                Text("每日简报自动生成条件", style = MaterialTheme.typography.headlineSmall)
+                Text(
+                    "为避免消耗白天的电量与内存，每日简报与待办仅在夜间休息时自动在本地运行。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                TonalSectionCard {
+                    KeyValueRow("本地摘要模型 (Qwen 3B)", if (qwenInstalled) "已就绪" else "未安装")
+                    KeyValueRow("声音健康模型 (CED)", if (cedInstalled) "已就绪" else "未安装")
+                    KeyValueRow("设备内存与温控条件", if (computeReady) "满足" else "暂受限")
+                    KeyValueRow("触发时机", "充电 + 熄屏 + Wi-Fi 夜间自动整理")
                 }
+                if (!qwenInstalled || !cedInstalled) {
+                    Button(
+                        onClick = {
+                            showConditionsSheet = false
+                            onOpenModels()
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("前往下载离线模型") }
+                }
+            }
+        }
+    }
 
+    // Modal: Immersive Classroom Live Workbench
+    if (showClassroomSheet) {
+        ModalBottomSheet(onDismissRequest = { showClassroomSheet = false; reload() }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = VaultDimens.ScreenHorizontal)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("课堂实时笔记", style = MaterialTheme.typography.headlineSmall)
+                Classroom()
+            }
+        }
+    }
+
+    // Primary Tab 1: Calm 3-Block Insights Home
+    PullToRefreshBox(
+        isRefreshing = refreshing,
+        onRefresh = { reload() },
+        modifier = Modifier.fillMaxSize()
+    ) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = VaultDimens.ScreenHorizontal,
+                end = VaultDimens.ScreenHorizontal,
+                top = 14.dp,
+                bottom = VaultDimens.BottomNavClearance
+            ),
+            verticalArrangement = Arrangement.spacedBy(VaultDimens.SectionGap)
+        ) {
+            item {
+                Text(
+                    text = stringResource(R.string.briefing),
+                    style = MaterialTheme.typography.headlineMedium,
+                    modifier = Modifier.padding(top = 2.dp, bottom = 2.dp)
+                )
+            }
+
+            if (message != null) {
                 item {
-                    TonalSectionCard(
-                        title = "每日 AI 简报（外挂海马体）",
-                        icon = Icons.AutoMirrored.Outlined.Article,
-                        badge = {
-                            StatusBadge(digestDay, tone = BadgeTone.Secondary)
-                        }
-                    ) {
-                        if (digest.isEmpty()) {
-                            InlineStatusBanner(
-                                message = "尚无每日简报。需安装 3B 大模型，并在充电 + 熄屏 + 非计费 Wi-Fi 且 >= 8 GB 内存的夜间自动生成。",
-                                icon = Icons.Outlined.Info,
-                                tone = BadgeTone.Neutral
-                            )
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                StatusBadge("口头待办：${actionItems.size} 条", tone = BadgeTone.Neutral)
-                                StatusBadge("沟通复盘：${coachMetrics.size} 场", tone = BadgeTone.Neutral)
-                            }
+                    val (msg, tone) = message!!
+                    InlineStatusBanner(
+                        message = msg,
+                        icon = if (tone == BadgeTone.Success) Icons.Outlined.Check else Icons.Outlined.Info,
+                        tone = tone
+                    )
+                }
+            }
+
+            // Block 1: Daily Briefing + Actionable Todos
+            item {
+                TonalSectionCard(
+                    title = "昨日简报",
+                    subtitle = digestDay,
+                    icon = Icons.AutoMirrored.Outlined.Article,
+                    action = {
+                        if (digest.isNotEmpty()) {
+                            TextButton(
+                                onClick = { showDigestSheet = true },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                            ) { Text("展开全文") }
                         } else {
-                            val visibleLines = if (digestExpanded || lines.size <= 6) lines else lines.take(6)
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                for (line in visibleLines) {
-                                    Text(
-                                        text = line.removePrefix("# "),
-                                        style = if (line.startsWith("#")) MaterialTheme.typography.titleSmall
-                                        else MaterialTheme.typography.bodyMedium
-                                    )
-                                }
-                            }
-                            if (lines.size > 6) {
-                                TextButton(
-                                    onClick = { digestExpanded = !digestExpanded },
-                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
-                                ) {
-                                    Text(if (digestExpanded) "收起完整简报" else "展开全部 ${lines.size} 行")
-                                }
-                            }
-                            VaultDivider()
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                FilledTonalButton(
-                                    onClick = {
-                                        gate?.suppressNextStopLock()
-                                        exportMd.launch("digest-$digestDay.md")
-                                    }
-                                ) {
-                                    Icon(Icons.Outlined.Share, null, Modifier.size(16.dp))
-                                    Text(" 导出 Markdown")
-                                }
-                                if (actionItems.isNotEmpty()) {
-                                    OutlinedButton(
-                                        onClick = {
-                                            gate?.suppressNextStopLock()
-                                            exportIcs.launch("todos-$digestDay.ics")
-                                        }
-                                    ) { Text("导出日历 (.ics)") }
-                                }
-                            }
-                        }
-                        message?.let { (msg, tone) ->
-                            InlineStatusBanner(
-                                message = msg,
-                                icon = if (tone == BadgeTone.Success) Icons.Outlined.Check else Icons.Outlined.Info,
-                                tone = tone
-                            )
+                            TextButton(
+                                onClick = { showConditionsSheet = true },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                            ) { Text("查看条件") }
                         }
                     }
-                }
-
-                if (actionItems.isNotEmpty()) {
-                    item {
-                        val doneCount = actionItems.count { it.completed }
-                        TonalSectionCard(
-                            title = "口头待办清单（持久化）",
-                            badge = {
-                                StatusBadge(
-                                    label = "$doneCount / ${actionItems.size} 已完成",
-                                    tone = if (doneCount == actionItems.size) BadgeTone.Success else BadgeTone.Primary
+                ) {
+                    if (digest.isEmpty()) {
+                        Text(
+                            text = "昨晚暂无新摘要，充电休息时会自动整理。",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            for (line in lines.take(3)) {
+                                Text(
+                                    text = line.removePrefix("# "),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
-                        ) {
-                            actionItems.forEachIndexed { idx, item ->
-                                if (idx > 0) VaultDivider()
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Checkbox(
-                                        checked = item.completed,
-                                        onCheckedChange = { checked ->
-                                            actionItems = actionItems.map {
-                                                if (it.id == item.id) it.copy(completed = checked) else it
-                                            }
-                                            scope.launch(Dispatchers.IO) {
-                                                runCatching {
-                                                    SqlcipherSegmentStore(context, StorageTierManager.create(context)).use {
-                                                        it.digests.setActionCompleted(item.id, checked)
-                                                    }
+                        }
+                    }
+
+                    if (actionItems.isNotEmpty()) {
+                        VaultDivider()
+                        actionItems.take(5).forEach { item ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Checkbox(
+                                    checked = item.completed,
+                                    onCheckedChange = { checked ->
+                                        actionItems = actionItems.map {
+                                            if (it.id == item.id) it.copy(completed = checked) else it
+                                        }
+                                        scope.launch(Dispatchers.IO) {
+                                            runCatching {
+                                                SqlcipherSegmentStore(context, StorageTierManager.create(context)).use {
+                                                    it.digests.setActionCompleted(item.id, checked)
                                                 }
                                             }
                                         }
-                                    )
-                                    Text(
-                                        text = item.description,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        textDecoration = if (item.completed) TextDecoration.LineThrough else TextDecoration.None,
-                                        color = if (item.completed) MaterialTheme.colorScheme.onSurfaceVariant
-                                        else MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    TextButton(
-                                        onClick = { vm.jump(item.segmentUuid, item.startOffsetMs) },
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                                    ) {
-                                        Icon(Icons.Outlined.PlayCircle, null, Modifier.size(16.dp))
-                                        Text(" 回听")
                                     }
-                                }
+                                )
+                                Text(
+                                    text = item.description,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    textDecoration = if (item.completed) TextDecoration.LineThrough else TextDecoration.None,
+                                    color = if (item.completed) MaterialTheme.colorScheme.onSurfaceVariant
+                                    else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(
+                                    onClick = { vm.jump(item.segmentUuid, item.startOffsetMs) },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                ) { Text("回听") }
                             }
                         }
                     }
                 }
+            }
 
-                item { BriefingSync(actionItems) { gate?.suppressNextStopLock() } }
-
-                if (coachMetrics.isNotEmpty()) {
-                    item {
-                        TonalSectionCard(
-                            title = "沟通教练 · 会议与通话复盘",
-                            subtitle = "自动统计语速、口头禅与插话频次，点击回听定位原声。"
-                        ) {
-                            coachMetrics.forEachIndexed { idx, coach ->
-                                if (idx > 0) VaultDivider()
-                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(coach.day, style = MaterialTheme.typography.titleSmall.tabular())
-                                        TextButton(
-                                            onClick = { vm.jump(coach.segmentUuid, 0L) },
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                                        ) {
-                                            Icon(Icons.Outlined.PlayCircle, null, Modifier.size(16.dp))
-                                            Text(" 回听")
-                                        }
-                                    }
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        StatusBadge("${coach.speechRateCpm} 字/分", tone = BadgeTone.Primary)
-                                        StatusBadge("口头禅 ${coach.fillerCount}", tone = BadgeTone.Secondary)
-                                        StatusBadge("插话 ${coach.interruptions}", tone = BadgeTone.Tertiary)
-                                    }
-                                    Text(
-                                        coach.coachingNote,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        }
+            // Block 2: Classroom Live Notes Entry Card
+            item {
+                TonalSectionCard(
+                    title = "课堂实时笔记",
+                    subtitle = if (classroomCount > 0) "实时转写与提纲整理 · $classroomCount 份历史笔记"
+                    else "实时生成字幕，课后一键提炼提纲",
+                    icon = Icons.Outlined.GraphicEq,
+                    action = {
+                        FilledTonalButton(
+                            onClick = { showClassroomSheet = true },
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                        ) { Text("开始记录") }
                     }
-                }
+                ) { }
+            }
 
-                item { history?.let { HealthAnalyticsCharts(metrics, it) } }
+            // Block 3: Condensed Acoustic Health & Communication Overview Card
+            item {
+                val latestMetric = metrics.firstOrNull()
+                val latestCoach = coachMetrics.firstOrNull()
+                val exposureMin = (latestMetric?.exposureMs ?: 0L) / 60000L
+                val fraction = dosimeterFraction(latestMetric?.exposureMs ?: 0L)
+                val pct = (fraction * 100).toInt()
 
-                item {
-                    TonalSectionCard(
-                        title = "声学健康雷达 · 睡眠与 >85 dB 噪声剂量",
-                        subtitle = "基于标准 94 dB 参考偏移估算高声压暴露时长与夜间声音事件，仅作趋势参考，不构成临床诊断。"
-                    ) {
-                        if (metrics.isEmpty()) {
-                            InlineStatusBanner(
-                                message = "暂无声学健康数据。安装 CED 声学标签模型后将在夜间自动分析睡眠段。",
-                                icon = Icons.Outlined.Info,
-                                tone = BadgeTone.Neutral
+                TonalSectionCard(
+                    title = "声学与沟通健康",
+                    subtitle = "高噪声暴露与夜间声音趋势",
+                    icon = Icons.Outlined.GraphicEq,
+                    action = {
+                        HelpInfoButton(
+                            title = "声学健康指标说明",
+                            body = "噪声暴露按标准 94 dB 参考偏移估算 >85 dB 高声压累计时长；夜间鼾声、磨牙、咳嗽与呼吸间隔由本地音频模型统计，所有数据仅作日常趋势参考，不构成任何临床或医疗诊断。"
+                        )
+                    }
+                ) {
+                    if (latestMetric == null && latestCoach == null) {
+                        Text(
+                            text = "暂无趋势数据，完成夜间分析后将在此展示摘要。",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        if (latestMetric != null) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("近期高噪声暴露", style = MaterialTheme.typography.labelLarge)
+                                Text(
+                                    "$exposureMin 分钟 ($pct%)",
+                                    style = MaterialTheme.typography.labelMedium.tabular(),
+                                    color = if (fraction >= 0.8f) MaterialTheme.colorScheme.error
+                                    else MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            LinearProgressIndicator(
+                                progress = { fraction },
+                                modifier = Modifier.fillMaxWidth(),
+                                color = if (fraction >= 0.8f) MaterialTheme.colorScheme.error
+                                else MaterialTheme.colorScheme.primary,
+                                strokeCap = StrokeCap.Round
+                            )
+                            Text(
+                                text = "${latestMetric.day} · 鼾声 ${latestMetric.snore} · 咳嗽 ${latestMetric.cough} · 呼吸间隔 ${latestMetric.gaps}",
+                                style = MaterialTheme.typography.bodySmall.tabular(),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        metrics.forEachIndexed { idx, metric ->
+                        if (latestCoach != null) {
+                            VaultDivider()
+                            Text(
+                                text = "沟通复盘：${latestCoach.speechRateCpm} 字/分 · ${latestCoach.coachingNote}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    TextButton(
+                        onClick = { showHealthSubpage = true },
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
+                    ) { Text("查看 7/14 天完整图表与复盘 ›") }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun HealthAndCoachingSubpage(
+    metrics: List<DailyHealthMetric>,
+    history: AcousticHistory?,
+    coachMetrics: List<CoachMetric>,
+    onJump: (String, Long) -> Unit,
+    onBack: () -> Unit
+) {
+    Column(Modifier.fillMaxSize()) {
+        TopAppBar(
+            title = { Text("声学与沟通健康") },
+            navigationIcon = {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回洞察")
+                }
+            },
+            actions = {
+                HelpInfoButton(
+                    title = "声学健康指标说明",
+                    body = "高声压暴露基于 94 dB 参考偏移估算 >85 dB 累计时长；夜间鼾声、磨牙、咳嗽、喷嚏与呼吸间隔由本地 CED 声音分类模型统计。所有指标仅作日常参考，不构成医疗诊断。"
+                )
+            }
+        )
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = VaultDimens.ScreenHorizontal),
+            contentPadding = PaddingValues(top = 8.dp, bottom = VaultDimens.BottomNavClearance),
+            verticalArrangement = Arrangement.spacedBy(VaultDimens.SectionGap)
+        ) {
+            item { history?.let { HealthAnalyticsCharts(metrics, it) } }
+
+            if (coachMetrics.isNotEmpty()) {
+                item {
+                    TonalSectionCard(
+                        title = "沟通教练 · 会议与通话复盘",
+                        subtitle = "语速、口头禅与插话频次统计，点击回听定位原声。"
+                    ) {
+                        coachMetrics.forEachIndexed { idx, coach ->
                             if (idx > 0) VaultDivider()
-                            val exposureMin = metric.exposureMs / 60000L
-                            val fraction = dosimeterFraction(metric.exposureMs)
-                            val pct = (fraction * 100).toInt()
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(metric.day, style = MaterialTheme.typography.titleSmall.tabular())
-                                    StatusBadge(
-                                        label = ">85 dB ${exposureMin} 分钟 ($pct%)",
-                                        tone = if (fraction >= 0.8f) BadgeTone.Error else BadgeTone.Primary
-                                    )
+                                    Text(coach.day, style = MaterialTheme.typography.titleSmall.tabular())
+                                    TextButton(
+                                        onClick = { onJump(coach.segmentUuid, 0L) },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                    ) {
+                                        Icon(Icons.Outlined.PlayCircle, null, Modifier.size(16.dp))
+                                        Text(" 回听")
+                                    }
                                 }
                                 FlowRow(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    StatusBadge("鼾声 ${metric.snore}", tone = BadgeTone.Neutral)
-                                    StatusBadge("磨牙 ${metric.bruxism}", tone = BadgeTone.Neutral)
-                                    StatusBadge("咳嗽 ${metric.cough}", tone = BadgeTone.Neutral)
-                                    StatusBadge("喷嚏 ${metric.sneeze}", tone = BadgeTone.Neutral)
-                                    StatusBadge("呼吸间隔 ${metric.gaps}", tone = BadgeTone.Neutral)
+                                    StatusBadge("${coach.speechRateCpm} 字/分", tone = BadgeTone.Primary)
+                                    StatusBadge("口头禅 ${coach.fillerCount}", tone = BadgeTone.Secondary)
+                                    StatusBadge("插话 ${coach.interruptions}", tone = BadgeTone.Tertiary)
                                 }
-                                LinearProgressIndicator(
-                                    progress = { fraction },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    color = if (fraction >= 0.8f) MaterialTheme.colorScheme.error
-                                    else MaterialTheme.colorScheme.primary,
-                                    strokeCap = StrokeCap.Round
+                                Text(
+                                    coach.coachingNote,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
                     }
                 }
             }
+
+            item {
+                TonalSectionCard(
+                    title = "每日明细与噪声剂量",
+                    subtitle = "近 14 天每日声音事件与 >85 dB 暴露占比。"
+                ) {
+                    if (metrics.isEmpty()) {
+                        Text(
+                            "暂无每日健康记录，安装声音健康模型后将在夜间自动分析。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    metrics.forEachIndexed { idx, metric ->
+                        if (idx > 0) VaultDivider()
+                        val exposureMin = metric.exposureMs / 60000L
+                        val fraction = dosimeterFraction(metric.exposureMs)
+                        val pct = (fraction * 100).toInt()
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(metric.day, style = MaterialTheme.typography.titleSmall.tabular())
+                                StatusBadge(
+                                    label = ">85 dB ${exposureMin} 分钟 ($pct%)",
+                                    tone = if (fraction >= 0.8f) BadgeTone.Error else BadgeTone.Primary
+                                )
+                            }
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                StatusBadge("鼾声 ${metric.snore}", tone = BadgeTone.Neutral)
+                                StatusBadge("磨牙 ${metric.bruxism}", tone = BadgeTone.Neutral)
+                                StatusBadge("咳嗽 ${metric.cough}", tone = BadgeTone.Neutral)
+                                StatusBadge("喷嚏 ${metric.sneeze}", tone = BadgeTone.Neutral)
+                                StatusBadge("呼吸间隔 ${metric.gaps}", tone = BadgeTone.Neutral)
+                            }
+                            LinearProgressIndicator(
+                                progress = { fraction },
+                                modifier = Modifier.fillMaxWidth(),
+                                color = if (fraction >= 0.8f) MaterialTheme.colorScheme.error
+                                else MaterialTheme.colorScheme.primary,
+                                strokeCap = StrokeCap.Round
+                            )
+                        }
+                    }
+                }
+            }
+            item { Spacer(Modifier.height(4.dp)) }
         }
     }
 }

@@ -4,6 +4,38 @@
 
 ## Current Status
 
+### Product UX/IA Overhaul (`IA-01` – `IA-05` ALL `DONE`) · 2026-12-14
+
+Re-architected EchoVault from the legacy 5-tab console into a calm, high-signal **3-Tab Material 3 Expressive** product (`回响` · `洞察` · `设置`) with strict single-authority entry points, de-jargonized Chinese copy (`?` help dialogs for technical details), and a skippable 5-step first-run Onboarding flow while keeping 100% real V1–V4 backend wiring:
+
+1. **IA-01 (`MemoryScreen.kt`, `ExobrainRagSheet.kt`, `SoundMapScreen.kt`, `EvidenceActions.kt`, `strings.xml`)**: Replaced 5 tabs with 3 tabs (`回响` / `洞察` / `设置`); rebuilt Echo Home around 3 clean blocks (breathing `LiveGuardianPill` + `GuardianQuickControlSheet` for quick pause/RAM-save/15m-shred/SOS, Search bar + 3 disciplined pills `问回响`/`地点`/`筛选`, and lean timeline cards with ≤3 core badges); moved full `SegmentRecord` flags/context into collapsible `Conversation` detail header and `•••` overflow menu (`登记授权声纹`, `时间戳存证`, `抹除近 15 分钟`).
+2. **IA-02 (`Briefing.kt`)**: Rebuilt `洞察` around 3 calm blocks (Daily Digest summary + checkable todos + full-digest export Sheet & `?` generation-conditions Sheet, compact Classroom Live Notes launcher card opening immersive `Classroom` Sheet, and condensed Acoustic & Coaching Health overview card navigating to the dedicated `HealthAndCoachingSubpage` with full 7/14-day charts & coaching list).
+3. **IA-03 (`SettingsHub.kt`, `DebugConsoleScreen.kt`, `VaultSettings.kt`, `SceneSettings.kt`, `VaultComponents.kt`)**: Consolidated all low-frequency settings into a 4-group `设置` directory (`采集与场景` / `安全与隐私` / `AI 模型与同步` / `系统与诊断`) with back-navigable secondary subpages, `?` `HelpInfoButton` dialogs replacing inline jargon, single-authority SOS/Scene/AppLock/Refresh rules, and `V4UiStateTest.consoleUsesStateOnly` strictly preserved.
+4. **IA-04 (`OnboardingFlow.kt`, `MainActivity.kt`)**: Added persistent (`onboarding_prefs` on `Dispatchers.IO`), skippable, re-enterable 5-step first-run Onboarding (Welcome → Permissions with live checkmarks → 24h vs RAM-30m mode + speaker anti-pollution → Adaptive Root/LSPosed check hidden for non-Root users + SenseVoice download → Ready summary); bypassed automatically on `GuardianArmActivity` (`armOnLaunch = true`).
+5. **IA-05 (`app/build.gradle.kts`, `UiDesignSystemTest.kt`)**: Reclaimed ~45 KB unused BouncyCastle `CertPathReviewerMessages*.properties` and Kotlin `.kotlin_builtins` metadata; verified full `verify_v4_device.sh` suite, both ABIs `< 20 MB`, and real-device launch on `192.168.31.180:5554`.
+
+```bash
+export JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10; export PATH="$JAVA_HOME/bin:$PATH"
+export ANDROID_HOME=/Users/huzongyao/Library/Android/sdk
+bash scripts/verify_v4_device.sh
+./gradlew :app:assembleDebug --no-daemon && python3 scripts/verify_v2_apks.py
+adb -s 192.168.31.180:5554 install -r app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
+```
+```text
+1/1 Test #1: echovault_dsp_host_tests ......... Passed 0.07 sec
+app [104, 0, 0, 0]
+xposed-module [14, 0, 0, 0]
+lintDebug: 0 errors
+PASS Xposed runtime
+PASS arm64-v8a 18635182 bytes, 8 libraries, signature, identity, ZIP and Xposed
+PASS x86_64 19982742 bytes, 8 libraries, signature, identity, ZIP and Xposed
+PASS module 18334659 bytes (EchoVault-magisk-0.4.0-v4.zip)
+```
+
+Next focus — joint visual polish pass once user shares Light/Dark screenshots from the phone (because `FLAG_SECURE` intentionally blocks `adb exec-out screencap -p`).
+
+---
+
 ### Material 3 Expressive UI Redesign (`UI-01` – `UI-07` ALL `DONE`) · 2026-12-14
 
 Completed full Material 3 Expressive (**Quiet Acoustic Vault**) UI redesign across `:app` (`UI-01` through `UI-07`) with 100% real backend wiring, full V1–V4 capability visibility, zero new heavy dependencies, and zero raw Unicode emoji badges:

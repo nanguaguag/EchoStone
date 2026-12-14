@@ -64,7 +64,7 @@ internal fun ExobrainRagSheet(filters: SearchFilters, vm: TimelineViewModel) {
     var show by remember { mutableStateOf(false) }
     AssistChip(
         onClick = { show = true },
-        label = { Text("外挂大脑问答") },
+        label = { Text("问回响") },
         leadingIcon = { Icon(Icons.Outlined.Memory, null, Modifier.size(16.dp)) }
     )
     if (!show) return
@@ -95,12 +95,12 @@ internal fun ExobrainRagSheet(filters: SearchFilters, vm: TimelineViewModel) {
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(VaultDimens.SectionGap)
         ) {
-            Text("外挂大脑问答", style = MaterialTheme.typography.headlineSmall)
+            Text("问回响 · 离线问答", style = MaterialTheme.typography.headlineSmall)
             InlineStatusBanner(
                 message = when (ready) {
-                    true -> "离线问答就绪 · 本机内存与温控正常，模型已就位，推理时校验完整性。"
+                    true -> "本地模型与设备状态正常，随时可以提问。"
                     false -> RagFormat.unavailable
-                    null -> "正在检查本机 3B 大模型、内存与温控条件…"
+                    null -> "正在检查本地模型与设备状态…"
                 },
                 icon = if (ready == true) Icons.Outlined.Check else Icons.Outlined.Info,
                 tone = when (ready) {

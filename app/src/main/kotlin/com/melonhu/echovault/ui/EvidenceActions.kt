@@ -59,7 +59,6 @@ import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.time.Instant
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun EvidenceActions(id: Long) {
     var show by remember(id) { mutableStateOf(false) }
@@ -68,7 +67,12 @@ internal fun EvidenceActions(id: Long) {
         label = { Text("时间戳证据") },
         leadingIcon = { Icon(Icons.Outlined.Lock, null, Modifier.size(16.dp)) }
     )
-    if (!show) return
+    if (show) EvidenceSheet(id = id, onDismiss = { show = false })
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun EvidenceSheet(id: Long, onDismiss: () -> Unit) {
     val gate = (LocalActivity.current as? MainActivity)?.gate
     val context = LocalContext.current.applicationContext
     val resolver = context.contentResolver
@@ -90,7 +94,7 @@ internal fun EvidenceActions(id: Long) {
             }
         }
     }
-    LaunchedEffect(id, show) { refreshStatus() }
+    LaunchedEffect(id) { refreshStatus() }
 
     fun runTask(block: (EvidenceAnchorManager) -> Unit) {
         status = "正在处理密码学证据…" to BadgeTone.Neutral
@@ -144,7 +148,7 @@ internal fun EvidenceActions(id: Long) {
         }
     }
 
-    ModalBottomSheet(onDismissRequest = { show = false }) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()

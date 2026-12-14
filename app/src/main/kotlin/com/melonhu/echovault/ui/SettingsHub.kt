@@ -1,0 +1,467 @@
+package com.melonhu.echovault.ui
+
+import android.content.Context
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.melonhu.echovault.BuildConfig
+import com.melonhu.echovault.R
+import com.melonhu.echovault.audio.SceneAutomationEngine
+import com.melonhu.echovault.audio.SceneRules
+import com.melonhu.echovault.core.ai.MarkdownVaultSync
+import com.melonhu.echovault.core.ai.ModelManager
+import com.melonhu.echovault.core.sync.ColdConfig
+import com.melonhu.echovault.storage.ActionItem
+import com.melonhu.echovault.storage.SqlcipherSegmentStore
+import com.melonhu.echovault.storage.StorageTierManager
+import com.melonhu.echovault.ui.components.TonalSectionCard
+import com.melonhu.echovault.ui.components.VaultDivider
+import com.melonhu.echovault.ui.theme.VaultDimens
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.time.LocalDate
+
+internal enum class SettingsRoute { ROOT, CAPTURE, SECURITY, AI_SYNC, SYSTEM }
+
+internal data class GuardianActions(
+    val onToggleGuardian: (Boolean) -> Unit,
+    val onToggleSpeakerAntiPollution: (Boolean) -> Unit,
+    val onToggleMinimalNotification: (Boolean) -> Unit,
+    val onPreferHotword: (Boolean) -> Unit,
+    val onToggleStealthMode: (Boolean) -> Unit,
+    val onRunNativeSmoke: () -> Unit,
+    val onRunRamFreeze: () -> Unit,
+    val onRequestPermissions: () -> Unit,
+    val onOpenUsageAccess: () -> Unit,
+    val onDashcam: (Boolean) -> Unit,
+    val onFreeze: () -> Unit,
+    val onRefresh: () -> Unit,
+    val onOpenSos: () -> Unit,
+    val onReplayOnboarding: () -> Unit
+)
+
+private data class SettingsRootSummary(
+    val sceneCount: Int = 0,
+    val coldBound: Boolean = false,
+    val obsidianBound: Boolean = false
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun SettingsHub(
+    route: SettingsRoute,
+    onRouteChange: (SettingsRoute) -> Unit,
+    diagnosticsState: DiagnosticsUiState,
+    actions: GuardianActions,
+    timelineState: TimelineState,
+    timelineVm: TimelineViewModel,
+    onRequestShred: () -> Unit
+) {
+    val context = LocalContext.current.applicationContext
+    val gate = (LocalActivity.current as? MainActivity)?.gate
+    var summary by remember { mutableStateOf(SettingsRootSummary()) }
+    var sceneTick by remember { mutableIntStateOf(0) }
+    var showSceneSheet by remember { mutableStateOf(false) }
+
+    if (route != SettingsRoute.ROOT) {
+        BackHandler { onRouteChange(SettingsRoute.ROOT) }
+    }
+
+    LaunchedEffect(route, sceneTick) {
+        if (route == SettingsRoute.ROOT) {
+            actions.onRefresh()
+            timelineVm.models()
+            summary = loadSettingsRootSummary(context)
+        }
+    }
+
+    if (showSceneSheet) {
+        SceneSettingsSheet(
+            onSaved = { sceneTick++ },
+            onDismiss = { showSceneSheet = false }
+        )
+    }
+
+    when (route) {
+        SettingsRoute.ROOT -> SettingsRootDirectory(
+            diagnosticsState = diagnosticsState,
+            timelineState = timelineState,
+            appLockEnabled = gate?.enabled == true,
+            summary = summary,
+            onNavigate = onRouteChange
+        )
+
+        SettingsRoute.CAPTURE -> {
+            Column(Modifier.fillMaxSize()) {
+                TopAppBar(
+                    title = { Text(stringResource(R.string.console)) },
+                    navigationIcon = {
+                        IconButton(onClick = { onRouteChange(SettingsRoute.ROOT) }) {
+                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回设置")
+                        }
+                    }
+                )
+                DebugConsoleScreen(
+                    state = diagnosticsState,
+                    onToggleGuardian = actions.onToggleGuardian,
+                    onToggleSpeakerAntiPollution = actions.onToggleSpeakerAntiPollution,
+                    onToggleMinimalNotification = actions.onToggleMinimalNotification,
+                    onPreferHotword = actions.onPreferHotword,
+                    onToggleStealthMode = actions.onToggleStealthMode,
+                    onRunNativeSmoke = actions.onRunNativeSmoke,
+                    onRunRamFreeze = actions.onRunRamFreeze,
+                    onRequestPermissions = actions.onRequestPermissions,
+                    onOpenUsageAccess = actions.onOpenUsageAccess,
+                    navigate = { target ->
+                        when (target) {
+                            2 -> onRouteChange(SettingsRoute.SECURITY)
+                            3 -> onRouteChange(SettingsRoute.AI_SYNC)
+                            else -> onRouteChange(SettingsRoute.SYSTEM)
+                        }
+                    },
+                    onReview = actions.onOpenSos,
+                    onDashcam = actions.onDashcam,
+                    onFreeze = actions.onFreeze,
+                    onShred = onRequestShred,
+                    onRefresh = actions.onRefresh,
+                    onOpenSceneRules = { showSceneSheet = true }
+                )
+            }
+        }
+
+        SettingsRoute.SECURITY -> {
+            Column(Modifier.fillMaxSize()) {
+                TopAppBar(
+                    title = { Text(stringResource(R.string.vault)) },
+                    navigationIcon = {
+                        IconButton(onClick = { onRouteChange(SettingsRoute.ROOT) }) {
+                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回设置")
+                        }
+                    }
+                )
+                VaultSettings(
+                    onOpenSos = actions.onOpenSos,
+                    sosEnabled = diagnosticsState.sosEnabled
+                )
+            }
+        }
+
+        SettingsRoute.AI_SYNC -> {
+            var syncItems by remember { mutableStateOf(emptyList<ActionItem>()) }
+            LaunchedEffect(Unit) {
+                syncItems = withContext(Dispatchers.IO) {
+                    runCatching {
+                        SqlcipherSegmentStore(context, StorageTierManager.create(context)).use { store ->
+                            val day = store.digests.latestDay() ?: LocalDate.now().minusDays(1).toString()
+                            store.digests.actionItems(day)
+                        }
+                    }.getOrDefault(emptyList())
+                }
+            }
+            Column(Modifier.fillMaxSize()) {
+                TopAppBar(
+                    title = { Text(stringResource(R.string.models)) },
+                    navigationIcon = {
+                        IconButton(onClick = { onRouteChange(SettingsRoute.ROOT) }) {
+                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回设置")
+                        }
+                    }
+                )
+                ModelsSection(
+                    state = timelineState,
+                    vm = timelineVm,
+                    syncFooter = {
+                        BriefingSync(syncItems) { gate?.suppressNextStopLock() }
+                    }
+                )
+            }
+        }
+
+        SettingsRoute.SYSTEM -> {
+            var showDeveloper by remember { mutableStateOf(false) }
+            LaunchedEffect(Unit) { actions.onRefresh() }
+            if (showDeveloper) {
+                DeveloperDiagnosticsSheet(
+                    state = diagnosticsState,
+                    onRunNativeSmoke = actions.onRunNativeSmoke,
+                    onRunRamFreeze = actions.onRunRamFreeze,
+                    onRequestPermissions = actions.onRequestPermissions,
+                    onOpenUsageAccess = actions.onOpenUsageAccess,
+                    dismiss = { showDeveloper = false }
+                )
+            }
+            Column(Modifier.fillMaxSize()) {
+                TopAppBar(
+                    title = { Text("系统与诊断") },
+                    navigationIcon = {
+                        IconButton(onClick = { onRouteChange(SettingsRoute.ROOT) }) {
+                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回设置")
+                        }
+                    },
+                    actions = {
+                        IconButton(onClick = actions.onRefresh) {
+                            Icon(Icons.Outlined.Refresh, contentDescription = "刷新就绪状态")
+                        }
+                    }
+                )
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = VaultDimens.ScreenHorizontal),
+                    verticalArrangement = Arrangement.spacedBy(VaultDimens.SectionGap),
+                    contentPadding = PaddingValues(top = 8.dp, bottom = VaultDimens.BottomNavClearance)
+                ) {
+                    item {
+                        ReadinessChecklist(
+                            state = diagnosticsState,
+                            permissions = actions.onRequestPermissions,
+                            usage = actions.onOpenUsageAccess,
+                            navigate = { target ->
+                                when (target) {
+                                    2 -> onRouteChange(SettingsRoute.SECURITY)
+                                    3 -> onRouteChange(SettingsRoute.AI_SYNC)
+                                    else -> Unit
+                                }
+                            }
+                        )
+                    }
+                    item { VoipHookPanel(context) }
+                    item {
+                        TonalSectionCard(
+                            title = "引导与高级工具",
+                            icon = Icons.Outlined.Tune
+                        ) {
+                            OutlinedButton(
+                                onClick = actions.onReplayOnboarding,
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text("重新查看新手引导") }
+                            OutlinedButton(
+                                onClick = { showDeveloper = true },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Outlined.Info, null, Modifier.size(18.dp))
+                                Spacer(Modifier.size(8.dp))
+                                Text(stringResource(R.string.developer_tools))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsRootDirectory(
+    diagnosticsState: DiagnosticsUiState,
+    timelineState: TimelineState,
+    appLockEnabled: Boolean,
+    summary: SettingsRootSummary,
+    onNavigate: (SettingsRoute) -> Unit
+) {
+    val readinessItems = diagnosticsState.readiness()
+    val readyCount = readinessItems.count { it.ready == true }
+    val readyGroups = modelCapabilityGroups.count { g -> g.assets.all { timelineState.models[it.name] == true } }
+
+    val captureSubtitle = buildString {
+        append(
+            when {
+                diagnosticsState.ramActive -> "仅内存回溯运行中"
+                diagnosticsState.serviceRunning -> "录音守护运行中"
+                diagnosticsState.dashcam -> "仅内存模式 · 待机"
+                else -> "录音守护未开启"
+            }
+        )
+        if (summary.sceneCount > 0) append(" · ${summary.sceneCount} 项场景规则")
+    }
+    val securitySubtitle = buildString {
+        append(if (appLockEnabled) "应用锁已开启" else "应用锁未开启")
+        append(" · ")
+        append(if (summary.coldBound) "云端归档已绑定" else "未配置云端归档")
+    }
+    val aiSyncSubtitle = buildString {
+        append("离线能力 $readyGroups/${modelCapabilityGroups.size}")
+        append(" · ")
+        append(if (summary.obsidianBound) "Obsidian 已绑定" else "未绑定同步目录")
+    }
+    val systemSubtitle = "系统就绪 $readyCount/${readinessItems.size} · 通话接入与诊断"
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = VaultDimens.ScreenHorizontal),
+        contentPadding = PaddingValues(top = 14.dp, bottom = VaultDimens.BottomNavClearance),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        item {
+            Text(
+                text = stringResource(R.string.settings),
+                style = MaterialTheme.typography.headlineMedium,
+                modifier = Modifier.padding(top = 2.dp, bottom = 4.dp)
+            )
+        }
+        item {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f))
+            ) {
+                Column {
+                    SettingsDirectoryRow(
+                        icon = Icons.Outlined.GraphicEq,
+                        title = "采集与场景",
+                        subtitle = captureSubtitle,
+                        onClick = { onNavigate(SettingsRoute.CAPTURE) }
+                    )
+                    VaultDivider(Modifier.padding(horizontal = 16.dp))
+                    SettingsDirectoryRow(
+                        icon = Icons.Outlined.Lock,
+                        title = "安全与隐私",
+                        subtitle = securitySubtitle,
+                        onClick = { onNavigate(SettingsRoute.SECURITY) }
+                    )
+                    VaultDivider(Modifier.padding(horizontal = 16.dp))
+                    SettingsDirectoryRow(
+                        icon = Icons.Outlined.Memory,
+                        title = "AI 模型与同步",
+                        subtitle = aiSyncSubtitle,
+                        onClick = { onNavigate(SettingsRoute.AI_SYNC) }
+                    )
+                    VaultDivider(Modifier.padding(horizontal = 16.dp))
+                    SettingsDirectoryRow(
+                        icon = Icons.Outlined.Settings,
+                        title = "系统与诊断",
+                        subtitle = systemSubtitle,
+                        onClick = { onNavigate(SettingsRoute.SYSTEM) }
+                    )
+                }
+            }
+        }
+        item {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "${stringResource(R.string.app_name)} v${BuildConfig.VERSION_NAME} · 100% 离线零知识声学保险库",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsDirectoryRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+                tint = MaterialTheme.colorScheme.primary
+            )
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Text(
+            text = "›",
+            style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+private suspend fun loadSettingsRootSummary(context: Context): SettingsRootSummary = withContext(Dispatchers.IO) {
+    val rules: SceneRules? = runCatching { SceneAutomationEngine(context).load() }.getOrNull()
+    val sceneCount = if (rules == null) 0 else {
+        (if (rules.bluetooth) 1 else 0) +
+            (if (rules.economy) 1 else 0) +
+            (if (rules.mapEnabled) 1 else 0) +
+            rules.zones.size +
+            rules.classes.size +
+            listOfNotNull(rules.privateWifi, rules.classroomWifi, rules.classroomDevice).size
+    }
+    val coldBound = runCatching {
+        ColdConfig(StorageTierManager.create(context)).load()?.base?.isNotBlank() == true
+    }.getOrDefault(false)
+    val obsidianBound = runCatching { MarkdownVaultSync(context).enabled() }.getOrDefault(false)
+    SettingsRootSummary(sceneCount, coldBound, obsidianBound)
+}

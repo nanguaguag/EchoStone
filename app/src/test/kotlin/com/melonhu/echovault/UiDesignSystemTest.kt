@@ -1,10 +1,14 @@
 package com.melonhu.echovault
 
 import androidx.compose.ui.text.TextStyle
+import com.melonhu.echovault.audio.CaptureSourceMode
 import com.melonhu.echovault.audio.SceneRules
 import com.melonhu.echovault.audio.WeeklyClass
 import com.melonhu.echovault.core.ai.ModelManager
+import com.melonhu.echovault.ui.DiagnosticsUiState
+import com.melonhu.echovault.ui.SettingsRoute
 import com.melonhu.echovault.ui.TimelineState
+import com.melonhu.echovault.ui.guardianPillStatus
 import com.melonhu.echovault.ui.modelCapabilityGroups
 import com.melonhu.echovault.ui.sceneRulesSummary
 import com.melonhu.echovault.ui.theme.tabular
@@ -19,6 +23,23 @@ class UiDesignSystemTest {
     fun tabularAddsTnumFeatureSetting() {
         val style = TextStyle().tabular()
         assertEquals("tnum", style.fontFeatureSettings)
+    }
+
+    @Test
+    fun guardianPillStatusAndSettingsRoutesArePlainChinese() {
+        assertEquals("正在连接录音服务…", guardianPillStatus(DiagnosticsUiState(pid = 0)))
+        assertEquals("录音未开启", guardianPillStatus(DiagnosticsUiState(pid = 100)))
+        assertEquals(
+            "正在聆听 · 环境音",
+            guardianPillStatus(
+                DiagnosticsUiState(pid = 100, serviceRunning = true, activeMode = CaptureSourceMode.AMBIENT_GUARDIAN)
+            )
+        )
+        assertEquals(
+            "仅内存回溯 · 运行中",
+            guardianPillStatus(DiagnosticsUiState(pid = 100, serviceRunning = true, ramActive = true))
+        )
+        assertEquals(5, SettingsRoute.entries.size)
     }
 
     @Test

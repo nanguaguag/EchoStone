@@ -1,10 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="timeline">时间线</string>
-    <string name="briefing">回顾</string>
-    <string name="vault">保险库</string>
-    <string name="models">模型</string>
-    <string name="console">控制台</string>
+    <string name="timeline">回响</string>
+    <string name="briefing">洞察</string>
+    <string name="settings">设置</string>
+    <string name="vault">安全与隐私</string>
+    <string name="models">AI 模型与同步</string>
+    <string name="console">采集与场景</string>
     <string name="channel_guardian_name">录音守护</string>
     <string name="channel_guardian_desc">环境录音和通话录音状态</string>
     <string name="channel_guardian_minimal_name">录音守护（低打扰）</string>

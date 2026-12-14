@@ -48,6 +48,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,6 +73,7 @@ import com.melonhu.echovault.ui.components.VaultDivider
 import com.melonhu.echovault.ui.components.VaultSurfaceTone
 import com.melonhu.echovault.ui.theme.EchoVaultTheme
 import com.melonhu.echovault.ui.theme.VaultDimens
+import kotlinx.coroutines.launch
 
 open class MainActivity : FragmentActivity() {
 
@@ -110,16 +112,21 @@ open class MainActivity : FragmentActivity() {
                         if (gate.everUnlocked) {
                             val state by viewModel.uiState.collectAsStateWithLifecycle()
                             val review = state.sosReviewPending
+                            val scope = rememberCoroutineScope()
+                            var onboardingCompleted by remember { mutableStateOf<Boolean?>(null) }
+                            var replayOnboarding by remember { mutableStateOf(false) }
+
+                            LaunchedEffect(Unit) {
+                                onboardingCompleted = OnboardingPrefs.isCompleted(applicationContext)
+                            }
                             LaunchedEffect(review) {
                                 if (review && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
                                     startActivity(Intent(this@MainActivity, SosActivity::class.java))
                                 }
                             }
-                            MemoryScreen(timeline, { startActivity(Intent(this@MainActivity, SosActivity::class.java)) }) { confirmDeletion, navigate ->
-                                DebugConsoleScreen(
-                                    onReview = { startActivity(Intent(this@MainActivity, SosActivity::class.java)) },
-                                    state = state,
-                                    navigate = navigate,
+
+                            val actions = remember {
+                                GuardianActions(
                                     onToggleGuardian = ::handleGuardianToggle,
                                     onToggleSpeakerAntiPollution = viewModel::setSpeakerAntiPollution,
                                     onToggleMinimalNotification = viewModel::setMinimalNotification,
@@ -134,8 +141,30 @@ open class MainActivity : FragmentActivity() {
                                     },
                                     onDashcam = viewModel::setDashcam,
                                     onFreeze = viewModel::freeze,
-                                    onShred = confirmDeletion,
-                                    onRefresh = viewModel::refreshDiagnostics
+                                    onRefresh = viewModel::refreshDiagnostics,
+                                    onOpenSos = { startActivity(Intent(this@MainActivity, SosActivity::class.java)) },
+                                    onReplayOnboarding = { replayOnboarding = true }
+                                )
+                            }
+
+                            val showOnboarding = !armOnLaunch && (replayOnboarding || onboardingCompleted == false)
+                            if (showOnboarding) {
+                                OnboardingFlow(
+                                    diagnostics = state,
+                                    actions = actions,
+                                    timelineVm = timeline,
+                                    onComplete = { startGuardian ->
+                                        replayOnboarding = false
+                                        onboardingCompleted = true
+                                        scope.launch { OnboardingPrefs.markCompleted(applicationContext, true) }
+                                        if (startGuardian) handleGuardianToggle(true)
+                                    }
+                                )
+                            } else if (onboardingCompleted == true || armOnLaunch) {
+                                MemoryScreen(
+                                    vm = timeline,
+                                    diagnosticsState = state,
+                                    actions = actions
                                 )
                             }
                         }

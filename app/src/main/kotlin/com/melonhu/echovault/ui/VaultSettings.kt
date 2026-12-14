@@ -58,13 +58,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
-import com.melonhu.echovault.R
 import com.melonhu.echovault.core.sync.ColdConfig
 import com.melonhu.echovault.core.sync.Destination
 import com.melonhu.echovault.crypto.ColdKeyCustody
@@ -73,6 +71,7 @@ import com.melonhu.echovault.ipc.GuardianControlClient
 import com.melonhu.echovault.storage.SqlcipherSegmentStore
 import com.melonhu.echovault.storage.StorageTierManager
 import com.melonhu.echovault.ui.components.BadgeTone
+import com.melonhu.echovault.ui.components.HelpInfoButton
 import com.melonhu.echovault.ui.components.InlineStatusBanner
 import com.melonhu.echovault.ui.components.SettingSwitchRow
 import com.melonhu.echovault.ui.components.StatusBadge
@@ -135,9 +134,11 @@ private fun OfflineQrPreview(payload: String) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun VaultSettings(onOpenSos: () -> Unit = {}) {
+internal fun VaultSettings(
+    onOpenSos: () -> Unit = {},
+    sosEnabled: Boolean = false
+) {
     val context = LocalContext.current.applicationContext
     val gate = (LocalActivity.current as? MainActivity)?.gate
     val scope = rememberCoroutineScope()
@@ -188,30 +189,24 @@ internal fun VaultSettings(onOpenSos: () -> Unit = {}) {
             .imePadding()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = VaultDimens.ScreenHorizontal)
-            .padding(top = 12.dp, bottom = VaultDimens.BottomNavClearance),
+            .padding(top = 8.dp, bottom = VaultDimens.BottomNavClearance),
         verticalArrangement = Arrangement.spacedBy(VaultDimens.SectionGap)
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(stringResource(R.string.vault_title), style = MaterialTheme.typography.headlineMedium)
-            Text(
-                "零知识硬件加密、访问门禁、冷归档密钥托管与通话/声纹隐私边界。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
+        // 1. Access Lock, Disguise, SOS & Duress PIN
+        SecurityAndDisguisePanel(context, gate, onOpenSos, sosEnabled)
 
-        // Zone 1: Physical Access Protection, Disguise, SOS & Argon2id Duress PIN
-        SecurityAndDisguisePanel(context, gate, onOpenSos)
+        // 2. Voiceprints & Passerby Redaction (CAM++)
+        VoiceSettings(context)
 
-        // Zone 2: Cold Archive Key Custody (BIP-39 + Offline QR + Tier 2 Biometric Escrow)
+        // 3. Cold Archive Key Custody (BIP-39)
         TonalSectionCard(
-            title = "冷归档密钥托管（BIP-39）",
-            subtitle = "端到端 X25519 + ChaCha20-Poly1305 零知识归档，支持离线 24 词与 Tier 2 硬件生物识别托管。",
+            title = "归档恢复密钥 (24 词)",
+            subtitle = "用于解密个人云端加密档案，仅保存在你自己手中。",
             icon = Icons.Outlined.Lock,
             badge = {
                 StatusBadge(
                     label = when (enrolled) {
-                        true -> "公钥已托管"
+                        true -> "已托管"
                         false -> "未初始化"
                         null -> "检查中…"
                     },
@@ -222,22 +217,23 @@ internal fun VaultSettings(onOpenSos: () -> Unit = {}) {
                         null -> BadgeTone.Neutral
                     }
                 )
+            },
+            action = {
+                HelpInfoButton(
+                    title = "24 词恢复密钥说明",
+                    body = "冷归档采用端到端非对称加密（X25519 + ChaCha20-Poly1305）。设备仅保留加密公钥，24 个英文恢复词与附加口令由你离线保管；如需在本机直接指纹回听，可开启下方 Tier 2 生物识别托管。"
+                )
             }
         ) {
             if (enrolled == true) {
-                InlineStatusBanner(
-                    message = "接收公钥已安全保存。请离线妥善保管 24 个恢复词与附加口令（丢失后无法找回）。",
-                    icon = Icons.Outlined.Check,
-                    tone = BadgeTone.Success
+                Text(
+                    "恢复公钥已就绪，请离线妥善保管你的 24 个恢复词与附加口令。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 EscrowButton(null)
             }
             if (enrolled == false) {
-                InlineStatusBanner(
-                    message = "请在无旁人注视的环境中抄写或离线扫码保存 24 词，切勿截屏上传云盘。也可直接输入已有恢复词。",
-                    icon = Icons.Outlined.Info,
-                    tone = BadgeTone.Warning
-                )
                 if (generated.isEmpty()) {
                     FilledTonalButton(
                         onClick = {
@@ -247,7 +243,7 @@ internal fun VaultSettings(onOpenSos: () -> Unit = {}) {
                                         ColdKeyCustody(StorageTierManager.create(context), context).generate().joinToString(" ")
                                     }.getOrDefault("")
                                 }
-                                if (generated.isEmpty()) custodyStatus = "生成 24 词恢复密钥失败" to BadgeTone.Error
+                                if (generated.isEmpty()) custodyStatus = "生成恢复密钥失败" to BadgeTone.Error
                             }
                         },
                         modifier = Modifier.fillMaxWidth()
@@ -266,14 +262,14 @@ internal fun VaultSettings(onOpenSos: () -> Unit = {}) {
                         ) {
                             Text(generated, style = MaterialTheme.typography.bodyMedium)
                             OutlinedButton(onClick = { showQr = !showQr }) {
-                                Text(if (showQr) "隐藏离线备份二维码" else "显示离线备份二维码")
+                                Text(if (showQr) "隐藏离线二维码" else "显示离线备份二维码")
                             }
                             if (showQr) OfflineQrPreview(generated)
                         }
                     }
                 }
                 Secret("按顺序输入 24 词（空格分隔）", phrase) { phrase = it }
-                Secret("附加口令（可选，请与 24 词分开保管）", pass) { pass = it }
+                Secret("附加口令（可选，建议与 24 词分开保管）", pass) { pass = it }
                 Button(
                     onClick = {
                         busy = true
@@ -293,15 +289,15 @@ internal fun VaultSettings(onOpenSos: () -> Unit = {}) {
                                 phrase = ""
                                 pass = ""
                                 enrolled = true
-                                custodyStatus = "已验证 24 词恢复密钥并安全保存公钥" to BadgeTone.Success
+                                custodyStatus = "已验证 24 词并保存公钥" to BadgeTone.Success
                             } else {
-                                custodyStatus = "校验失败：请检查 24 个词的拼写、顺序与附加口令" to BadgeTone.Error
+                                custodyStatus = "校验失败，请核对 24 个词的拼写与顺序" to BadgeTone.Error
                             }
                         }
                     },
                     enabled = !busy && phrase.isNotBlank(),
                     modifier = Modifier.fillMaxWidth()
-                ) { Text("我已完成离线备份，保存公钥") }
+                ) { Text("我已离线备份，保存公钥") }
             }
             custodyStatus?.let { (msg, tone) ->
                 InlineStatusBanner(
@@ -312,17 +308,17 @@ internal fun VaultSettings(onOpenSos: () -> Unit = {}) {
             }
         }
 
-        // Zone 3: Remote Encrypted Cold Archive (S3 / WebDAV) with ColdConfig.base immutability lock
+        // 4. Remote Cold Archive (S3 / WebDAV) with bound-base immutability lock
         TonalSectionCard(
-            title = "远端加密冷备（S3 / WebDAV）",
-            subtitle = "仅在夜间充电 + 熄屏 + 非计费 Wi-Fi 下上传密文归档；超过 30 天的本地录音仅在远端校验通过后回收。",
+            title = "云端加密归档 (S3 / WebDAV)",
+            subtitle = "仅上传加密档案，满 30 天验证后释放本机空间。",
             icon = Icons.Outlined.CloudDone,
             badge = {
                 StatusBadge(
                     label = when {
-                        enrolled != true -> "需先托管公钥"
-                        boundBase.isNotEmpty() -> "已绑定地址（不可变更）"
-                        else -> "未配置远端"
+                        enrolled != true -> "需先设密钥"
+                        boundBase.isNotEmpty() -> "已绑定仓库"
+                        else -> "未配置"
                     },
                     icon = if (boundBase.isNotEmpty()) Icons.Outlined.Lock else null,
                     tone = when {
@@ -331,13 +327,19 @@ internal fun VaultSettings(onOpenSos: () -> Unit = {}) {
                         else -> BadgeTone.Warning
                     }
                 )
+            },
+            action = {
+                HelpInfoButton(
+                    title = "云端归档规则",
+                    body = "归档仅在充电、熄屏且连接 Wi-Fi 的夜间自动上传加密后的整日档案。仓库地址一经绑定即锁定不可更改，避免历史分片索引失配；更新访问凭据时直接重填账号和密码即可。"
+                )
             }
         ) {
             if (enrolled != true) {
-                InlineStatusBanner(
-                    message = "请先在上方完成 BIP-39 冷归档公钥托管，再配置 S3 或 WebDAV 远端密文仓库。",
-                    icon = Icons.Outlined.Info,
-                    tone = BadgeTone.Neutral
+                Text(
+                    "先在上方完成 24 词恢复密钥初始化，即可配置个人云端仓库。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             } else {
                 val baseLocked = boundBase.isNotEmpty()
@@ -349,13 +351,13 @@ internal fun VaultSettings(onOpenSos: () -> Unit = {}) {
                     enabled = !baseLocked,
                     isError = baseInvalid,
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text(if (baseLocked) "已绑定归档地址（不可变更）" else "HTTPS 地址（末尾不含斜杠）") },
+                    label = { Text(if (baseLocked) "仓库地址已锁定" else "HTTPS 地址（末尾不含斜杠）") },
                     supportingText = {
                         Text(
                             when {
-                                baseLocked -> "已绑定仓库地址不可修改，防止分片元数据失配；更新凭据时重新填写下方账号与密钥即可。"
-                                baseInvalid -> "必须以 https:// 开头，禁止明文 HTTP 地址"
-                                else -> "仅支持 HTTPS，绑定后地址将被锁定以保护冷归档一致性"
+                                baseLocked -> "已绑定仓库地址不可修改；更新凭据请直接重填下方账号与密码"
+                                baseInvalid -> "必须以 https:// 开头"
+                                else -> "支持自建 WebDAV 或兼容 S3 对象存储"
                             }
                         )
                     },
@@ -366,15 +368,15 @@ internal fun VaultSettings(onOpenSos: () -> Unit = {}) {
                     value = region,
                     onValueChange = { region = it },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("S3 区域（如 us-east-1），WebDAV 请留空") },
+                    label = { Text("S3 区域（WebDAV 留空）") },
                     shape = MaterialTheme.shapes.medium,
                     singleLine = true
                 )
-                Secret("用户名或 S3 Access Key ID", user) { user = it }
+                Secret("用户名或 Access Key", user) { user = it }
                 Secret(
-                    label = "密码或 S3 Secret Access Key",
+                    label = "密码或 Secret Key",
                     value = secret,
-                    supportingText = if (baseLocked) "出于安全策略不回显已保存密码；更新配置时请重新输入" else null
+                    supportingText = if (baseLocked) "出于安全考虑不回显原密码" else null
                 ) { secret = it }
                 Button(
                     onClick = {
@@ -392,9 +394,9 @@ internal fun VaultSettings(onOpenSos: () -> Unit = {}) {
                             if (ok) {
                                 boundBase = targetBase
                                 base = targetBase
-                                remoteStatus = "冷备配置已加密保存，将在夜间符合电量与网络条件时自动同步" to BadgeTone.Success
+                                remoteStatus = "已加密保存，将在夜间符合条件时自动归档" to BadgeTone.Success
                             } else {
-                                remoteStatus = "保存失败：请检查 HTTPS 地址格式、凭据及是否与已绑定地址一致" to BadgeTone.Error
+                                remoteStatus = "保存失败，请检查地址与凭据" to BadgeTone.Error
                             }
                             secret = ""
                             user = ""
@@ -404,7 +406,7 @@ internal fun VaultSettings(onOpenSos: () -> Unit = {}) {
                     enabled = !busy && (if (baseLocked) boundBase else base).trim().startsWith("https://") &&
                         user.isNotBlank() && secret.isNotEmpty(),
                     modifier = Modifier.fillMaxWidth()
-                ) { Text(if (baseLocked) "更新远端冷备凭据" else "保存并启用远端冷备") }
+                ) { Text(if (baseLocked) "更新凭据" else "保存并启用云端归档") }
                 remoteStatus?.let { (msg, tone) ->
                     InlineStatusBanner(
                         message = msg,
@@ -414,17 +416,16 @@ internal fun VaultSettings(onOpenSos: () -> Unit = {}) {
                 }
             }
         }
-
-        // Zone 4: VoIP Hook Whitelist (LSPosed) with real save feedback
-        VoipHookPanel(context)
-
-        // Zone 5: Authorized Voiceprints & Nightly Passerby Redaction (CAM++)
-        VoiceSettings(context)
     }
 }
 
 @Composable
-private fun SecurityAndDisguisePanel(context: Context, gate: AppLockGate?, onOpenSos: () -> Unit) {
+private fun SecurityAndDisguisePanel(
+    context: Context,
+    gate: AppLockGate?,
+    onOpenSos: () -> Unit,
+    sosEnabled: Boolean
+) {
     val scope = rememberCoroutineScope()
     var disguised by remember { mutableStateOf(false) }
     var disguiseStatus by remember { mutableStateOf<Pair<String, BadgeTone>?>(null) }
@@ -448,20 +449,26 @@ private fun SecurityAndDisguisePanel(context: Context, gate: AppLockGate?, onOpe
     }
 
     TonalSectionCard(
-        title = "物理访问防护 · 锁屏、伪装与胁迫销毁",
-        subtitle = "切入后台自动锁定，支持系统诊断桌面伪装与独立 Argon2id 胁迫销毁口令。",
+        title = "门禁、伪装与应急求助",
+        subtitle = "切至后台自动锁定，支持桌面伪装与紧急销毁口令。",
         icon = Icons.Outlined.Lock,
         badge = {
             StatusBadge(
-                label = if (pinConfigured) "已设双口令" else "仅生物识别",
+                label = if (pinConfigured) "已设双口令" else "基础锁",
                 tone = if (pinConfigured) BadgeTone.Success else BadgeTone.Neutral
+            )
+        },
+        action = {
+            HelpInfoButton(
+                title = "双口令与胁迫销毁说明",
+                body = "口令经 Argon2id 加盐哈希保存，不存明文。在锁屏输入「胁迫口令」将立即停止录音、销毁本机密钥与加密数据库，并切入空白「系统诊断」页面。"
             )
         }
     ) {
         if (gate != null) {
             SettingSwitchRow(
-                title = "前台生物识别 / 口令应用锁",
-                subtitle = "应用退至后台后再次打开需通过生物识别或口令验证",
+                title = "应用锁（生物识别 / 口令）",
+                subtitle = "切回前台时要求验证身份",
                 checked = gate.enabled,
                 onCheckedChange = { gate.authenticate(true) },
                 switchContentDescription = "前台生物识别 / 口令应用锁"
@@ -469,8 +476,8 @@ private fun SecurityAndDisguisePanel(context: Context, gate: AppLockGate?, onOpe
             VaultDivider()
         }
         SettingSwitchRow(
-            title = "桌面图标伪装（系统诊断）",
-            subtitle = "通过系统 activity-alias 切换桌面入口名称与图标，启动器刷新需数秒",
+            title = "桌面图标伪装为「系统诊断」",
+            subtitle = "隐藏原应用名称与图标，桌面刷新需数秒",
             checked = disguised,
             onCheckedChange = { target ->
                 scope.launch(Dispatchers.IO) {
@@ -478,9 +485,9 @@ private fun SecurityAndDisguisePanel(context: Context, gate: AppLockGate?, onOpe
                     withContext(Dispatchers.Main) {
                         if (ok) {
                             disguised = target
-                            disguiseStatus = (if (target) "已切换桌面入口为「系统诊断」" else "已恢复默认桌面入口") to BadgeTone.Success
+                            disguiseStatus = (if (target) "已切换为「系统诊断」桌面入口" else "已恢复默认桌面入口") to BadgeTone.Success
                         } else {
-                            disguiseStatus = "无法切换桌面伪装状态" to BadgeTone.Error
+                            disguiseStatus = "无法切换桌面伪装" to BadgeTone.Error
                         }
                     }
                 }
@@ -500,31 +507,24 @@ private fun SecurityAndDisguisePanel(context: Context, gate: AppLockGate?, onOpe
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("SOS 应急求助与五连按缓冲", style = MaterialTheme.typography.bodyLarge)
-                Text(
-                    "配置电源键五连按快捷提示、两分钟音频缓冲与离线短信草稿",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text("应急求助 (SOS)", style = MaterialTheme.typography.bodyLarge)
+                StatusBadge(
+                    label = if (sosEnabled) "五连按与两分钟缓冲：已开启" else "五连按与两分钟缓冲：未开启",
+                    tone = if (sosEnabled) BadgeTone.Success else BadgeTone.Neutral
                 )
             }
             Spacer(Modifier.size(8.dp))
             FilledTonalButton(
                 onClick = onOpenSos,
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-            ) { Text("配置 SOS") }
+            ) { Text("配置") }
         }
         VaultDivider()
-        Text(
-            if (pinConfigured) "双口令已启用：锁屏输入胁迫口令将立即停止守护、销毁本地密钥与加密索引并进入空白伪装页。"
-            else "配置正常解锁口令与独立胁迫销毁口令（均为 4–12 位数字且必须不同）。",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
         OutlinedTextField(
             value = normalPin,
             onValueChange = { if (it.length <= 12 && it.all(Char::isDigit)) normalPin = it },
-            label = { Text("正常访问口令 (4–12 位数字)") },
+            label = { Text("正常解锁口令 (4–12 位数字)") },
             singleLine = true,
             shape = MaterialTheme.shapes.medium,
             visualTransformation = PasswordVisualTransformation(),
@@ -538,7 +538,7 @@ private fun SecurityAndDisguisePanel(context: Context, gate: AppLockGate?, onOpe
             label = { Text("胁迫销毁口令 (4–12 位数字)") },
             isError = pinsDuplicate,
             supportingText = if (pinsDuplicate) {
-                { Text("胁迫销毁口令必须与正常访问口令不同") }
+                { Text("胁迫口令必须与正常解锁口令不同") }
             } else null,
             singleLine = true,
             shape = MaterialTheme.shapes.medium,
@@ -560,10 +560,10 @@ private fun SecurityAndDisguisePanel(context: Context, gate: AppLockGate?, onOpe
                             duressPin = ""
                             if (ok) {
                                 pinConfigured = true
-                                pinStatus = "双口令已通过 Argon2id 加盐安全保存" to BadgeTone.Success
+                                pinStatus = "双口令已安全保存" to BadgeTone.Success
                                 gate?.refreshPinState()
                             } else {
-                                pinStatus = "保存失败：请确保均为 4–12 位数字且互不相同" to BadgeTone.Error
+                                pinStatus = "保存失败：需均为 4–12 位数字且互不相同" to BadgeTone.Error
                             }
                         }
                     }
@@ -578,7 +578,7 @@ private fun SecurityAndDisguisePanel(context: Context, gate: AppLockGate?, onOpe
                             DuressWipeManager(StorageTierManager.create(context)).clearPins()
                             withContext(Dispatchers.Main) {
                                 pinConfigured = false
-                                pinStatus = "已清除访问与胁迫口令" to BadgeTone.Warning
+                                pinStatus = "已清除双口令" to BadgeTone.Warning
                                 gate?.refreshPinState()
                             }
                         }
@@ -598,7 +598,7 @@ private fun SecurityAndDisguisePanel(context: Context, gate: AppLockGate?, onOpe
 }
 
 @Composable
-private fun VoipHookPanel(context: Context) {
+internal fun VoipHookPanel(context: Context) {
     val scope = rememberCoroutineScope()
     val supported = listOf(
         "com.tencent.mm" to "微信 (WeChat)",
@@ -620,13 +620,13 @@ private fun VoipHookPanel(context: Context) {
     }
 
     TonalSectionCard(
-        title = "VoIP 通话接入白名单（LSPosed）",
-        subtitle = "仅对勾选且在 LSPosed 作用域内启用的应用开放 UID 校验音频管道，通话时自动接管环境麦。",
+        title = "网络通话接入白名单",
+        subtitle = "允许的通话应用在语音时自动接管录音（需 LSPosed）。",
         icon = Icons.Outlined.Settings,
         badge = {
             StatusBadge(
                 label = when (connected) {
-                    true -> "已勾选 ${enabled.size} / ${supported.size}"
+                    true -> "已选 ${enabled.size}/${supported.size}"
                     false -> "守护未连接"
                     null -> "连接中…"
                 },
@@ -640,7 +640,7 @@ private fun VoipHookPanel(context: Context) {
     ) {
         if (connected == false) {
             InlineStatusBanner(
-                message = "当前无法连接 :guardian 守护进程，白名单开关暂不可修改。",
+                message = "暂未连接到录音守护进程，无法修改白名单。",
                 icon = Icons.Outlined.Info,
                 tone = BadgeTone.Warning
             )
@@ -664,10 +664,10 @@ private fun VoipHookPanel(context: Context) {
                             saving = false
                             connected = ok
                             if (ok) {
-                                feedback = "已保存 VoIP 白名单（当前启用 ${next.size} 款应用）" to BadgeTone.Success
+                                feedback = "已保存白名单（已启用 ${next.size} 款应用）" to BadgeTone.Success
                             } else {
                                 enabled = previous
-                                feedback = "保存失败：无法写入 :guardian 守护进程，已恢复原状态" to BadgeTone.Error
+                                feedback = "保存失败，已恢复原状态" to BadgeTone.Error
                             }
                         }
                     }
@@ -715,14 +715,14 @@ private fun VoiceSettings(context: Context) {
             labels = result.second
             redact = result.third
             if (note != null) feedback = note to BadgeTone.Success
-        }.onFailure { feedback = "无法更新声纹与脱敏设置" to BadgeTone.Error }
+        }.onFailure { feedback = "无法更新声纹设置" to BadgeTone.Error }
     }
 
     LaunchedEffect(Unit) { update() }
 
     TonalSectionCard(
-        title = "授权声纹与夜间脱敏（CAM++）",
-        subtitle = "在收藏录音详情页登记单人授权声纹。删除声纹不会清除历史文字。",
+        title = "声纹与路人脱敏",
+        subtitle = "在收藏录音详情页登记授权声纹，区分说话人。",
         icon = Icons.Outlined.GraphicEq,
         badge = {
             StatusBadge(
@@ -733,14 +733,14 @@ private fun VoiceSettings(context: Context) {
     ) {
         SettingSwitchRow(
             title = "仅转写已登记声音",
-            subtitle = "开启后夜间 ASR 将跳过未匹配授权声纹的新语音窗口",
-            blockerReason = if (labels.isEmpty() && !only) "需先在收藏录音中登记至少 1 个授权声纹" else null,
+            subtitle = "跳过未登记说话人的新转写",
+            blockerReason = if (labels.isEmpty() && !only) "需先在收藏录音中登记至少 1 个声纹" else null,
             checked = only,
             onCheckedChange = { target ->
                 scope.launch {
                     update(
                         known = target,
-                        note = if (target) "已开启仅转写已登记声音" else "已关闭仅转写过滤"
+                        note = if (target) "已开启仅转写已登记声音" else "已关闭过滤"
                     )
                 }
             },
@@ -749,13 +749,13 @@ private fun VoiceSettings(context: Context) {
         )
         VaultDivider()
         SettingSwitchRow(
-            title = "夜间自动抹除未登记路人原声",
-            subtitle = "高危不可逆：按 4 秒窗口对未识别原声静音重写（收藏、证据与已冷归档豁免）",
-            blockerReason = if (labels.isEmpty()) "需先登记至少 1 个授权声纹才可开启原声抹除" else null,
+            title = "夜间自动抹除路人原声",
+            subtitle = "不可恢复，收藏、存证与已归档片段豁免",
+            blockerReason = if (labels.isEmpty()) "需先登记至少 1 个授权声纹" else null,
             checked = redact,
             onCheckedChange = {
                 if (it) confirmRedact = true
-                else scope.launch { update(scrub = false, note = "已关闭夜间未登记原声抹除") }
+                else scope.launch { update(scrub = false, note = "已关闭路人原声抹除") }
             },
             switchContentDescription = "夜间自动抹除未登记路人原声",
             enabled = labels.isNotEmpty()
@@ -770,7 +770,7 @@ private fun VoiceSettings(context: Context) {
                     Button(
                         onClick = {
                             confirmRedact = false
-                            scope.launch { update(scrub = true, note = "已开启夜间自动抹除未登记路人原声") }
+                            scope.launch { update(scrub = true, note = "已开启夜间自动抹除路人原声") }
                         },
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.error,
@@ -783,7 +783,6 @@ private fun VoiceSettings(context: Context) {
         }
         if (labels.isNotEmpty()) {
             VaultDivider()
-            Text("已登记声纹列表", style = MaterialTheme.typography.titleSmall)
             labels.forEach { label ->
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
@@ -845,7 +844,7 @@ internal fun RecoveryButton(vm: TimelineViewModel) {
         var password by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { show = false },
-            title = { Text("解锁本次冷归档播放") },
+            title = { Text("解锁本次云端归档播放") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Secret("24 个恢复词", words) { words = it }
@@ -884,7 +883,7 @@ private fun EscrowButton(vm: TimelineViewModel?) {
                     val keys = ColdKeyCustody(StorageTierManager.create(context), context)
                     keys to keys.prepareEscrow(vm == null)
                 }
-                val prompt = BiometricPrompt.Builder(activity).setTitle("验证身份以使用冷归档密钥")
+                val prompt = BiometricPrompt.Builder(activity).setTitle("验证身份以使用归档密钥")
                     .setNegativeButton("取消", activity.mainExecutor) { _, _ -> signal = null }.build()
                 prompt.authenticate(
                     BiometricPrompt.CryptoObject(cipher),
@@ -903,8 +902,8 @@ private fun EscrowButton(vm: TimelineViewModel?) {
                                 message = withContext(Dispatchers.IO) {
                                     runCatching { custody.finishEnrollment(cipher, words, password) }
                                         .fold(
-                                            { "已启用 Tier 2 硬件生物识别托管" to BadgeTone.Success },
-                                            { "无法启用：请核对 24 个恢复词与附加口令" to BadgeTone.Error }
+                                            { "已启用本机指纹/面容快速解密" to BadgeTone.Success },
+                                            { "无法启用，请核对 24 个恢复词与附加口令" to BadgeTone.Error }
                                         )
                                 }
                             }
