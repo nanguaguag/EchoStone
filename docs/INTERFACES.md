@@ -449,10 +449,14 @@ timestamping EKU and CMS signature.
 
 Explicit export writes a ZIP containing record.opus.enc, optional record.opus (only on explicit
 user opt-in), record.tsq, record.tsr, audio.sha256, sealed.sha256, imprint.sha256 and manifest.txt.
-LauncherDisguiseManager toggles LauncherDefaultAlias vs LauncherDisguiseAlias (系统诊断).
+LauncherDisguiseManager toggles LauncherDefaultAlias (回响之石) vs LauncherDisguiseAlias (备忘录,
+`@mipmap/ic_launcher_memo`). When disguised, MainActivity renders `MemoDisguiseScreen` (`MemoStore`
+atomic JSON notes/checklists) and enters the main vault only on long-pressing the bottom-right `+`
+FAB (with an upfront confirmation dialog when enabling disguise).
 DuressWipeManager stores salted Argon2id normal/duress PIN hashes in de_files/config/pin.v1
 (zero plaintext PINs) and executes 3-process CE/DE key, DB, and audio teardown via
-IGuardianControl.stopAndWipeForDuress() before entering an empty decoy UI.
+IGuardianControl.stopAndWipeForDuress() (also pausing `ManualAiBatchService`) before entering an
+empty Memo decoy (`decoyOnly = true`).
 
 ### V3-04 VoipAudioHook & IVoipStreamSink IPC
 
@@ -513,18 +517,26 @@ sets FLAG_INSPIRATION|FLAG_PINNED on segment completion.
 ### V3-08
 
 Schema 8 utterance_vec stores 512 little-endian floats per transcript row with cascading
-delete. IAiInference.embed handles power-gated batching (up to 32 inputs); IAiInference.embedQuery
-handles foreground single-query interactive semantic search (UID + screen-on + thermal gated).
-Fuse up to 100 hits per list with RRF k=60. Sound map filters existing cell IDs by time.
+delete. IAiInference.embed handles power-gated batching (up to 32 inputs); IAiInference.embedManual handles
+explicit user-started background batching (unlocked + thermal < SEVERE + !lowMemory);
+IAiInference.embedQuery handles foreground single-query interactive semantic search (UID + screen-on
++ thermal gated). Fuse up to 100 hits per list with RRF k=60. Sound map filters existing cell IDs by
+time.
 ### V3-09
 
 Schema v10 adds digest_action_items (persistent todos with cascade delete),
 communication_coach_metrics (filler count, speech rate CPM, interruptions, coaching note), and
 classroom_notes (persisted transcript, outline, quiz). IAiInference.generate (unattended: charging
-+ screen-off + unlocked + unmetered Wi-Fi + >=7.5 GB RAM + !lowMemory) and generateForeground
-(explicit user classroom outline/quiz: interactive + non-severe thermal + >=7.5 GB RAM) share a
-session-cached llama.cpp model with repetition penalty, freed by finishGenerate()/onDestroy().
++ screen-off + unlocked + >=7.5 GB RAM + !lowMemory), IAiInference.generateManual (explicit
+user-started background digest: unlocked + thermal < SEVERE + >=7.5 GB RAM + !lowMemory), and
+generateForeground (explicit user classroom outline/quiz: interactive + non-severe thermal +
+>=7.5 GB RAM) share a session-cached llama.cpp model with repetition penalty, freed by
+finishGenerate()/onDestroy().
 Classroom mode yields :guardian mic via IGuardianControl.setClassroomMicActive(true/false).
+`IAiInference.transcribe` additionally accepts `manual = true` in its options `Bundle` for explicit
+background runs managed by `ManualAiBatchService`. `MagiskModuleExporter.exportToDownloads(context)`
+packages `assets/magisk_template/` + `applicationInfo.sourceDir` into `MediaStore.Downloads` as
+`EchoStone-magisk-<versionName>.zip`.
 
 ### V3-10 UI
 

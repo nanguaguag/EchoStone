@@ -460,6 +460,52 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
         "32"
     )
 
+    data class AiPipelineCounts(
+        val asrDone: Int = 0,
+        val asrTotal: Int = 0,
+        val speakerEnrolled: Int = 0,
+        val speakerPending: Int = 0,
+        val healthDone: Int = 0,
+        val healthTotal: Int = 0,
+        val vectorDone: Int = 0,
+        val vectorTotal: Int = 0,
+        val digestDone: Boolean = false
+    )
+
+    fun aiPipelineCounts(yesterdayIso: String): AiPipelineCounts {
+        fun singleInt(sql: String, args: Array<String> = emptyArray()): Int =
+            readable().rawQuery(sql, args).use { if (it.moveToFirst()) it.getInt(0) else 0 }
+        val asrTotal = singleInt("SELECT count(*) FROM audio_segments WHERE storage_tier='CE_HOT' AND (flags & 5)=0")
+        val asrDone = singleInt("SELECT count(*) FROM audio_segments WHERE storage_tier='CE_HOT' AND (flags & 5)=0 AND asr_status!=0")
+        val speakerEnrolled = singleInt("SELECT count(*) FROM speaker_profiles")
+        val speakerPending = singleInt(
+            "SELECT count(*) FROM enrollment_queue JOIN audio_segments USING(segment_uuid) WHERE flags & 2 != 0"
+        )
+        val healthTotal = singleInt(
+            "SELECT count(*) FROM audio_segments WHERE storage_tier='CE_HOT' AND (flags & 5)=0 " +
+                "AND segment_uuid NOT IN (SELECT segment_uuid FROM cold_entries WHERE evicted=1)"
+        )
+        val healthDone = singleInt(
+            "SELECT count(*) FROM audio_segments WHERE storage_tier='CE_HOT' AND (flags & 5)=0 " +
+                "AND segment_uuid IN (SELECT segment_uuid FROM health_events) " +
+                "AND segment_uuid NOT IN (SELECT segment_uuid FROM cold_entries WHERE evicted=1)"
+        )
+        val vectorTotal = singleInt("SELECT count(*) FROM transcript_segments")
+        val vectorDone = singleInt("SELECT count(*) FROM utterance_vec")
+        val digestDone = digests.hasDigest(yesterdayIso)
+        return AiPipelineCounts(
+            asrDone = asrDone,
+            asrTotal = asrTotal,
+            speakerEnrolled = speakerEnrolled,
+            speakerPending = speakerPending,
+            healthDone = healthDone,
+            healthTotal = healthTotal,
+            vectorDone = vectorDone,
+            vectorTotal = vectorTotal,
+            digestDone = digestDone
+        )
+    }
+
     fun pendingAsrCount(): Int = readable().rawQuery(
         "SELECT count(*) FROM audio_segments WHERE storage_tier='CE_HOT' AND asr_status=0 AND (flags & 5)=0",
         emptyArray()

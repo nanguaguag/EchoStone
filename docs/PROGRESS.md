@@ -4,6 +4,39 @@
 
 ## Current Status
 
+### Icon Refresh, MD3 Memo Disguise, About & Licenses, Magisk Module Export & Background-Safe Manual AI · 2026-12-15
+
+1. **Brand & Memo Adaptive Icons (`app/src/main/res/mipmap-*`, `drawable-nodpi/`, `AndroidManifest.xml`, `EchoInCallService.kt`, `EchoKeepAliveService.kt`, `RecordingStartPolicy.kt`)**:
+   - Replaced all legacy launcher/notification icons with fresh adaptive icons from `/Users/huzongyao/Downloads/icons/` (`ic_launcher`, `ic_launcher_round`, `ic_app_logo`, `ic_qs_echostone`) and `/Users/huzongyao/Downloads/memo_icons/` (`ic_launcher_memo`, `ic_launcher_memo_round`).
+2. **Real MD3 Expressive Memo Disguise Mode (`MemoDisguiseScreen.kt`, `MainActivity.kt`, `AppLockGate.kt`, `VaultSettings.kt`, `LauncherDisguiseManager.kt`, `strings.xml`)**:
+   - Deleted all `"系统诊断"` disguise code/strings and `DecoyEmptyScreen`.
+   - Built a real MD3 Expressive Memo app (`MemoNote`, `MemoStore` atomic JSON persistence, search, category/pin filters, checklists, editor with auto-save & delete confirmation, and smooth animations).
+   - Long-pressing the bottom-right floating `+` button enters the main vault (with an upfront confirmation dialog explaining the entry point before enabling and immediately switching to Memo mode). Unsuppressed background stops re-hide back into Memo; duress wipe enters an empty Memo decoy (`decoyOnly = true`).
+3. **About Page & Full Licenses (`LICENSE`, `app/src/main/assets/licenses/`, `AboutScreen.kt`, `SettingsHub.kt`)**:
+   - Added repo-root Apache License 2.0 `LICENSE` plus complete third-party license texts (`sqlcipher-LICENSE.txt`, `mit-LICENSE.txt`, `apache-2.0.txt`, `bouncycastle-LICENSE.txt`, `libfvad-LICENSE.txt`, `llama-LICENSE.txt`, `opus-COPYING.txt`).
+   - Replaced bottom Settings version blurb with `"关于应用"` (`SettingsRoute.ABOUT`) showing app logo, version `v0.4.0-v4 (4)`, GitHub repository (`https://github.com/nanguaguag/EchoStone`), Telegram group (`t.me/EchoStone`), Apache-2.0 license viewer, and all 14 third-party dependency licenses.
+4. **Magisk/KSU Module Export to Downloads (`app/build.gradle.kts`, `MagiskModuleExporter.kt`, `ReadinessChecklist.kt`)**:
+   - Added `syncMagiskTemplateAssets` Gradle task syncing `magisk-module/` templates into generated APK assets (`assets/magisk_template/`).
+   - Fixed Settings → 系统与诊断 → `"系统安装与特权授权"` (`SetupTarget.MODULE`): when unready, shows `"下载模块"` and exports a flashable `EchoStone-magisk-<versionName>.zip` (with the running APK bundled at `system/priv-app/EchoVault/EchoVault.apk`) into public `Downloads` via `MediaStore.Downloads`.
+5. **Persistent Home AI Status Pill & Background-Safe Manual AI (`IAiInference.aidl`, `AiBatchPolicy.kt`, `LocalLlmEngine.kt`, `AiInferenceService.kt`, `SenseVoiceAsrEngine.kt`, `DailyDigestWorker.kt`, `SqlcipherSegmentStore.kt`, `ManualAiBatchService.kt`, `TimelineViewModel.kt`, `MemoryScreen.kt`, `DuressWipeManager.kt`, `EchoVaultApp.kt`)**:
+   - Replaced `xxx/xxx` pill text with a persistent circular progress indicator + concise status text (`正在离线转录` / `后台处理中` / `待离线处理` / `离线已暂停` / `离线已完成`) that remains visible after completion.
+   - Tapping opens a lightweight `AiPipelineStatusSheet` showing per-model progress (`SenseVoice`, `CAM++`, `CED`, `BGE`, `Qwen 3B`) with manual start/pause (all or per-stage).
+   - Manual start launches `ManualAiBatchService` (`foregroundServiceType="dataSync"`) so processing continues cleanly when the app goes to background while honoring thermal (`< SEVERE`), `!lowMemory`, and `>= 7.5 GB RAM` (Qwen 3B) protections.
+6. **Verification (`bash scripts/verify_v4_device.sh`, `task-271`)**:
+   ```text
+   1/1 Test #1: echovault_dsp_host_tests ......... Passed 0.14 sec (ECHOVAULT_HAS_OPUS=1)
+   app [113, 0, 0, 0]
+   xposed-module [17, 0, 0, 0]
+   PASS Xposed runtime
+   PASS arm64-v8a 21011275 bytes, 8 libraries, signature, identity, ZIP and Xposed (EchoDebug)
+   PASS x86_64 22826319 bytes, 8 libraries, signature, identity, ZIP and Xposed (EchoDebug)
+   PASS arm64-v8a 21011615 bytes, 8 libraries, signature, identity, ZIP and Xposed (com.melonhu.echovault)
+   PASS module 20682882 bytes
+   PENDING_DEVICE no device accessed during host checks
+   ```
+
+Next focus — install the verified production `com.melonhu.echovault` `arm64-v8a` APK onto connected device `192.168.31.180:5554` and confirm install/launch.
+
 ### 30MB Cap, Nav/Transition Polish, Favorite Filter, Speaker Clustering & Enrollment, LSPosed Readiness, and Subpage Refactors · 2026-12-15
 
 1. **APK Size Budget Raised (`20 MB` → `30 MB`)**: Updated `docs/DECISIONS.md`, `docs/ROADMAP.md`, `docs/UI_REDESIGN_PLAN.md`, `docs/AUDIT_V4_WHITEBOX.md`, `docs/V3_DEVICE_VERIFICATION.md`, `workorders/README.md`, `workorders/V*.md`, `.agents/skills/echovault-m3-redesign/SKILL.md`, plus build/audit gates (`app/build.gradle.kts`, `scripts/verify_v2_apks.py`) to `30_000_000` bytes.

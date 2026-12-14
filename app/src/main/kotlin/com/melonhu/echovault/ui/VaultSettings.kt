@@ -137,7 +137,8 @@ private fun OfflineQrPreview(payload: String) {
 @Composable
 internal fun VaultSettings(
     onOpenSos: () -> Unit = {},
-    sosEnabled: Boolean = false
+    sosEnabled: Boolean = false,
+    onDisguiseModeChanged: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current.applicationContext
     val gate = (LocalActivity.current as? MainActivity)?.gate
@@ -195,7 +196,7 @@ internal fun VaultSettings(
         verticalArrangement = Arrangement.spacedBy(VaultDimens.SectionGap)
     ) {
         // 1. Access Lock, Disguise, SOS & Duress PIN
-        SecurityAndDisguisePanel(context, gate, onOpenSos, sosEnabled)
+        SecurityAndDisguisePanel(context, gate, onOpenSos, sosEnabled, onDisguiseModeChanged)
 
         // 2. Voiceprints & Passerby Redaction (CAM++)
         VoiceSettings(context)
@@ -431,10 +432,12 @@ private fun SecurityAndDisguisePanel(
     context: Context,
     gate: AppLockGate?,
     onOpenSos: () -> Unit,
-    sosEnabled: Boolean
+    sosEnabled: Boolean,
+    onDisguiseModeChanged: (Boolean) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     var disguised by remember { mutableStateOf(false) }
+    var confirmEnableDisguise by remember { mutableStateOf(false) }
     var disguiseStatus by remember { mutableStateOf<Pair<String, BadgeTone>?>(null) }
     var pinConfigured by remember { mutableStateOf(false) }
     var normalPin by remember { mutableStateOf("") }
@@ -469,7 +472,7 @@ private fun SecurityAndDisguisePanel(
         action = {
             HelpInfoButton(
                 title = "双口令与胁迫销毁说明",
-                body = "口令经 Argon2id 加盐哈希保存，不存明文。在锁屏输入「胁迫口令」将立即停止录音、销毁本机密钥与加密数据库，并切入空白「系统诊断」页面。"
+                body = "口令经 Argon2id 加盐哈希保存，不存明文。在锁屏输入「胁迫口令」将立即停止录音、销毁本机密钥与加密数据库，并切入空白「备忘录」页面。"
             )
         }
     ) {
@@ -491,24 +494,61 @@ private fun SecurityAndDisguisePanel(
             VaultDivider()
         }
         SettingSwitchRow(
-            title = "桌面图标伪装为「系统诊断」",
-            subtitle = "隐藏原应用名称与图标，桌面刷新需数秒",
+            title = "将应用伪装成「备忘录」",
+            subtitle = "桌面图标与名称变为备忘录，打开默认进入备忘录界面（长按右下角「+」返回主应用）",
             checked = disguised,
             onCheckedChange = { target ->
-                scope.launch(Dispatchers.IO) {
-                    val ok = runCatching { LauncherDisguiseManager.setDisguised(context, target) }.isSuccess
-                    withContext(Dispatchers.Main) {
-                        if (ok) {
-                            disguised = target
-                            disguiseStatus = (if (target) "已切换为「系统诊断」桌面入口" else "已恢复默认桌面入口") to BadgeTone.Success
-                        } else {
-                            disguiseStatus = "无法切换桌面伪装" to BadgeTone.Error
+                if (target) {
+                    confirmEnableDisguise = true
+                } else {
+                    scope.launch(Dispatchers.IO) {
+                        val ok = runCatching { LauncherDisguiseManager.setDisguised(context, false) }.isSuccess
+                        withContext(Dispatchers.Main) {
+                            if (ok) {
+                                disguised = false
+                                onDisguiseModeChanged(false)
+                                disguiseStatus = "已恢复默认桌面图标与入口" to BadgeTone.Success
+                            } else {
+                                disguiseStatus = "无法关闭伪装模式" to BadgeTone.Error
+                            }
                         }
                     }
                 }
             },
             switchContentDescription = "桌面图标伪装"
         )
+        if (confirmEnableDisguise) {
+            AlertDialog(
+                onDismissRequest = { confirmEnableDisguise = false },
+                title = { Text("开启备忘录伪装模式？") },
+                text = {
+                    Text(
+                        "开启后，桌面图标与名称将变为「备忘录」，每次打开应用默认进入真实可用的备忘录界面。\n\n" +
+                            "返回主应用入口：长按备忘录右下角的「+」悬浮按钮。\n\n" +
+                            "确认后将立即切换进入备忘录模式（系统桌面图标刷新通常需要数秒）。"
+                    )
+                },
+                confirmButton = {
+                    Button(onClick = {
+                        confirmEnableDisguise = false
+                        scope.launch(Dispatchers.IO) {
+                            val ok = runCatching { LauncherDisguiseManager.setDisguised(context, true) }.isSuccess
+                            withContext(Dispatchers.Main) {
+                                if (ok) {
+                                    disguised = true
+                                    onDisguiseModeChanged(true)
+                                } else {
+                                    disguiseStatus = "无法切换为备忘录伪装" to BadgeTone.Error
+                                }
+                            }
+                        }
+                    }) { Text("我知道了，立即开启") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { confirmEnableDisguise = false }) { Text("取消") }
+                }
+            )
+        }
         disguiseStatus?.let { (msg, tone) ->
             InlineStatusBanner(
                 message = msg,

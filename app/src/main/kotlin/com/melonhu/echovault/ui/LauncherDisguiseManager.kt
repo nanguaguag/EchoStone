@@ -5,7 +5,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 
 /**
- * Toggles between the default EchoStone launcher entry and the disguised System Diagnostics alias.
+ * Toggles between the default EchoStone launcher entry and the disguised Memo ("备忘录") alias.
  */
 internal object LauncherDisguiseManager {
     const val DEFAULT_ALIAS = "com.melonhu.echovault.ui.LauncherDefaultAlias"

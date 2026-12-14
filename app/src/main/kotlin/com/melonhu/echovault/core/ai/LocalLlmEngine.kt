@@ -12,10 +12,8 @@ internal object LlmPolicy {
         batch && screenOffOrIdle && total >= MIN_RAM_BYTES && !low
 
     /**
-     * Unattended batch gate: charging + screen off + unlocked + unmetered Wi-Fi + non-severe thermal
+     * Unattended batch gate: charging + screen off + unlocked + non-severe thermal
      * + >= 8 GB class RAM + no lowMemory signal.
-     * Note: Android exits Deep Doze (isDeviceIdleMode) when plugged in, so WorkManager's charging-compatible
-     * DeviceIdle constraint + runtime !power.isInteractive is used instead of isDeviceIdleMode.
      */
     fun eligible(context: Context): Boolean {
         if (!AiBatchPolicy.eligibleStrict(context, requireWifi = false)) return false
@@ -29,6 +27,14 @@ internal object LlmPolicy {
     fun foregroundEligible(context: Context): Boolean {
         val power = context.getSystemService(PowerManager::class.java) ?: return false
         if (!power.isInteractive || power.currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE) return false
+        val info = ActivityManager.MemoryInfo()
+        context.getSystemService(ActivityManager::class.java)?.getMemoryInfo(info) ?: return false
+        return info.totalMem >= MIN_RAM_BYTES && !info.lowMemory
+    }
+
+    /** Explicit user-triggered manual digest gate (continues in background; keeps RAM/thermal/memory protection). */
+    fun manualEligible(context: Context): Boolean {
+        if (!AiBatchPolicy.manualBackgroundEligible(context)) return false
         val info = ActivityManager.MemoryInfo()
         context.getSystemService(ActivityManager::class.java)?.getMemoryInfo(info) ?: return false
         return info.totalMem >= MIN_RAM_BYTES && !info.lowMemory
@@ -60,6 +66,13 @@ internal object LocalLlmEngine {
         require(prompt.length in 1..2048 && LlmPolicy.foregroundEligible(context))
         val path = verifiedModelPath(manager)
         check(LlmPolicy.foregroundEligible(context))
+        return checkNotNull(generateBytes(path, prompt.encodeToByteArray())).decodeToString()
+    }
+
+    fun runManual(context: Context, manager: ModelManager, prompt: String): String {
+        require(prompt.length in 1..2048 && LlmPolicy.manualEligible(context))
+        val path = verifiedModelPath(manager)
+        check(LlmPolicy.manualEligible(context))
         return checkNotNull(generateBytes(path, prompt.encodeToByteArray())).decodeToString()
     }
 

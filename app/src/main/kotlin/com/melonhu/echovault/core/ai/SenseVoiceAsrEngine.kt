@@ -38,9 +38,14 @@ internal class SenseVoiceAsrEngine(
     suspend fun transcribeSegment(
         opusFilePath: String,
         foreground: Boolean,
-        requestId: Long
+        requestId: Long,
+        manual: Boolean = false
     ): Result<Unit> = withContext(Dispatchers.IO) {
-        fun allowed() = if (foreground) AiBatchPolicy.foregroundAsrEligible(context) else AiBatchPolicy.eligible(context)
+        fun allowed() = when {
+            manual -> AiBatchPolicy.manualBackgroundEligible(context)
+            foreground -> AiBatchPolicy.foregroundAsrEligible(context)
+            else -> AiBatchPolicy.eligible(context)
+        }
         try {
             storage.requireCeAvailable()
             check(allowed())
@@ -52,12 +57,15 @@ internal class SenseVoiceAsrEngine(
                 val uuid = store.uuidForPath(relative) ?: throw IOException("Missing segment")
                 val known = context.getSharedPreferences("speaker", 0).getBoolean("knownOnly", false)
                 val options = store.speakers.options(known).apply {
-                    if (foreground) {
+                    if (manual) {
+                        putBoolean("manual", true)
+                        putLong("requestId", requestId)
+                    } else if (foreground) {
                         putBoolean("foreground", true)
                         putLong("requestId", requestId)
                     }
                 }
-                val results = JSONArray(infer(file, options, foreground, requestId, ::allowed))
+                val results = JSONArray(infer(file, options, foreground || manual, requestId, ::allowed))
                 val rows = List(results.length()) { i ->
                     val row = results.getJSONObject(i)
                     Utterance(uuid, i, row.getLong("start"), row.getLong("end"), row.getString("text"),
@@ -84,9 +92,14 @@ internal class SenseVoiceAsrEngine(
         startMs: Long = 0L,
         endMs: Long = 0L,
         foreground: Boolean = false,
-        requestId: Long = 0L
+        requestId: Long = 0L,
+        manual: Boolean = false
     ): FloatArray {
-        fun allowed() = if (foreground) AiBatchPolicy.foregroundAsrEligible(context) else AiBatchPolicy.eligible(context)
+        fun allowed() = when {
+            manual -> AiBatchPolicy.manualBackgroundEligible(context)
+            foreground -> AiBatchPolicy.foregroundAsrEligible(context)
+            else -> AiBatchPolicy.eligible(context)
+        }
         check(allowed())
         val root = storage.ceAudioRoot().canonicalFile
         require(file.canonicalFile.parentFile?.parentFile == root && file.name.endsWith(".opus.enc"))
@@ -96,12 +109,15 @@ internal class SenseVoiceAsrEngine(
                 putLong("startMs", startMs.coerceAtLeast(0L))
                 putLong("endMs", endMs)
             }
-            if (foreground) {
+            if (manual) {
+                putBoolean("manual", true)
+                putLong("requestId", requestId)
+            } else if (foreground) {
                 putBoolean("foreground", true)
                 putLong("requestId", requestId)
             }
         }
-        val values = JSONArray(infer(file, options, foreground, requestId, ::allowed))
+        val values = JSONArray(infer(file, options, foreground || manual, requestId, ::allowed))
         require(values.length() in 1..1024)
         return FloatArray(values.length()) { values.getDouble(it).toFloat() }
     }
@@ -155,29 +171,70 @@ internal class SenseVoiceAsrEngine(
         }
     }
 
-    suspend fun health(file: File, sleep: Boolean, phrase: String): JSONArray {
-        check(AiBatchPolicy.eligible(context))
+    suspend fun health(
+        file: File,
+        sleep: Boolean,
+        phrase: String,
+        manual: Boolean = false,
+        requestId: Long = 0L
+    ): JSONArray {
+        fun allowed() = if (manual) AiBatchPolicy.manualBackgroundEligible(context) else AiBatchPolicy.eligible(context)
+        check(allowed())
         require(file.canonicalFile.parentFile?.parentFile == storage.ceAudioRoot().canonicalFile)
         val options = android.os.Bundle().apply {
             putBoolean("health", true)
             putBoolean("sleep", sleep)
             putString("phrase", phrase)
+            if (manual) {
+                putBoolean("manual", true)
+                putLong("requestId", requestId)
+            }
         }
-        return JSONArray(infer(file, options))
+        return JSONArray(infer(file, options, manual, requestId, ::allowed))
     }
 
-    suspend fun embed(texts: List<String>): FloatArray = withContext(Dispatchers.IO) {
-        check(AiBatchPolicy.eligible(context))
+    suspend fun embed(texts: List<String>, manual: Boolean = false, requestId: Long = 0L): FloatArray = withContext(Dispatchers.IO) {
+        fun allowed() = if (manual) AiBatchPolicy.manualBackgroundEligible(context) else AiBatchPolicy.eligible(context)
+        check(allowed())
         bound { remote ->
-            val request = async(Dispatchers.IO) { remote.embed(texts.map { it.take(2048) }.toTypedArray()) }
+            val payload = texts.map { it.take(2048) }.toTypedArray()
+            val request = async(Dispatchers.IO) {
+                if (manual) remote.embedManual(payload, requestId) else remote.embed(payload)
+            }
             try {
                 while (!request.isCompleted) {
                     delay(250)
-                    check(AiBatchPolicy.eligible(context))
+                    check(allowed())
                 }
-                request.await().also { check(it.size == texts.size * 512 && AiBatchPolicy.eligible(context)) }
+                request.await().also { check(it.size == texts.size * 512 && allowed()) }
             } finally {
-                if (!request.isCompleted) runCatching { remote.cancelBatch() }
+                if (!request.isCompleted) {
+                    withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
+                        if (manual && requestId != 0L) runCatching { remote.cancelForeground(requestId) }
+                        else runCatching { remote.cancelBatch() }
+                    }
+                }
+            }
+        }
+    }
+
+    suspend fun generateManual(prompt: String, requestId: Long): String = withContext(Dispatchers.IO) {
+        check(LlmPolicy.manualEligible(context))
+        bound { remote ->
+            coroutineScope {
+                val request = async(Dispatchers.IO) { remote.generateManual(prompt, requestId) }
+                try {
+                    while (!request.isCompleted) {
+                        delay(300)
+                        check(LlmPolicy.manualEligible(context))
+                    }
+                    request.await().also { check(it.isNotBlank()) }
+                } finally {
+                    withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
+                        if (!request.isCompleted && requestId != 0L) runCatching { remote.cancelForeground(requestId) }
+                        runCatching { remote.finishGenerate() }
+                    }
+                }
             }
         }
     }

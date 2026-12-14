@@ -62,12 +62,13 @@ internal class AppLockGate(
 
     fun clearSuppressedStopLock() = stopSuppressor.clear()
 
-    fun onStop() {
+    fun onStop(): Boolean {
         epoch++
         activePrompt?.cancelAuthentication()
         activePrompt = null
-        if (stopSuppressor.consume()) return
+        if (stopSuppressor.consume()) return true
         if (enabled && !decoyMode) open = false
+        return false
     }
 
     fun resume() {

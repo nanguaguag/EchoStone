@@ -304,7 +304,7 @@ class EchoKeepAliveService : Service() {
         val minimal = RecordingStartPolicy.isMinimalNotificationInDePrefs(this)
         val channelId = EchoVaultApp.guardianChannelId(minimal)
         return NotificationCompat.Builder(this, channelId)
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setSmallIcon(R.drawable.ic_qs_echostone)
             .setContentTitle(getString(R.string.guardian_notification_title))
             .setContentText(getString(R.string.guardian_notification_text))
             .addAction(0, getString(R.string.guardian_notification_shred), PendingIntent.getBroadcast(

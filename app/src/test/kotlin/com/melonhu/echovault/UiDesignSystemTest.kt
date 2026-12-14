@@ -4,8 +4,10 @@ import androidx.compose.ui.text.TextStyle
 import com.melonhu.echovault.audio.CaptureSourceMode
 import com.melonhu.echovault.audio.SceneRules
 import com.melonhu.echovault.audio.WeeklyClass
+import com.melonhu.echovault.core.ai.AiBatchPolicy
 import com.melonhu.echovault.core.ai.ModelManager
 import com.melonhu.echovault.core.ai.SpeechChunker
+import com.melonhu.echovault.ui.AboutLinks
 import com.melonhu.echovault.ui.DiagnosticsUiState
 import com.melonhu.echovault.ui.SettingsRoute
 import com.melonhu.echovault.ui.TimelineState
@@ -54,7 +56,11 @@ class UiDesignSystemTest {
             "仅内存回溯 · 运行中",
             guardianPillStatus(DiagnosticsUiState(pid = 100, serviceRunning = true, ramActive = true))
         )
-        assertEquals(5, SettingsRoute.entries.size)
+        assertEquals(6, SettingsRoute.entries.size)
+        assertTrue(AboutLinks.thirdPartyLicenses.size >= 12)
+        assertTrue(AiBatchPolicy.manualBackgroundPermits(unlocked = true, thermal = 0, lowMemory = false))
+        assertFalse(AiBatchPolicy.manualBackgroundPermits(unlocked = true, thermal = 4, lowMemory = false))
+        assertFalse(AiBatchPolicy.manualBackgroundPermits(unlocked = true, thermal = 0, lowMemory = true))
     }
 
     @Test

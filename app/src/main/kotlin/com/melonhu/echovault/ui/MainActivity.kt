@@ -37,17 +37,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
-import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -73,7 +69,6 @@ import androidx.lifecycle.lifecycleScope
 import com.melonhu.echovault.R
 import com.melonhu.echovault.sos.SosActivity
 import com.melonhu.echovault.ui.components.BadgeTone
-import com.melonhu.echovault.ui.components.EmptyStateCard
 import com.melonhu.echovault.ui.components.InlineStatusBanner
 import com.melonhu.echovault.ui.components.TonalSectionCard
 import com.melonhu.echovault.ui.components.VaultDivider
@@ -93,6 +88,10 @@ open class MainActivity : FragmentActivity() {
     private val viewModel: DiagnosticsViewModel by viewModels()
     internal val gate = AppLockGate(this, ::onUnlocked, closeStore = { timeline.closeStoreForDuress() })
 
+    private var disguiseChecked by mutableStateOf(false)
+    private var disguiseEnabled by mutableStateOf(false)
+    private var vaultRevealedFromMemo by mutableStateOf(false)
+
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
@@ -109,12 +108,31 @@ open class MainActivity : FragmentActivity() {
         handledArmRequest = savedInstanceState?.getBoolean("handledArmRequest") ?: false
         handledAutoPermissionPrompt = savedInstanceState?.getBoolean("handledAutoPermissionPrompt") ?: false
         awaitingArmPermission = savedInstanceState?.getBoolean("awaitingArmPermission") ?: false
+        vaultRevealedFromMemo = savedInstanceState?.getBoolean("vaultRevealedFromMemo") ?: false
         enableEdgeToEdge()
 
         setContent {
             EchoVaultTheme {
+                LaunchedEffect(Unit) {
+                    disguiseEnabled = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        runCatching { LauncherDisguiseManager.isDisguised(applicationContext) }.getOrDefault(false)
+                    }
+                    disguiseChecked = true
+                    if (!disguiseEnabled || vaultRevealedFromMemo || armOnLaunch) {
+                        gate.resume()
+                    }
+                }
+                val showMemoDisguise = !armOnLaunch && disguiseChecked && disguiseEnabled && !vaultRevealedFromMemo
                 when {
-                    gate.decoyMode -> DecoyEmptyScreen()
+                    gate.decoyMode -> MemoDisguiseScreen(decoyOnly = true, onEnterVault = {})
+                    showMemoDisguise -> MemoDisguiseScreen(
+                        decoyOnly = false,
+                        onEnterVault = {
+                            vaultRevealedFromMemo = true
+                            gate.resume()
+                        }
+                    )
+                    !disguiseChecked && !armOnLaunch -> Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
                     else -> Box(Modifier.fillMaxSize()) {
                         if (gate.everUnlocked) {
                             val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -150,7 +168,11 @@ open class MainActivity : FragmentActivity() {
                                     onFreeze = viewModel::freeze,
                                     onRefresh = viewModel::refreshDiagnostics,
                                     onOpenSos = { startActivity(Intent(this@MainActivity, SosActivity::class.java)) },
-                                    onReplayOnboarding = { replayOnboarding = true }
+                                    onReplayOnboarding = { replayOnboarding = true },
+                                    onDisguiseModeChanged = { enabled ->
+                                        disguiseEnabled = enabled
+                                        if (enabled) vaultRevealedFromMemo = false
+                                    }
                                 )
                             }
 
@@ -200,9 +222,12 @@ open class MainActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
-        gate.resume()
-        if (gate.open && !gate.decoyMode) {
-            timeline.maybeStartForegroundAsr()
+        if (armOnLaunch || (disguiseChecked && (!disguiseEnabled || vaultRevealedFromMemo))) {
+            gate.resume()
+            if (gate.open && !gate.decoyMode) {
+                timeline.refreshAiPipeline()
+                timeline.maybeStartForegroundAsr()
+            }
         }
     }
 
@@ -210,6 +235,7 @@ open class MainActivity : FragmentActivity() {
         if (gate.decoyMode) return
         armAfterUnlock()
         viewModel.refreshDiagnostics()
+        timeline.refreshAiPipeline()
         timeline.maybeStartForegroundAsr()
         if (!armOnLaunch && !awaitingArmPermission) {
             lifecycleScope.launch {
@@ -233,7 +259,10 @@ open class MainActivity : FragmentActivity() {
     }
 
     override fun onStop() {
-        gate.onStop()
+        val suppressed = gate.onStop()
+        if (!suppressed && disguiseEnabled && !armOnLaunch) {
+            vaultRevealedFromMemo = false
+        }
         super.onStop()
     }
 
@@ -253,6 +282,7 @@ open class MainActivity : FragmentActivity() {
         outState.putBoolean("handledArmRequest", handledArmRequest)
         outState.putBoolean("handledAutoPermissionPrompt", handledAutoPermissionPrompt)
         outState.putBoolean("awaitingArmPermission", awaitingArmPermission)
+        outState.putBoolean("vaultRevealedFromMemo", vaultRevealedFromMemo)
     }
 
     private fun handleGuardianToggle(enabled: Boolean) {
@@ -385,32 +415,6 @@ private fun LockOverlay(gate: AppLockGate) {
                     }
                 }
             }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun DecoyEmptyScreen() {
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.disguise_app_name)) }
-            )
-        }
-    ) { padding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
-            contentAlignment = Alignment.Center
-        ) {
-            EmptyStateCard(
-                icon = Icons.Outlined.Tune,
-                title = stringResource(R.string.decoy_empty_message),
-                subtitle = "系统运行状态正常，暂无待处理的本地日志。"
-            )
         }
     }
 }

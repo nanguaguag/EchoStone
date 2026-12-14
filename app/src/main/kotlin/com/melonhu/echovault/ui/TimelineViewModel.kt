@@ -6,8 +6,12 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.melonhu.echovault.core.ai.AiBatchPolicy
+import com.melonhu.echovault.core.ai.AiPipelineState
+import com.melonhu.echovault.core.ai.AiTaskStage
 import com.melonhu.echovault.core.ai.CorruptAudioException
 import com.melonhu.echovault.core.ai.DownloadState
+import com.melonhu.echovault.core.ai.ManualAiBatchService
+import com.melonhu.echovault.core.ai.ManualAiCoordinator
 import com.melonhu.echovault.core.ai.ModelDownloadManager as Downloads
 import com.melonhu.echovault.core.ai.ModelAsset
 import com.melonhu.echovault.core.ai.ModelManager
@@ -60,7 +64,8 @@ internal data class TimelineState(
     val kwsPhrase: String = "",
     val wifiOnlyDownload: Boolean = true,
     val transcriptionSettings: TranscriptionSettings = TranscriptionSettings(),
-    val foregroundAsr: ForegroundAsrProgress? = null
+    val foregroundAsr: ForegroundAsrProgress? = null,
+    val aiPipeline: AiPipelineState = AiPipelineState()
 ) {
     fun withFlags(id: Long, flags: Int) =
         if (selected?.id == id) copy(selected = selected.copy(flags = flags)) else this
@@ -97,6 +102,17 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
     init {
         viewModelScope.launch(Dispatchers.IO) {
             state.map { it.filters }.distinctUntilChanged().debouncedSearch().collectLatest { load(it) }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            var lastAsrDone = -1
+            ManualAiCoordinator.state.collect { pipeline ->
+                mutable.update { it.copy(aiPipeline = pipeline) }
+                val asrDone = pipeline.stages.firstOrNull { it.stage == AiTaskStage.ASR }?.done ?: -1
+                if (lastAsrDone >= 0 && asrDone > lastAsrDone) {
+                    load(state.value.filters)
+                }
+                lastAsrDone = asrDone
+            }
         }
     }
 
@@ -142,6 +158,9 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
                     )
                 } else it
             }
+            if (ManualAiCoordinator.state.value.stages.isEmpty()) {
+                runCatching { ManualAiCoordinator.refresh(app) }
+            }
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
@@ -152,7 +171,34 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
     fun refresh() {
         viewModelScope.launch(Dispatchers.IO) {
             mutable.update { it.copy(refreshing = true) }
-            try { load(state.value.filters) } finally { mutable.update { it.copy(refreshing = false) } }
+            try {
+                load(state.value.filters)
+                ManualAiCoordinator.refresh(app)
+            } finally {
+                mutable.update { it.copy(refreshing = false) }
+            }
+        }
+    }
+
+    fun refreshAiPipeline() {
+        viewModelScope.launch(Dispatchers.IO) {
+            ManualAiCoordinator.refresh(app)
+        }
+    }
+
+    fun startManualAi(stage: AiTaskStage? = null) {
+        foregroundAsrJob?.cancel()
+        foregroundAsrJob = null
+        mutable.update { it.copy(foregroundAsr = null) }
+        ManualAiBatchService.start(app, stage)
+    }
+
+    fun pauseAi() {
+        if (ManualAiCoordinator.state.value.manualBackground || ManualAiCoordinator.state.value.running) {
+            ManualAiBatchService.pause(app)
+        }
+        if (foregroundAsrJob?.isActive == true) {
+            cancelForegroundAsr()
         }
     }
 
@@ -223,10 +269,12 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
     }
 
     fun maybeStartForegroundAsr() {
+        if (ManualAiCoordinator.state.value.manualBackground || ManualAiCoordinator.state.value.running) return
         if (foregroundAsrCanceledThisSession || foregroundAsrJob?.isActive == true) return
         foregroundAsrJob = viewModelScope.launch(Dispatchers.IO) {
             try {
                 if (storage.currentTier() != StorageTier.CE_HOT_VAULT) return@launch
+                ManualAiCoordinator.refresh(app)
                 val settings = TranscriptionPrefs.load(app)
                 mutable.update { it.copy(transcriptionSettings = settings) }
                 if (!settings.autoTranscribeOnOpen || !AiBatchPolicy.foregroundAsrEligible(app)) return@launch
@@ -240,13 +288,14 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
                 var consecutiveFailures = 0
                 mutable.update { it.copy(foregroundAsr = ForegroundAsrProgress(0, total, true)) }
                 while (isActive && AiBatchPolicy.foregroundAsrEligible(app)) {
+                    if (ManualAiCoordinator.state.value.manualBackground) return@launch
                     val batch = runCatching { store.pendingAsr(newestFirst = true) }
                         .getOrDefault(emptyList())
                         .filterNot { it.id in failedIds }
                     if (batch.isEmpty()) break
                     for (row in batch) {
                         ensureActive()
-                        if (!AiBatchPolicy.foregroundAsrEligible(app)) return@launch
+                        if (!AiBatchPolicy.foregroundAsrEligible(app) || ManualAiCoordinator.state.value.manualBackground) return@launch
                         val file = File(storage.ceAudioRoot(), row.relativePath)
                         if (!file.isFile || file.length() != row.sizeBytes || !file.canRead()) {
                             runCatching { store.skipAsr(row.id) }
@@ -272,6 +321,7 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
                         }
                         if (done > total) total = done
                         mutable.update { it.copy(foregroundAsr = ForegroundAsrProgress(done, total, true)) }
+                        ManualAiCoordinator.refresh(app, AiTaskStage.ASR)
                         load(state.value.filters)
                     }
                 }
@@ -281,6 +331,7 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
                 // Keep foreground transcription non-disruptive; pending segments remain retryable.
             } finally {
                 mutable.update { it.copy(foregroundAsr = null) }
+                runCatching { ManualAiCoordinator.refresh(app) }
             }
         }
     }

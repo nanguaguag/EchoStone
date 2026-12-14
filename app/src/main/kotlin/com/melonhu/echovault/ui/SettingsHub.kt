@@ -76,7 +76,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
-internal enum class SettingsRoute { ROOT, CAPTURE, SECURITY, AI_SYNC, SYSTEM }
+internal enum class SettingsRoute { ROOT, CAPTURE, SECURITY, AI_SYNC, SYSTEM, ABOUT }
 
 internal data class GuardianActions(
     val onToggleGuardian: (Boolean) -> Unit,
@@ -92,7 +92,8 @@ internal data class GuardianActions(
     val onFreeze: () -> Unit,
     val onRefresh: () -> Unit,
     val onOpenSos: () -> Unit,
-    val onReplayOnboarding: () -> Unit
+    val onReplayOnboarding: () -> Unit,
+    val onDisguiseModeChanged: (Boolean) -> Unit = {}
 )
 
 private data class SettingsRootSummary(
@@ -213,7 +214,8 @@ internal fun SettingsSubpage(
                 Box(Modifier.fillMaxSize().padding(padding).navigationBarsPadding()) {
                     VaultSettings(
                         onOpenSos = actions.onOpenSos,
-                        sosEnabled = diagnosticsState.sosEnabled
+                        sosEnabled = diagnosticsState.sosEnabled,
+                        onDisguiseModeChanged = actions.onDisguiseModeChanged
                     )
                 }
             }
@@ -423,6 +425,8 @@ internal fun SettingsSubpage(
                 }
             }
         }
+
+        SettingsRoute.ABOUT -> AboutSubpage(onBack = onBack)
     }
 }
 
@@ -514,13 +518,19 @@ private fun SettingsRootDirectory(
             }
         }
         item {
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = "${stringResource(R.string.app_name)} v${BuildConfig.VERSION_NAME} · 100% 离线零知识声学保险库",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 4.dp)
-            )
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f))
+            ) {
+                SettingsDirectoryRow(
+                    icon = Icons.Outlined.Info,
+                    title = "关于应用",
+                    subtitle = "v${BuildConfig.VERSION_NAME} · 开源仓库、社区与第三方许可",
+                    onClick = { onNavigate(SettingsRoute.ABOUT) }
+                )
+            }
         }
     }
 }

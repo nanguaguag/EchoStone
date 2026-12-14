@@ -272,6 +272,54 @@ internal class AiInferenceService : Service() {
         }
 
         @Synchronized
+        override fun embedManual(texts: Array<String>, requestId: Long): FloatArray {
+            check(android.os.Binder.getCallingUid() == Process.myUid())
+            if (requestId != 0L) foreground.set(requestId)
+            running.set(true)
+            return try {
+                check(Application.getProcessName() == "$packageName:ai")
+                require(texts.size in 1..32 && texts.all { it.length <= 2048 })
+                check(AiBatchPolicy.manualBackgroundEligible(this@AiInferenceService))
+                val manager = ModelManager(StorageTierManager.create(this@AiInferenceService))
+                TextEmbeddingEngine(manager).use { engine ->
+                    val result = FloatArray(texts.size * 512)
+                    for ((i, text) in texts.withIndex()) {
+                        check(AiBatchPolicy.manualBackgroundEligible(this@AiInferenceService))
+                        engine.encode(text).copyInto(result, i * 512)
+                    }
+                    result
+                }
+            } catch (_: Exception) {
+                FloatArray(0)
+            } catch (_: LinkageError) {
+                FloatArray(0)
+            } finally {
+                if (requestId != 0L) foreground.compareAndSet(requestId, 0L)
+                running.set(false)
+            }
+        }
+
+        @Synchronized
+        override fun generateManual(prompt: String, requestId: Long): String {
+            check(android.os.Binder.getCallingUid() == Process.myUid())
+            if (requestId != 0L) foreground.set(requestId)
+            running.set(true)
+            return try {
+                check(Application.getProcessName() == "$packageName:ai")
+                check(LlmPolicy.manualEligible(this@AiInferenceService))
+                val manager = ModelManager(StorageTierManager.create(this@AiInferenceService))
+                LocalLlmEngine.runManual(this@AiInferenceService, manager, prompt)
+            } catch (_: Exception) {
+                ""
+            } catch (_: LinkageError) {
+                ""
+            } finally {
+                if (requestId != 0L) foreground.compareAndSet(requestId, 0L)
+                running.set(false)
+            }
+        }
+
+        @Synchronized
         override fun finishGenerate() {
             check(android.os.Binder.getCallingUid() == Process.myUid())
             LocalLlmEngine.release()
@@ -319,15 +367,16 @@ internal class AiInferenceService : Service() {
         @Synchronized
         override fun transcribe(audio: ParcelFileDescriptor, options: Bundle): String {
             val isForeground = options.getBoolean("foreground", false)
-            val reqId = if (isForeground) options.getLong("requestId", 0L) else 0L
-            if (!isForeground) batchCancelled.set(false)
+            val isManual = options.getBoolean("manual", false)
+            val reqId = if (isForeground || isManual) options.getLong("requestId", 0L) else 0L
+            if (!isForeground && !isManual) batchCancelled.set(false)
             if (reqId != 0L) foreground.set(reqId)
             running.set(true)
             fun checkAllowed() {
-                if (isForeground) {
-                    check(AiBatchPolicy.foregroundAsrEligible(this@AiInferenceService))
-                } else {
-                    check(!batchCancelled.get() && AiBatchPolicy.eligible(this@AiInferenceService))
+                when {
+                    isManual -> check(AiBatchPolicy.manualBackgroundEligible(this@AiInferenceService))
+                    isForeground -> check(AiBatchPolicy.foregroundAsrEligible(this@AiInferenceService))
+                    else -> check(!batchCancelled.get() && AiBatchPolicy.eligible(this@AiInferenceService))
                 }
             }
             return try {

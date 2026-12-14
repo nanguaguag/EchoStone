@@ -56,6 +56,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Article
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.Delete
@@ -65,6 +66,7 @@ import androidx.compose.material.icons.outlined.Lightbulb
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.PauseCircle
 import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
@@ -80,6 +82,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -135,6 +138,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.melonhu.echovault.R
 import com.melonhu.echovault.audio.CaptureSourceMode
+import com.melonhu.echovault.core.ai.AiPipelineState
+import com.melonhu.echovault.core.ai.AiTaskStage
 import com.melonhu.echovault.core.ai.DownloadState
 import com.melonhu.echovault.core.ai.ModelAsset
 import com.melonhu.echovault.core.ai.ModelManager
@@ -484,6 +489,10 @@ internal fun MemoryScreen(
                                         onOpenCaptureSettings = {
                                             settingsRoute = SettingsRoute.CAPTURE
                                             tab = 2
+                                        },
+                                        onOpenModelSettings = {
+                                            settingsRoute = SettingsRoute.AI_SYNC
+                                            tab = 2
                                         }
                                     )
                                     1 -> Briefing(
@@ -521,11 +530,13 @@ private fun EchoHome(
     onRequestShred: () -> Unit,
     onOpenRag: () -> Unit,
     onOpenSoundMapSettings: () -> Unit,
-    onOpenCaptureSettings: () -> Unit
+    onOpenCaptureSettings: () -> Unit,
+    onOpenModelSettings: () -> Unit
 ) {
     val f = state.filters
     var showFilterSheet by remember { mutableStateOf(false) }
     var showQuickControl by remember { mutableStateOf(false) }
+    var showAiPipelineSheet by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) { vm.refresh() }
 
@@ -558,6 +569,22 @@ private fun EchoHome(
         )
     }
 
+    if (showAiPipelineSheet) {
+        AiPipelineStatusSheet(
+            pipeline = state.aiPipeline,
+            autoAsr = state.foregroundAsr,
+            onStartAll = { vm.startManualAi(null) },
+            onStartStage = { stage -> vm.startManualAi(stage) },
+            onPause = vm::pauseAi,
+            onRefresh = vm::refreshAiPipeline,
+            onOpenModels = {
+                showAiPipelineSheet = false
+                onOpenModelSettings()
+            },
+            onDismiss = { showAiPipelineSheet = false }
+        )
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -577,34 +604,15 @@ private fun EchoHome(
                     onOpenQuickSheet = { showQuickControl = true }
                 )
             }
-            state.foregroundAsr?.takeIf { it.running }?.let { progress ->
-                Spacer(Modifier.width(8.dp))
-                Surface(
-                    onClick = vm::cancelForegroundAsr,
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
-                    modifier = Modifier.semantics { contentDescription = "取消离线转录" }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "正在离线转录 ${progress.done}/${progress.total}",
-                            style = MaterialTheme.typography.labelSmall.tabular(),
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            maxLines = 1
-                        )
-                        Icon(
-                            imageVector = Icons.Outlined.Close,
-                            contentDescription = "取消",
-                            modifier = Modifier.size(14.dp),
-                            tint = MaterialTheme.colorScheme.onSecondaryContainer
-                        )
-                    }
+            Spacer(Modifier.width(8.dp))
+            AiStatusPill(
+                pipeline = state.aiPipeline,
+                autoAsr = state.foregroundAsr,
+                onClick = {
+                    vm.refreshAiPipeline()
+                    showAiPipelineSheet = true
                 }
-            }
+            )
         }
 
         // Block 2: Search bar + 3 disciplined utility pills (Ask / Place / Filter)
@@ -721,6 +729,231 @@ private fun EchoHome(
                             hasConflict = row.segmentUuid in state.conflicts,
                             onClick = { vm.open(row, offset) }
                         )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AiStatusPill(
+    pipeline: AiPipelineState,
+    autoAsr: ForegroundAsrProgress?,
+    onClick: () -> Unit
+) {
+    val autoRunning = autoAsr?.running == true
+    val isRunning = pipeline.running || autoRunning
+    val pendingCount = pipeline.totalPendingInstalled
+    val progressFraction = if (autoAsr != null && autoAsr.running && autoAsr.total > 0) {
+        (autoAsr.done.toFloat() / autoAsr.total).coerceIn(0f, 1f)
+    } else {
+        pipeline.overallFraction
+    }
+    val label = when {
+        pipeline.manualBackground && pipeline.running -> "后台处理中"
+        isRunning -> "正在离线转录"
+        pipeline.paused && pendingCount > 0 -> "离线已暂停"
+        pendingCount > 0 -> "待离线处理"
+        else -> "离线已完成"
+    }
+    val containerColor = when {
+        isRunning -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.9f)
+        pendingCount > 0 -> MaterialTheme.colorScheme.surfaceContainerHigh
+        else -> MaterialTheme.colorScheme.surfaceContainerLow
+    }
+    val contentColor = when {
+        isRunning -> MaterialTheme.colorScheme.onSecondaryContainer
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = containerColor,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+        modifier = Modifier.semantics { contentDescription = "离线模型处理状态" }
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            when {
+                isRunning -> CircularProgressIndicator(
+                    modifier = Modifier.size(14.dp),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                pipeline.paused && pendingCount > 0 -> Icon(
+                    imageVector = Icons.Outlined.PauseCircle,
+                    contentDescription = null,
+                    modifier = Modifier.size(15.dp),
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                pendingCount > 0 -> CircularProgressIndicator(
+                    progress = { progressFraction },
+                    modifier = Modifier.size(14.dp),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                )
+                else -> Icon(
+                    imageVector = Icons.Outlined.CheckCircle,
+                    contentDescription = null,
+                    modifier = Modifier.size(15.dp),
+                    tint = VaultTheme.semanticColors.success
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = contentColor,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AiPipelineStatusSheet(
+    pipeline: AiPipelineState,
+    autoAsr: ForegroundAsrProgress?,
+    onStartAll: () -> Unit,
+    onStartStage: (AiTaskStage) -> Unit,
+    onPause: () -> Unit,
+    onRefresh: () -> Unit,
+    onOpenModels: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    LaunchedEffect(Unit) { onRefresh() }
+    val isRunning = pipeline.running || autoAsr?.running == true
+    val anyInstalled = pipeline.stages.any { it.installed }
+
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = VaultDimens.ScreenHorizontal)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("离线模型进度", style = MaterialTheme.typography.headlineSmall)
+                StatusBadge(
+                    label = when {
+                        pipeline.manualBackground && pipeline.running -> "后台持续运行"
+                        isRunning -> "前台运行中"
+                        pipeline.paused -> "已暂停"
+                        pipeline.totalPendingInstalled == 0 -> "全部完成"
+                        else -> "待处理"
+                    },
+                    tone = when {
+                        isRunning -> BadgeTone.Primary
+                        pipeline.paused -> BadgeTone.Warning
+                        pipeline.totalPendingInstalled == 0 -> BadgeTone.Success
+                        else -> BadgeTone.Neutral
+                    }
+                )
+            }
+
+            Text(
+                text = "手动开始后会以前台服务持续运行，应用切至后台也不会暂停（仍受温控与内存安全保护）。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Button(
+                    onClick = onStartAll,
+                    enabled = anyInstalled && !pipeline.manualBackground,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Rounded.PlayArrow, null, Modifier.size(18.dp))
+                    Spacer(Modifier.size(4.dp))
+                    Text(if (pipeline.paused) "继续全部" else "手动开始全部")
+                }
+                FilledTonalButton(
+                    onClick = onPause,
+                    enabled = isRunning,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Rounded.Pause, null, Modifier.size(18.dp))
+                    Spacer(Modifier.size(4.dp))
+                    Text("暂停")
+                }
+            }
+
+            if (pipeline.statusMessage.isNotBlank()) {
+                InlineStatusBanner(
+                    message = pipeline.statusMessage,
+                    icon = Icons.Outlined.Info,
+                    tone = BadgeTone.Primary
+                )
+            }
+
+            TonalSectionCard(contentPadding = 14.dp, contentSpacing = 10.dp) {
+                pipeline.stages.forEachIndexed { idx, item ->
+                    if (idx > 0) VaultDivider()
+                    val stageRunning = item.running || (item.stage == AiTaskStage.ASR && autoAsr?.running == true)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "${item.stage.title} · ${item.stage.modelLabel}",
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                                Text(
+                                    text = if (item.installed && item.total > 0) {
+                                        "${item.note} (${item.done}/${item.total})"
+                                    } else {
+                                        item.note
+                                    },
+                                    style = MaterialTheme.typography.bodySmall.tabular(),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            when {
+                                !item.installed -> TextButton(
+                                    onClick = onOpenModels,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                ) { Text("去下载") }
+                                stageRunning -> FilledTonalButton(
+                                    onClick = onPause,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                ) { Text("暂停") }
+                                item.pending > 0 -> FilledTonalButton(
+                                    onClick = { onStartStage(item.stage) },
+                                    enabled = !pipeline.manualBackground,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                ) { Text("开始") }
+                                else -> StatusBadge("已完成", icon = Icons.Outlined.Check, tone = BadgeTone.Success)
+                            }
+                        }
+                        if (item.installed) {
+                            if (stageRunning && item.total <= 0) {
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            } else {
+                                LinearProgressIndicator(
+                                    progress = { item.fraction },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
                     }
                 }
             }

@@ -347,10 +347,23 @@ reads on the existing I/O dispatcher. No background capture service is started.
 MainActivity hosts an opaque M3 lock overlay driven by androidx.biometric.BiometricPrompt and
 optional salted Argon2id normal/duress PINs (DuressWipeManager), locking on background stop
 without unmounting in-app SAF document pickers. LauncherDisguiseManager switches between
-LauncherDefaultAlias and LauncherDisguiseAlias (系统诊断). Duress PIN entry runs a 3-process
-teardown (cancelling WorkManager, calling IGuardianControl.stopAndWipeForDuress(), closing
-SQLCipher, wiping CE/DE keys & audio, deleting Keystore aliases) and enters a clean decoy UI.
-EvidenceAnchorManager supports offline TSQ/TSR and explicit user-initiated HTTPS RFC 3161 submission.
+LauncherDefaultAlias (回响之石) and LauncherDisguiseAlias (备忘录, `@mipmap/ic_launcher_memo`),
+opening a real Material 3 Expressive Memo shell (`MemoDisguiseScreen`) until the user long-presses
+the bottom-right floating `+` button to enter the main vault (re-hiding on background stop). Duress
+PIN entry runs a 3-process teardown (cancelling WorkManager and manual AI runs, calling
+IGuardianControl.stopAndWipeForDuress(), closing SQLCipher, wiping CE/DE keys & audio, deleting
+Keystore aliases) and enters an empty Memo decoy (`decoyOnly = true`). EvidenceAnchorManager
+supports offline TSQ/TSR and explicit user-initiated HTTPS RFC 3161 submission.
+
+### V4 Manual Background AI Pipeline & Module Export
+
+`ManualAiBatchService` (`foregroundServiceType="dataSync"`, non-exported) executes explicit
+user-initiated offline AI runs (all stages or per-stage: SenseVoice ASR, CAM++ speaker, CED sound
+health, BGE-small-zh embeddings, Qwen2.5-3B daily digest) across background transitions via
+`ManualAiCoordinator`, pausing cleanly on explicit user stop, duress wipe, or thermal/memory guards
+(`unlocked && thermal < SEVERE && !lowMemory`, plus `>= 7.5 GB RAM` for Qwen 3B). `MagiskModuleExporter`
+packages `assets/magisk_template/*` together with the running APK into public `Downloads` as
+`EchoStone-magisk-<versionName>.zip` when the privileged Magisk/KSU module is not yet flashed.
 
 ### V3-04 VoIP bypass & communication backoff
 

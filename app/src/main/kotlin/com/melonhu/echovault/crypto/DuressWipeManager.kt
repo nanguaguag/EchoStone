@@ -127,6 +127,7 @@ internal class DuressWipeManager(
                 wm.cancelUniqueWork(com.melonhu.echovault.storage.RetentionCleanerScheduler.UNIQUE_WORK_NAME)
             }.onFailure { ok = false }
             runCatching {
+                com.melonhu.echovault.core.ai.ManualAiBatchService.pause(context)
                 context.stopService(
                     android.content.Intent(context, com.melonhu.echovault.core.ai.AiInferenceService::class.java)
                 )

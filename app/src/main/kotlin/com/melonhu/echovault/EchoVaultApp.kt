@@ -50,6 +50,7 @@ class EchoVaultApp : Application() {
         const val CHANNEL_GUARDIAN = "echovault_guardian"
         const val CHANNEL_GUARDIAN_MINIMAL = "echovault_guardian_minimal"
         const val CHANNEL_BOOT_PROMPT = "echovault_boot_prompt"
+        const val CHANNEL_AI_PROGRESS = "echovault_ai_progress"
 
         fun guardianChannelId(minimal: Boolean): String =
             if (minimal) CHANNEL_GUARDIAN_MINIMAL else CHANNEL_GUARDIAN
@@ -86,9 +87,21 @@ class EchoVaultApp : Application() {
             ).apply {
                 description = context.getString(R.string.channel_boot_prompt_desc)
             }
+            val aiProgressChannel = NotificationChannel(
+                CHANNEL_AI_PROGRESS,
+                context.getString(R.string.channel_ai_progress_name),
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = context.getString(R.string.channel_ai_progress_desc)
+                setShowBadge(false)
+                enableLights(false)
+                enableVibration(false)
+                setSound(null, null)
+            }
             nm.createNotificationChannel(guardianChannel)
             nm.createNotificationChannel(minimalGuardianChannel)
             nm.createNotificationChannel(bootChannel)
+            nm.createNotificationChannel(aiProgressChannel)
         }
     }
 }

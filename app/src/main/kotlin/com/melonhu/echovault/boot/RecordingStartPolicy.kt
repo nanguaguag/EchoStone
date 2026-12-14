@@ -161,7 +161,7 @@ internal object RecordingStartPolicy {
     fun postBootArmingPrompt(context: Context) {
         EchoVaultApp.ensureNotificationChannels(context)
         val notification = NotificationCompat.Builder(context, EchoVaultApp.CHANNEL_BOOT_PROMPT)
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setSmallIcon(R.drawable.ic_qs_echostone)
             .setContentTitle(context.getString(R.string.boot_prompt_title))
             .setContentText(context.getString(R.string.boot_prompt_text))
             .setContentIntent(armingPendingIntent(context))

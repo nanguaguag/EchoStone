@@ -155,9 +155,17 @@ internal class DailyDigestWorker(
         }
     }
 
-    override suspend fun summarizeDay(dateIso: String): Result<String> = withContext(Dispatchers.IO) {
+    override suspend fun summarizeDay(dateIso: String): Result<String> =
+        summarizeDay(dateIso, manual = false, nextRequestId = { 0L })
+
+    suspend fun summarizeDay(
+        dateIso: String,
+        manual: Boolean,
+        nextRequestId: () -> Long
+    ): Result<String> = withContext(Dispatchers.IO) {
+        fun allowed() = if (manual) LlmPolicy.manualEligible(context) else LlmPolicy.eligible(context)
         try {
-            check(LlmPolicy.eligible(context))
+            check(allowed())
             val day = LocalDate.parse(dateIso)
             // Persist deterministic communication coaching metrics for calls & meetings.
             analyzeCoaching(store, dateIso)
@@ -168,12 +176,16 @@ internal class DailyDigestWorker(
             engine.bound { remote ->
                 try {
                     for (chunk in DigestFormat.chunks(rows)) {
-                        check(LlmPolicy.eligible(context))
-                        val request = async(Dispatchers.IO) { remote.generate(DigestFormat.prompt(chunk)) }
+                        check(allowed())
+                        val reqId = if (manual) nextRequestId() else 0L
+                        val request = async(Dispatchers.IO) {
+                            if (manual) remote.generateManual(DigestFormat.prompt(chunk), reqId)
+                            else remote.generate(DigestFormat.prompt(chunk))
+                        }
                         try {
                             while (!request.isCompleted) {
                                 delay(250)
-                                check(LlmPolicy.eligible(context))
+                                check(allowed())
                             }
                             val raw = request.await()
                             if (raw.isNotBlank()) {
@@ -182,14 +194,21 @@ internal class DailyDigestWorker(
                                 allActions.addAll(parsed.actions)
                             }
                         } finally {
-                            if (!request.isCompleted) runCatching { remote.cancelBatch() }
+                            if (!request.isCompleted) {
+                                withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
+                                    if (manual && reqId != 0L) runCatching { remote.cancelForeground(reqId) }
+                                    else runCatching { remote.cancelBatch() }
+                                }
+                            }
                         }
                     }
                 } finally {
-                    runCatching { remote.finishGenerate() }
+                    withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
+                        runCatching { remote.finishGenerate() }
+                    }
                 }
             }
-            check(LlmPolicy.eligible(context))
+            check(allowed())
             store.save(dateIso, body.toString(), rows, allActions)
             Result.success(body.toString())
         } catch (cancel: CancellationException) {

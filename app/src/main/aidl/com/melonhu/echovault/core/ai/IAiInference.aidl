@@ -15,4 +15,6 @@ interface IAiInference {
     String caption(in float[] samples);
     void finishCaptions();
     oneway void cancelForeground(long requestId);
+    float[] embedManual(in String[] texts, long requestId);
+    String generateManual(String prompt, long requestId);
 }

@@ -139,6 +139,26 @@ internal object AiBatchPolicy {
         )
     }.getOrDefault(false)
 
+    fun manualBackgroundPermits(
+        unlocked: Boolean,
+        thermal: Int,
+        lowMemory: Boolean
+    ) = unlocked && thermal in 0 until PowerManager.THERMAL_STATUS_SEVERE && !lowMemory
+
+    /** Explicit user-started manual batch gate: continues in background while preserving thermal & memory safety. */
+    fun manualBackgroundEligible(context: Context): Boolean = runCatching {
+        val unlocked = context.getSystemService(UserManager::class.java)?.isUserUnlocked == true
+        if (!unlocked) return false
+        val power = requireNotNull(context.getSystemService(PowerManager::class.java))
+        val info = ActivityManager.MemoryInfo()
+        context.getSystemService(ActivityManager::class.java)?.getMemoryInfo(info) ?: return false
+        manualBackgroundPermits(
+            unlocked = true,
+            thermal = power.currentThermalStatus,
+            lowMemory = info.lowMemory
+        )
+    }.getOrDefault(false)
+
     suspend fun <T> batch(items: List<T>, allowed: () -> Boolean, process: suspend (T) -> Boolean): Boolean {
         for (item in items) {
             if (!allowed() || !process(item) || !allowed()) return false

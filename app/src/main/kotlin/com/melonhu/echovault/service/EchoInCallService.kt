@@ -85,7 +85,7 @@ class EchoInCallService : InCallService() {
         val minimal = RecordingStartPolicy.isMinimalNotificationInDePrefs(this)
         val notification = NotificationCompat.Builder(this, EchoVaultApp.guardianChannelId(minimal))
             .setContentTitle(getString(R.string.call_recording_notification))
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setSmallIcon(R.drawable.ic_qs_echostone)
             .setContentIntent(pendingIntent)
             .setOngoing(true)
             .setSilent(true)
