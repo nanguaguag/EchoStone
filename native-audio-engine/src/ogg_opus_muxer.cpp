@@ -94,6 +94,7 @@ bool OggOpusMuxer::begin(int input_sample_rate_hz, int channels, uint16_t pre_sk
     granule_pos_48k_ = 0;
     bytes_written_ = 0;
     packets_in_page_ = 0;
+    failed_ = false;
     lacing_table_.clear();
     payload_buffer_.clear();
 
@@ -152,7 +153,7 @@ bool OggOpusMuxer::write_single_packet_page(std::span<const uint8_t> packet,
 
 bool OggOpusMuxer::write_audio_packet(std::span<const uint8_t> opus_packet,
                                       uint32_t granule_increment_48k) noexcept {
-    if (!is_open() || opus_packet.empty()) {
+    if (!is_open() || failed_ || opus_packet.empty()) {
         return false;
     }
 
@@ -228,6 +229,7 @@ bool OggOpusMuxer::flush_current_page(bool is_bos, bool is_eos) noexcept {
     packets_in_page_ = 0;
 
     if (!written) {
+        failed_ = true;
         return false;
     }
     bytes_written_ += static_cast<uint64_t>(total_size);
@@ -240,8 +242,13 @@ bool OggOpusMuxer::abort_and_wipe() noexcept {
         for (volatile auto& value : *buffer) value = 0;
         buffer->clear();
     }
+    lacing_table_.clear();
     packets_in_page_ = 0;
-    std::fill(memory_.begin(), memory_.end(), 0);
+    bytes_written_ = 0;
+    granule_pos_48k_ = 0;
+    page_sequence_ = 0;
+    failed_ = false;
+    for (volatile uint8_t& value : memory_) value = 0;
     memory_ = {};
     const bool wiped = !file_.is_open() || file_.overwrite();
     return file_.close() && wiped;
@@ -249,13 +256,15 @@ bool OggOpusMuxer::abort_and_wipe() noexcept {
 
 bool OggOpusMuxer::close() noexcept {
     if (!is_open()) {
-        return true;
+        return !failed_;
     }
-    // Emit final page (with EOS flag) even if no pending audio packets remain.
-    const bool ok = flush_current_page(/*is_bos=*/false, /*is_eos=*/true);
+    // Never emit a bogus EOS page after a write failure or memory overflow.
+    const bool ok = !failed_ && flush_current_page(/*is_bos=*/false, /*is_eos=*/true);
     memory_ = {};
     const bool closed = file_.close();
-    return ok && closed;
+    const bool had_failure = failed_;
+    failed_ = false;
+    return !had_failure && ok && closed;
 }
 
 }  // namespace echovault

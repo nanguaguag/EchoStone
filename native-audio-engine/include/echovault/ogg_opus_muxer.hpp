@@ -70,6 +70,7 @@ private:
     std::vector<uint8_t> payload_buffer_;
     std::vector<uint8_t> page_buffer_;
     std::size_t packets_in_page_ = 0;
+    bool failed_ = false;
 };
 
 }  // namespace echovault

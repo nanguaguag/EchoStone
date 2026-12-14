@@ -688,6 +688,41 @@ void test_memory_muxer() {
     EV_CHECK(mux.write_audio_packet(silence, 960) && mux.close(), "Seal Ogg in memory");
     EV_CHECK(mux.bytes_written() > 100 && !std::memcmp(buffer.data(), "OggS", 4), "Ogg header");
     EV_CHECK(mux.granule_position_48k() == 960, "Memory granule position");
+
+    // Overflowing memory muxer must fail close() instead of emitting a bogus EOS page.
+    std::array<uint8_t, 256> tiny{};
+    echovault::OggOpusMuxer overflow;
+    EV_CHECK(overflow.open_memory(tiny, 312), "Open tiny memory mux");
+    std::array<uint8_t, 180> big{};
+    big.fill(0x55);
+    EV_CHECK(overflow.write_audio_packet(big, 960), "Queue oversized packet");
+    EV_CHECK(!overflow.close(), "Overflow close must return false");
+}
+
+void test_rejected_vad_does_not_open_hangover() {
+    struct AlwaysRejectVad final : echovault::IVadDetector {
+        bool is_speech(std::span<const int16_t>, int) noexcept override { return false; }
+        void reset() noexcept override { resets++; }
+        int resets = 0;
+    };
+    echovault::PipelineConfig cfg;
+    cfg.sample_rate_hz = 16000;
+    cfg.channels = 1;
+    cfg.pre_roll_seconds = 0;
+    cfg.hangover_ms = 1200;
+    auto vad = std::make_unique<AlwaysRejectVad>();
+    auto* raw_vad = vad.get();
+    echovault::AudioPipeline pipeline;
+    EV_CHECK(pipeline.init(cfg, std::move(vad)), "Init pipeline with rejecting VAD");
+    std::vector<int16_t> tone(16000);
+    for (std::size_t i = 0; i < tone.size(); ++i) {
+        tone[i] = static_cast<int16_t>(9000.0 * std::sin(2.0 * 3.141592653589793 * 800.0 * i / 16000.0));
+    }
+    EV_CHECK(pipeline.process_pcm(tone, 1000) == 0, "Process loud tone rejected by VAD");
+    EV_CHECK(pipeline.stats().frames_encoded == 0, "Rejecting VAD encodes zero frames");
+    std::vector<int16_t> silence(640, 0);
+    EV_CHECK(pipeline.process_pcm(silence, 2000) == 0, "Process silence gap");
+    EV_CHECK(raw_vad->resets > 0, "Silence gap resets stateful VAD");
 }
 
 void test_shred_clears_completed_queue() {
@@ -721,6 +756,7 @@ void test_shred_clears_completed_queue() {
 }
 
 int main() {
+    test_rejected_vad_does_not_open_hangover();
     test_shred_clears_completed_queue();
     test_memory_muxer();
     test_dsp_v4_enhancements();

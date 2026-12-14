@@ -95,59 +95,83 @@ internal class NightlyAiBatchWorker(context: Context, params: WorkerParameters) 
                         }
                     }
                 }
-                models.verified(ModelManager.sense)
-                models.verified(ModelManager.tokens)
-                while (allowed()) {
-                    val batch = store.pendingAsr()
-                    if (batch.isEmpty()) {
-                        if (models.installed(ModelManager.bge) && models.installed(ModelManager.vocab)) {
-                            try {
-                                while (allowed()) {
-                                    val pending = store.vectors.pending()
-                                    if (pending.isEmpty()) break
-                                    val vectors = engine.embed(pending.map { it.text })
-                                    if (!allowed()) return@withContext Result.retry()
-                                    store.vectors.insert(pending, vectors)
+                val blockedAsrIds = mutableSetOf<Long>()
+                var asrFailed = false
+                if (allowed() && models.installed(ModelManager.sense) && models.installed(ModelManager.tokens)) {
+                    try {
+                        models.verified(ModelManager.sense)
+                        models.verified(ModelManager.tokens)
+                        while (allowed()) {
+                            val batch = store.pendingAsr().filterNot { it.id in blockedAsrIds }
+                            if (batch.isEmpty()) break
+                            if (!AiBatchPolicy.batch(batch, ::allowed) { row ->
+                                    val file = File(storage.ceAudioRoot(), row.relativePath)
+                                    if (!file.isFile || file.length() != row.sizeBytes || !file.canRead()) {
+                                        store.skipAsr(row.id)
+                                        true
+                                    } else {
+                                        val result = engine.transcribeSegment(file.path)
+                                        if (result.isSuccess) {
+                                            processedMs += row.durationMs
+                                            true
+                                        } else if (result.exceptionOrNull() is CorruptAudioException && allowed()) {
+                                            store.skipAsr(row.id)
+                                            true
+                                        } else {
+                                            blockedAsrIds.add(row.id)
+                                            true
+                                        }
+                                    }
                                 }
-                            } catch (cancel: CancellationException) {
-                                throw cancel
-                            } catch (_: Exception) {
-                                // Keep vector indexing isolated so digest and metrics still run.
-                            }
+                            ) break
                         }
-                        val yesterday = java.time.LocalDate.now().minusDays(1).toString()
-                        if (LlmPolicy.eligible(context) && models.installed(ModelManager.qwen) &&
-                            !store.digests.hasDigest(yesterday)
-                        ) {
-                            runCatching {
-                                DailyDigestWorker(context, engine, store.digests).summarizeDay(yesterday)
-                            }
-                        }
-                        if (allowed()) runCatching { MarkdownVaultSync(context).sync(store) }
-                        if (processedMs > 0) {
-                            VerificationMetrics.record(
-                                context, "asr_audio_ms", processedMs, "asr_wall_ms" to (VerificationMetrics.now() - start)
-                            )
-                        }
-                        return@withContext Result.success()
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (_: Exception) {
+                        asrFailed = true
                     }
-                    if (!AiBatchPolicy.batch(batch, ::allowed) { row ->
-                            val file = File(storage.ceAudioRoot(), row.relativePath)
-                            if (!file.isFile || file.length() != row.sizeBytes || !file.canRead()) {
-                                store.skipAsr(row.id)
-                                true
-                            } else {
-                                val result = engine.transcribeSegment(file.path)
-                                if (result.isSuccess) processedMs += row.durationMs
-                                if (result.exceptionOrNull() is CorruptAudioException && allowed()) {
-                                    store.skipAsr(row.id)
-                                    true
-                                } else result.isSuccess
-                            }
-                        }
-                    ) break
                 }
-                Result.retry()
+                if (allowed() && models.installed(ModelManager.bge) && models.installed(ModelManager.vocab)) {
+                    try {
+                        while (allowed()) {
+                            val pending = store.vectors.pending()
+                            if (pending.isEmpty()) break
+                            val vectors = engine.embed(pending.map { it.text })
+                            if (!allowed()) return@withContext Result.retry()
+                            store.vectors.insert(pending, vectors)
+                        }
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (_: Exception) {
+                        // Keep vector indexing isolated so digest and metrics still run.
+                    }
+                }
+                val yesterday = java.time.LocalDate.now().minusDays(1).toString()
+                if (allowed() && LlmPolicy.eligible(context) && models.installed(ModelManager.qwen) &&
+                    !store.digests.hasDigest(yesterday)
+                ) {
+                    try {
+                        DailyDigestWorker(context, engine, store.digests).summarizeDay(yesterday)
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (_: Exception) {
+                        // Digest remains retryable on next nightly window.
+                    }
+                }
+                if (allowed()) {
+                    try {
+                        MarkdownVaultSync(context).sync(store)
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (_: Exception) {
+                    }
+                }
+                if (processedMs > 0) {
+                    VerificationMetrics.record(
+                        context, "asr_audio_ms", processedMs, "asr_wall_ms" to (VerificationMetrics.now() - start)
+                    )
+                }
+                if (!allowed() || asrFailed || blockedAsrIds.isNotEmpty()) Result.retry() else Result.success()
             }
         } catch (cancel: CancellationException) {
             throw cancel

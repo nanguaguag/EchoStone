@@ -67,13 +67,13 @@
 | B1-6 | `DONE` | P1 | RFC 3161 强化：`EvidenceToken.verify` 校验 EKU `id-kp-timeStamping` 与 `KeyUsage`；`submitOnline` 校验证书 URL `userInfo == null` 与 `Content-Type` 且拒绝静默覆盖已验签 TSR | `EvidenceAnchorManager.kt`, `SqlcipherSegmentStore.kt` | `EvidenceAndDuressTest` 覆盖 EKU/覆盖拒绝 |
 | B1-7 | `DONE` | P1 | `Silero` URL 锁 commit SHA `57053ec6ef95ab4704d380e3ff5b98c2f093586c` + 同步 `MemoryScreen.officialModelUrl`；`TimelineViewModel` 改为按 payload key 管理下载任务/暂停与 `.part` 续传字节初始化；`ModelDownloadManager` 抛明确重定向超限错误 | `ModelDownloadManager.kt`, `TimelineViewModel.kt`, `MemoryScreen.kt` | `WaveformAndDownloaderTest` 覆盖 SHA 钉死与多任务隔离 |
 
-### 批次 B2（P1 高 · C++20 DSP / JNI / `llm.cpp` / `search.cpp` / `:ai` 服务与批任务）— `PENDING`
+### 批次 B2（P1 高 · C++20 DSP / JNI / `llm.cpp` / `search.cpp` / `:ai` 服务与批任务）— `DONE`
 
 | 编号 | 状态 | 级别 | 问题摘要 | 涉及文件 | 回归测试目标 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| B2-1 | `PENDING` | P1 | `OggOpusMuxer` 引入 `failed_` 防止写失败/4 MiB 溢出后写出伪造 EOS 页；`AudioPipeline` 解耦 `SoftAgc`（显式开关/门限后处理）、解耦 `EnergyGate` hangover 与 Silero 最终判定、空闲间断复位 Silero | `ogg_opus_muxer.hpp/.cpp`, `audio_pipeline.hpp/.cpp`, `energy_gate.hpp/.cpp`, `jni_bridge.cpp`, `AudioPrivacyRedactor.kt` | `dsp_pipeline_tests.cpp` 新增溢出、AGC、hangover、Silero 回归 |
-| B2-2 | `PENDING` | P1 | `llm.cpp` 返回 `std::optional`（失败返 `nullptr`）、`int64_t` 防溢出、不可信正文 `parse_special=false`、超限拒收/保后缀、UTF-8 边界截断与动态 `piece`；`vec_distance.c` 零范数保护；`search.cpp` 不缓存 `dlopen` 失败、判空 `get_api()`、补 `ExceptionCheck()` 与维度/输入名校验 | `llm.cpp`, `vec_distance.c`, `search.cpp`, `LocalLlmEngine.kt`, `jni_bridge.cpp` | Host/JVM 回归与 `cmake` 编译检查 |
-| B2-3 | `PENDING` | P1 | `NightlyAiBatchWorker` 阶段解耦（无 SenseVoice 仍跑向量/简报/教练/同步）、队头阻塞死信跳过、重抛 `CancellationException`；`AiInferenceService.onTrimMemory` 避免主线程死锁 `g_model_mutex` 并释放空闲 `live` 识别器、`transcribe` 捕获 `LinkageError`；协调 `:ai` 进程 `cancelBatch` 避免误杀前台请求 | `NightlyAiBatchWorker.kt`, `AiInferenceService.kt`, `SpeakerProfileStore.kt`, `ColdArchiveWorker.kt` | `NightlyAiSchedulerTest` / `LocalLlmPolicyAndDigestTest` |
+| B2-1 | `DONE` | P1 | `OggOpusMuxer` 引入 `failed_` 防止写失败/4 MiB 溢出后写出伪造 EOS 页并在 `abort_and_wipe()` 清零状态与 `memory_`；`AudioPipeline` 解耦 `SoftAgc`（仅单声道环境且门限后处理）、空 `source_tag` 视为环境声、解耦 `EnergyGate` hangover 与 Silero 最终判定、非候选静默间断复位 Silero、`"sos"` 限制 `flashback_duration_ms <= 120000`；`jni_bridge.cpp` 钳制 `pre_skip_48k` 与帧长校验 | `ogg_opus_muxer.hpp/.cpp`, `audio_pipeline.hpp/.cpp`, `energy_gate.hpp/.cpp`, `jni_bridge.cpp` | `dsp_pipeline_tests.cpp` 新增溢出 `close()`、拒判 VAD 不开 hangover 及静默复位回归 |
+| B2-2 | `DONE` | P1 | `llm.cpp` 返回 `std::optional`（失败返 `nullptr`）、模型缓存校验 `size+mtime`、`<|im_start|>`/`<|im_end|>` 分段禁用正文 `parse_special`、`int64_t` 判 `INT32_MIN`、拒收 `>1536` token、动态 `piece` 与 UTF-8 安全截断；`vec_distance.c` 零范数与 `[0,2]` 限幅；`search.cpp` 改为可重试 `dlopen`、判空 `get_api()`/`inputs[i]`、补 `ExceptionCheck()` 与 `token_type_ids`/维度校验 | `llm.cpp`, `vec_distance.c`, `search.cpp` | Host/NDK CMake 编译与 `verify_v4_device.sh` 全量门禁 |
+| B2-3 | `DONE` | P1 | `NightlyAiBatchWorker` 阶段解耦（无/坏 SenseVoice 仍跑向量/简报/同步）、`blockedAsrIds` 防队头阻塞、重抛 `CancellationException`、中断/失败仍返 `Result.retry()`；`AiInferenceService.onTrimMemory` 后台加 `synchronized(binder)` 释放空闲 `live` 与 `LocalLlmEngine`、`abortInference` 保护 `foreground>0`、`transcribe` 捕获 `LinkageError`；排除未用 `kotlin.kotlin_builtins` 与 androidx `LICENSE.txt` 回收 ~26.8 KB | `NightlyAiBatchWorker.kt`, `AiInferenceService.kt`, `app/build.gradle.kts` | `verify_v4_device.sh`（CTest + 106/15 单测 + 体积门禁） |
 
 ### 批次 B3（P1 高 · Xposed / `VoipCaptureReceiver` 并发与热路径）— `PENDING`
 
@@ -100,3 +100,4 @@
 - **2026-12-14**：完成基线提交 `50adca2` 全量只读白盒审计并建立本分批追踪文档（`dcfbb50`）。
 - **2026-12-14（批次 A · P0 `DONE`）**：完成 `A-1`~`A-4` 修复与单测回归；`bash scripts/verify_v4_device.sh` 通过（CTest `1/1` `0.08s`、`app [105, 0, 0, 0]`、`xposed-module [15, 0, 0, 0]`、`PASS Xposed runtime`、`arm64-v8a 18639278`、`x86_64 19986838`、`module 18340404`）。
 - **2026-12-14（批次 B1 · App/UI P1 `DONE`）**：完成 `B1-1`~`B1-7`（含实测钉死 `silero_vad.onnx` 上游提交 `57053ec6ef95ab4704d380e3ff5b98c2f093586c`）；`bash scripts/verify_v4_device.sh` 通过（CTest `1/1` `0.08s`、`app [106, 0, 0, 0]`、`xposed-module [15, 0, 0, 0]`、`PASS Xposed runtime`、`arm64-v8a 18647470`、`x86_64 19995030`、`module 18347136`）。
+- **2026-12-14（批次 B2 · Native/AI P1 `DONE`）**：完成 `B2-1`~`B2-3`（含回收 `kotlin.kotlin_builtins` 与 androidx `LICENSE.txt` 约 26.8 KB 及 `NightlyAiBatchWorker` 失败/中断重调度、`AiInferenceService.onTrimMemory` 同步释放）；`bash scripts/verify_v4_device.sh` 通过（CTest `1/1` `0.08s`、`app [106, 0, 0, 0]`、`xposed-module [15, 0, 0, 0]`、`PASS Xposed runtime`、`arm64-v8a 18609934`、`x86_64 19957494`、`module 18329139`）。

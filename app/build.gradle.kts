@@ -85,6 +85,8 @@ android {
             excludes += "/org/apache/commons/codec/language/dmrules.txt"
             excludes += "/org/bouncycastle/**/CertPathReviewerMessages*.properties"
             excludes += "/kotlin/**/*.kotlin_builtins"
+            excludes += "/kotlin/kotlin.kotlin_builtins"
+            excludes += "/META-INF/androidx/**/LICENSE.txt"
             excludes += "/DebugProbesKt.bin"
         }
     }

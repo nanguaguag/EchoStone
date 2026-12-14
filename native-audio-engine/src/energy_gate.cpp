@@ -73,9 +73,14 @@ void EnergyGate::reset() noexcept {
     remaining_hangover_ = 0;
 }
 
-EnergyMetrics EnergyGate::evaluate(std::span<const int16_t> pcm_frame, bool voiced) noexcept {
+EnergyMetrics EnergyGate::evaluate(std::span<const int16_t> pcm_frame, bool voiced,
+                                   bool apply_hangover) noexcept {
     auto metrics = measure_frame(pcm_frame, sample_rate_hz_, channels_, threshold_dbfs_, bounds_);
     metrics.speech_candidate &= voiced;
+    if (!apply_hangover) {
+        metrics.gate_open = metrics.speech_candidate;
+        return metrics;
+    }
     if (metrics.speech_candidate) {
         remaining_hangover_ = hangover_frames_;
         metrics.gate_open = true;

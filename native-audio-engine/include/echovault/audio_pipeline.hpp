@@ -32,6 +32,7 @@ struct PipelineConfig {
     int max_segment_seconds = 300;
     ZcrBounds zcr_bounds{};
     bool enable_fvad = false;
+    bool enable_agc = false;
     bool ram_flashback_only = false;
     std::size_t flashback_max_bytes = RamFlashbackRing::kDefaultBytes;
     uint32_t flashback_duration_ms = RamFlashbackRing::kDefaultDurationMs;

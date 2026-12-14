@@ -130,18 +130,29 @@ bool AudioPipeline::process_single_frame(std::span<int16_t> frame_pcm,
         return encode_and_mux_frame(frame_pcm, frame_epoch_ms);
     }
 
-    const bool ambient = config_.source_tag == "amb" || config_.source_tag == "bt";
-    if (ambient && config_.bitrate_bps == 32000) agc_.process(frame_pcm);
+    const bool ambient = config_.source_tag.empty() || config_.source_tag == "amb" || config_.source_tag == "bt";
     const bool voiced = !ambient || web_rtc_.accepts(frame_pcm);
-    const EnergyMetrics metrics = energy_gate_.evaluate(frame_pcm, voiced);
+    const EnergyMetrics metrics = energy_gate_.evaluate(frame_pcm, voiced, /*apply_hangover=*/false);
     const bool candidate = metrics.speech_candidate &&
                            (!vad_ || vad_->is_speech(frame_pcm, config_.sample_rate_hz));
     const bool recording = stats_.recording_active;
-    if (!candidate && !(recording && metrics.gate_open)) {
+    bool gate_open = candidate;
+    if (candidate) {
+        energy_gate_.trigger_hangover();
+    } else if (recording) {
+        gate_open = energy_gate_.tick_hangover();
+    } else if (!metrics.speech_candidate && vad_) {
+        // Reset stateful VAD only when a non-candidate silence gap breaks consecutive frames.
+        vad_->reset();
+    }
+    if (!candidate && !(recording && gate_open)) {
         const bool closed = close_active_segment();
         ring_buffer_.push(frame_pcm);
         ++stats_.frames_gated_out;
         return closed;
+    }
+    if (ambient && config_.channels == 1 && (config_.enable_agc || config_.bitrate_bps == 32000)) {
+        agc_.process(frame_pcm);
     }
 
     bool ok = true;
@@ -303,11 +314,16 @@ int AudioPipeline::update_mode(std::string source_tag, int bitrate_bps) {
     if (!initialized_ || !valid_source_tag(source_tag)) {
         return -1;
     }
+    const int old_bitrate = config_.bitrate_bps;
+    if (config_.source_tag != source_tag && flush_segment() != 0) {
+        return -2;
+    }
     if (!encoder_->set_bitrate(bitrate_bps)) {
         return -2;
     }
-    if (config_.source_tag != source_tag && flush_segment() != 0) {
-        return -2;
+    (void)old_bitrate;
+    if (source_tag == "sos") {
+        config_.flashback_duration_ms = std::min(config_.flashback_duration_ms, 120000U);
     }
     config_.source_tag = std::move(source_tag);
     if (config_.bitrate_bps != bitrate_bps) agc_.reset();

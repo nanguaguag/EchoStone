@@ -54,7 +54,7 @@ internal class AiInferenceService : Service() {
     // child process may terminate itself. The app retains all pending database rows.
     private fun abortInference() {
         batchCancelled.set(true)
-        if (running.get() && Application.getProcessName() == "$packageName:ai") {
+        if (running.get() && foreground.get() == 0L && Application.getProcessName() == "$packageName:ai") {
             Process.killProcess(Process.myPid())
         }
     }
@@ -76,8 +76,21 @@ internal class AiInferenceService : Service() {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         if (level != android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
-            runCatching { LocalLlmEngine.release() }
-            abortInference()
+            if (!running.get() && foreground.get() == 0L) {
+                Thread({
+                    synchronized(binder) {
+                        if (!running.get() && foreground.get() == 0L) {
+                            runCatching { live?.release() }
+                            live = null
+                        }
+                    }
+                    if (!running.get() && foreground.get() == 0L) {
+                        runCatching { LocalLlmEngine.release() }
+                    }
+                }, "EchoVault-AiTrim").apply { isDaemon = true }.start()
+            } else {
+                abortInference()
+            }
         }
     }
 
@@ -308,6 +321,8 @@ internal class AiInferenceService : Service() {
                 }
             } catch (_: EOFException) {
                 "corrupt"
+            } catch (_: LinkageError) {
+                ""
             } catch (_: Exception) {
                 ""
             } finally {

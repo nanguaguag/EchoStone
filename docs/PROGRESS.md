@@ -4,6 +4,22 @@
 
 ## Current Status
 
+### White-Box Audit Batch B2 (`AUDIT-B2` P1 Native/AI `DONE`) · 2026-12-14
+
+Completed Batch B2 (`B2-1`–`B2-3`) from [AUDIT_V4_WHITEBOX.md](AUDIT_V4_WHITEBOX.md): added `failed_` guard and volatile memory zeroing in `OggOpusMuxer`, moved `SoftAgc` after gating (mono ambient only), decoupled `EnergyGate` hangover from Silero rejection and reset stateful VAD on non-candidate silence gaps, capped `"sos"` flashback duration, clamped `jni_bridge.cpp` privacy `pre_skip_48k` & frame bounds, hardened `llm.cpp` (`std::optional` failure signaling, `size+mtime` cache check, `<|im_start|>`/`<|im_end|>` special-token isolation, `int64_t` overflow check, `>1536` rejection, dynamic `piece`, UTF-8-safe truncation), added zero-norm/finite/`[0,2]` guards in `vec_distance.c`, switched `search.cpp` to retryable `dlopen` with `get_api()`/`inputs[i]`/`ExceptionCheck()`/rank/`token_type_ids` checks, decoupled `NightlyAiBatchWorker` stages with `blockedAsrIds`, isolated `models.verified()` errors, rethrew `CancellationException`, and preserved `Result.retry()` on interruption/failure, guarded `AiInferenceService.abortInference()` for active foreground calls & synchronized async `onTrimMemory()` release + `LinkageError` catch in `transcribe()`, and excluded unused `kotlin.kotlin_builtins` + androidx `LICENSE.txt` (~26.8 KB saved).
+
+```text
+1/1 Test #1: echovault_dsp_host_tests ......... Passed 0.08 sec (ECHOVAULT_HAS_OPUS=1)
+app [106, 0, 0, 0]
+xposed-module [15, 0, 0, 0]
+PASS Xposed runtime
+PASS arm64-v8a 18609934 bytes, 8 libraries, signature, identity, ZIP and Xposed
+PASS x86_64 19957494 bytes, 8 libraries, signature, identity, ZIP and Xposed
+PASS module 18329139 bytes
+```
+
+Next focus — Batch B3 (`AUDIT-B3`, Xposed & `VoipCaptureReceiver` P1 fixes).
+
 ### White-Box Audit Batch B1 (`AUDIT-B1` P1 App/UI `DONE`) · 2026-12-14
 
 Completed Batch B1 (`B1-1`–`B1-7`) from [AUDIT_V4_WHITEBOX.md](AUDIT_V4_WHITEBOX.md): fixed custom KWS encoding & live reload + IPC-first sync (`KwsTriggerDetector`, `AudioHealthTagger`, `EchoKeepAliveService`, `NativeCaptureSink`, `GuardianControlService`, `TimelineViewModel`), added `IBinder`-leased `acquireClassroomMic`/`releaseClassroomMic` + `NonCancellable` cleanup + nonzero `requestId` in `Classroom`, surfaced swallowed errors across `EchoHome`, `DebugConsoleScreen`, `VaultSettings` (`gate.message`), and `Briefing` (todo rollback), distinguished disconnected Wi-Fi from unreadable SSID in `SceneAutomationEngine` (fail-closed default preserved), fixed `EncryptedOpusPlayer` `getMinBufferSize`/`STATE_INITIALIZED`/unsigned head/`ensureActive`, added `org.telegram.messenger.web` + immediate revocation to `VoipHookPanel`/`VoipCaptureReceiver`, hardened RFC 3161 EKU/KeyUsage/Content-Type/no-overwrite in `EvidenceAnchorManager`/`SqlcipherSegmentStore`, pinned `silero_vad.onnx` to verified commit `57053ec6ef95ab4704d380e3ff5b98c2f093586c`, and switched `TimelineViewModel` downloads to per-payload job/pause tracking.

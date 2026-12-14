@@ -30,7 +30,14 @@ public:
                    int sample_rate_hz = 16000, int channels = 1, ZcrBounds bounds = {}) noexcept;
     void reset() noexcept;
 
-    [[nodiscard]] EnergyMetrics evaluate(std::span<const int16_t> pcm_frame, bool voiced = true) noexcept;
+    [[nodiscard]] EnergyMetrics evaluate(std::span<const int16_t> pcm_frame, bool voiced = true,
+                                         bool apply_hangover = true) noexcept;
+    void trigger_hangover() noexcept { remaining_hangover_ = hangover_frames_; }
+    bool tick_hangover() noexcept {
+        if (remaining_hangover_ <= 0) return false;
+        --remaining_hangover_;
+        return true;
+    }
 
 private:
     float threshold_dbfs_ = -42.0f;

@@ -292,8 +292,10 @@ Java_com_melonhu_echovault_audio_nativeengine_NativeAudioEngine_nativePrivacyCre
     try {
         auto state = std::make_unique<PrivacyEncoder>();
         state->output.resize(4 * 1024 * 1024);
-        if (!state->encoder || state->encoder->is_stub() || !state->encoder->init(16000, 1, 32000) ||
-            !state->muxer.open_memory(state->output, state->encoder->lookahead_samples() * 3)) return 0;
+        if (!state->encoder || state->encoder->is_stub() || !state->encoder->init(16000, 1, 32000)) return 0;
+        const auto skip = static_cast<uint16_t>(
+            std::min<int64_t>(std::max(state->encoder->lookahead_samples(), 0) * 3LL, UINT16_MAX));
+        if (!state->muxer.open_memory(state->output, skip)) return 0;
         return reinterpret_cast<jlong>(state.release());
     } catch (...) {
         return 0;
@@ -312,7 +314,8 @@ Java_com_melonhu_echovault_audio_nativeengine_NativeAudioEngine_nativePrivacyFra
     env->GetShortArrayRegion(input, 0, size, frame.data());
     if (env->ExceptionCheck()) return JNI_FALSE;
     const int n = state->encoder->encode_frame(frame, packet);
-    return n > 0 && state->muxer.write_audio_packet(std::span(packet).first(n), 960);
+    return n > 0 && static_cast<std::size_t>(n) <= packet.size() &&
+           state->muxer.write_audio_packet(std::span(packet).first(static_cast<std::size_t>(n)), 960);
 }
 
 extern "C" JNIEXPORT jbyteArray JNICALL
