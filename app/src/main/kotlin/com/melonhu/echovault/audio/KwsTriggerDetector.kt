@@ -49,10 +49,31 @@ internal class SherpaLiveKwsBackend(
     }
 
     companion object {
+        internal fun encodeCustomKeywords(phrase: String, tokensText: String, keywordsText: String): String? {
+            val clean = phrase.trim()
+            if (clean.isEmpty()) return ""
+            // Built-in keywords.txt already covers exact "@<phrase>" entries.
+            if (keywordsText.lineSequence().any { it.substringAfter('@', "").trim() == clean }) return ""
+            val vocab = tokensText.lineSequence()
+                .map { it.substringBefore(' ').trim() }
+                .filter { it.isNotEmpty() }
+                .toSet()
+            val encoded = clean.filter { !it.isWhitespace() }.map { ch ->
+                val s = ch.toString()
+                if (s in vocab) s else return null
+            }
+            return if (encoded.isEmpty()) null else encoded.joinToString(" ") + " @" + clean
+        }
+
         fun tryOpen(storage: StorageTierManager, customKeywords: String = ""): SherpaLiveKwsBackend? {
             if (storage.currentTier() != StorageTier.CE_HOT_VAULT) return null
             return runCatching {
                 val models = ModelManager(storage)
+                val kwSpec = if (customKeywords.isBlank()) "" else {
+                    val tokensFile = models.verified(ModelManager.kwsTokens)
+                    val keywordsFile = models.verified(ModelManager.keywords)
+                    encodeCustomKeywords(customKeywords, tokensFile.readText(), keywordsFile.readText()) ?: return null
+                }
                 val spotter = KeywordSpotter(null, KeywordSpotterConfig().apply {
                     modelConfig.transducer.encoder = models.verified(ModelManager.encoder).path
                     modelConfig.transducer.decoder = models.verified(ModelManager.decoder).path
@@ -62,7 +83,7 @@ internal class SherpaLiveKwsBackend(
                     modelConfig.numThreads = 1
                     keywordsFile = models.verified(ModelManager.keywords).path
                 })
-                val stream = spotter.createStream(customKeywords)
+                val stream = spotter.createStream(kwSpec)
                 SherpaLiveKwsBackend(spotter, stream)
             }.getOrNull()
         }

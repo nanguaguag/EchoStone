@@ -473,6 +473,13 @@ private fun SecurityAndDisguisePanel(
                 onCheckedChange = { gate.authenticate(true) },
                 switchContentDescription = "前台生物识别 / 口令应用锁"
             )
+            if (gate.message.isNotBlank()) {
+                InlineStatusBanner(
+                    message = gate.message,
+                    icon = Icons.Outlined.Info,
+                    tone = BadgeTone.Warning
+                )
+            }
             VaultDivider()
         }
         SettingSwitchRow(
@@ -600,12 +607,16 @@ private fun SecurityAndDisguisePanel(
 @Composable
 internal fun VoipHookPanel(context: Context) {
     val scope = rememberCoroutineScope()
-    val supported = listOf(
+    val labels = mapOf(
         "com.tencent.mm" to "微信 (WeChat)",
         "com.tencent.mobileqq" to "QQ",
         "org.telegram.messenger" to "Telegram",
+        "org.telegram.messenger.web" to "Telegram Web",
         "com.whatsapp" to "WhatsApp"
     )
+    val supported = com.melonhu.echovault.ipc.EchoBridgeProvider.SUPPORTED_VOIP_PACKAGES.sorted().map {
+        it to (labels[it] ?: it)
+    }
     var enabled by remember { mutableStateOf(emptySet<String>()) }
     var connected by remember { mutableStateOf<Boolean?>(null) }
     var saving by remember { mutableStateOf(false) }
@@ -658,7 +669,7 @@ internal fun VoipHookPanel(context: Context) {
                     saving = true
                     scope.launch(Dispatchers.IO) {
                         val ok = runCatching {
-                            GuardianControlClient(context).call { it.setVoipHookPackages(next.toTypedArray()) } != null
+                            GuardianControlClient(context).call { it.setVoipHookPackages(next.toTypedArray()) } == true
                         }.getOrDefault(false)
                         withContext(Dispatchers.Main) {
                             saving = false

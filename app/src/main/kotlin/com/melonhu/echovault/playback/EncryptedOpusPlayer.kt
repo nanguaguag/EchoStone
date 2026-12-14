@@ -41,10 +41,14 @@ internal object EncryptedOpusPlayer {
             val context = currentCoroutineContext()
             val format = AudioFormat.Builder().setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                 .setEncoding(AudioFormat.ENCODING_PCM_FLOAT).setSampleRate(16000).build()
+            val minBuf = AudioTrack.getMinBufferSize(
+                16000, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_FLOAT
+            ).coerceAtLeast(0)
             val track = AudioTrack.Builder().setAudioFormat(format)
                 .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-                .setBufferSizeInBytes(16000).setTransferMode(AudioTrack.MODE_STREAM).build()
+                .setBufferSizeInBytes(maxOf(16000, minBuf)).setTransferMode(AudioTrack.MODE_STREAM).build()
+            check(track.state == AudioTrack.STATE_INITIALIZED) { "AudioTrack initialization failed" }
             try {
                 var skip = samples(offsetMs, row.durationMs)
                 val fastForward = skipPackets(skip)
@@ -59,19 +63,25 @@ internal object EncryptedOpusPlayer {
                         var start = minOf(skip, count.toLong()).toInt()
                         skip -= start
                         while (start < count) {
+                            context.ensureActive()
                             val n = track.write(frame, start, count - start, AudioTrack.WRITE_BLOCKING)
                             check(n > 0)
                             written += n
                             start += n
                         }
-                        if (written > 0) position(offsetMs + track.playbackHeadPosition / 16L)
+                        if (written > 0) {
+                            val head = track.playbackHeadPosition.toLong() and 0xffffffffL
+                            position(offsetMs + head / 16L)
+                        }
                     }
                 }
                 if (file.isFile) stream(file, { storage.keys().audio }, ::decode)
                 else requireNotNull(cold).open(row).use(::decode)
                 bins?.let { envelope(it.finish()) }
-                repeat(50) {
-                    if (track.playbackHeadPosition < written) delay(10)
+                for (i in 0 until 50) {
+                    val head = track.playbackHeadPosition.toLong() and 0xffffffffL
+                    if (head >= written) break
+                    delay(10)
                 }
             } finally {
                 runCatching { track.pause(); track.flush() }

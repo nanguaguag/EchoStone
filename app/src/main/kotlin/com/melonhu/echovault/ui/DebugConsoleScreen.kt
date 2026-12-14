@@ -66,6 +66,14 @@ internal fun DebugConsoleScreen(
         verticalArrangement = Arrangement.spacedBy(VaultDimens.SectionGap),
         contentPadding = PaddingValues(top = 8.dp, bottom = VaultDimens.BottomNavClearance)
     ) {
+        state.ipcError?.let { err ->
+            item {
+                com.melonhu.echovault.ui.components.InlineStatusBanner(
+                    message = err,
+                    tone = BadgeTone.Error
+                )
+            }
+        }
         item {
             TonalSectionCard(
                 title = "录音守护与模式",

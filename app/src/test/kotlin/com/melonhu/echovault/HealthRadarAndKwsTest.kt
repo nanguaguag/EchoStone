@@ -77,4 +77,13 @@ class HealthRadarAndKwsTest {
 
         assertEquals(0, KwsTriggerDetector("").apply { observe("") }.flags)
     }
+
+    @Test
+    fun customKeywordEncodingValidatesBuiltInAndVocab() {
+        val tokens = "小 1\n爱 2\n记 3\n录 4\n"
+        val builtins = "x iǎo ài @小爱同学\n"
+        assertEquals("", com.melonhu.echovault.audio.SherpaLiveKwsBackend.encodeCustomKeywords("小爱同学", tokens, builtins))
+        assertEquals("记 录 @记录", com.melonhu.echovault.audio.SherpaLiveKwsBackend.encodeCustomKeywords("记录", tokens, builtins))
+        assertNull(com.melonhu.echovault.audio.SherpaLiveKwsBackend.encodeCustomKeywords("火星", tokens, builtins))
+    }
 }

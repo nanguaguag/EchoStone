@@ -279,10 +279,14 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
     fun keyword(phrase: String) {
         viewModelScope.launch(Dispatchers.IO) {
             val clean = phrase.trim()
-            val ok = app.getSharedPreferences("kws", 0).edit().putString("phrase", clean).commit()
-            runCatching {
+            val synced = runCatching {
                 com.melonhu.echovault.ipc.GuardianControlClient(app).call { it.setLiveKwsPhrase(clean) }
+            }.getOrNull() == true
+            if (!synced) {
+                mutable.update { it.copy(status = "无法同步唤醒词至录音守护，请检查守护连接") }
+                return@launch
             }
+            val ok = app.getSharedPreferences("kws", 0).edit().putString("phrase", clean).commit()
             mutable.update {
                 it.copy(
                     kwsPhrase = if (ok) clean else it.kwsPhrase,
@@ -297,62 +301,82 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
     }
 
     private class Pause : RuntimeException()
-    @Volatile private var paused = false
-    @Volatile private var download: Job? = null
+    private val downloadLock = Any()
+    private val downloadJobs = mutableMapOf<String, Job>()
+    private val pausedPayloads = mutableSetOf<String>()
 
-    fun pauseDownload() { paused = true }
+    fun pauseDownload() {
+        synchronized(downloadLock) { pausedPayloads.addAll(downloadJobs.keys) }
+    }
 
     fun cancelDownload(asset: ModelAsset) {
-        val running = download
+        val payloadName = Downloads.payload(asset).name
+        val running = synchronized(downloadLock) {
+            pausedPayloads.remove(payloadName)
+            downloadJobs.remove(payloadName)
+        }
         running?.cancel()
         viewModelScope.launch(Dispatchers.IO) {
             running?.join()
-            File(storage.ceModelsDir(), Downloads.payload(asset).name + ".part").delete()
+            File(storage.ceModelsDir(), "$payloadName.part").delete()
             mutable.update { it.copy(downloads = it.downloads - asset.name) }
         }
     }
 
     fun download(asset: ModelAsset, wifi: Boolean) {
-        if (download?.isCompleted == false) return
-        paused = false
-        download = viewModelScope.launch(Dispatchers.IO) {
-            val target = Downloads.payload(asset)
-            var bytes = 0L
-            var checked = -1000L
-            fun report(label: String, running: Boolean) {
-                val value = DownloadState(bytes, target.size, label, running)
-                mutable.update { it.copy(downloads = it.downloads + (asset.name to value)) }
-            }
-            report("连接中", true)
-            try {
-                Downloads.fetch(storage.ceModelsDir(), asset, {
-                    ensureActive()
-                    val now = android.os.SystemClock.elapsedRealtime()
-                    if (paused) throw Pause()
-                    if (wifi && now - checked >= 500) {
-                        checked = now
-                        if (!Downloads.unmetered(app)) throw Pause()
+        val target = Downloads.payload(asset)
+        val payloadName = target.name
+        val job = synchronized(downloadLock) {
+            if (downloadJobs[payloadName]?.isActive == true) return
+            pausedPayloads.remove(payloadName)
+            viewModelScope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
+                var bytes = File(storage.ceModelsDir(), "$payloadName.part").takeIf(File::isFile)?.length() ?: 0L
+                var checked = -1000L
+                fun report(label: String, running: Boolean) {
+                    val value = DownloadState(bytes.coerceAtMost(target.size), target.size, label, running)
+                    mutable.update { it.copy(downloads = it.downloads + (asset.name to value)) }
+                }
+                report("连接中", true)
+                try {
+                    Downloads.fetch(storage.ceModelsDir(), asset, {
+                        ensureActive()
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        if (synchronized(downloadLock) { payloadName in pausedPayloads }) throw Pause()
+                        if (wifi && now - checked >= 500) {
+                            checked = now
+                            if (!Downloads.unmetered(app)) throw Pause()
+                        }
+                    }) {
+                        if (it - bytes >= 262144 || it == target.size) {
+                            bytes = it
+                            report(if (it == target.size) "正在校验" else "下载中", true)
+                        }
                     }
-                }) {
-                    if (it - bytes >= 262144 || it == target.size) {
-                        bytes = it
-                        report(if (it == target.size) "正在校验" else "下载中", true)
+                    ensureActive()
+                    bytes = target.size
+                    val installed = if (asset in ModelManager.kws) ModelManager.kws else listOf(asset)
+                    mutable.update { it.copy(models = it.models + installed.associate { m -> m.name to true }) }
+                    report("已验证", false)
+                } catch (cancel: CancellationException) {
+                    File(storage.ceModelsDir(), "$payloadName.part").delete()
+                    throw cancel
+                } catch (_: Pause) {
+                    report("已暂停，请检查网络", false)
+                } catch (_: Exception) {
+                    if (isActive) report("失败，请检查网络、空间或文件版本", false)
+                } finally {
+                    val selfJob = currentCoroutineContext()[Job]
+                    synchronized(downloadLock) {
+                        if (downloadJobs[payloadName] === selfJob) {
+                            downloadJobs.remove(payloadName)
+                            pausedPayloads.remove(payloadName)
+                        }
                     }
                 }
-                ensureActive()
-                bytes = target.size
-                val installed = if (asset in ModelManager.kws) ModelManager.kws else listOf(asset)
-                mutable.update { it.copy(models = it.models + installed.associate { m -> m.name to true }) }
-                report("已验证", false)
-            } catch (cancel: CancellationException) {
-                File(storage.ceModelsDir(), target.name + ".part").delete()
-                throw cancel
-            } catch (_: Pause) {
-                report("已暂停，请检查网络", false)
-            } catch (_: Exception) {
-                if (isActive) report("失败，请检查网络、空间或文件版本", false)
             }
         }
+        synchronized(downloadLock) { downloadJobs[payloadName] = job }
+        job.start()
     }
 
     fun models(asset: ModelAsset? = null, uri: Uri? = null, delete: Boolean = false) {
@@ -397,7 +421,11 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
     }
 
     fun closeStoreForDuress() {
-        download?.cancel()
+        synchronized(downloadLock) {
+            downloadJobs.values.forEach { it.cancel() }
+            downloadJobs.clear()
+            pausedPayloads.clear()
+        }
         playback?.cancel()
         detail?.cancel()
         runCatching { store.close() }

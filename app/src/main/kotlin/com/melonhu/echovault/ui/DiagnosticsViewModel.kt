@@ -90,7 +90,8 @@ internal data class DiagnosticsUiState(
     val bridgeApiVersion: Int? = null,
     val vault: VaultSummary = VaultSummary(),
     val nativeCheckRunning: Boolean = false,
-    val nativeCheckResult: String? = null
+    val nativeCheckResult: String? = null,
+    val ipcError: String? = null
 )
 
 class DiagnosticsViewModel(application: Application) : AndroidViewModel(application) {
@@ -102,6 +103,7 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
     private val vaultFlow = MutableStateFlow(VaultSummary())
     private val checkRunning = MutableStateFlow(false)
     private val checkResult = MutableStateFlow<String?>(null)
+    private val ipcError = MutableStateFlow<String?>(null)
 
     private var lastStorageEvent: DiagnosticEvent? = null
     private val runtime = client.snapshots().onEach { state ->
@@ -126,21 +128,27 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
         runtime, privilegeFlow, vaultFlow, checkRunning, checkResult
     ) { state, privileges, vault, checking, result ->
         state.copy(privileges = privileges, vault = vault, nativeCheckRunning = checking, nativeCheckResult = result)
-    }.combine(combine(dozeExempt, bgRestricted, lastExit) { d, b, e -> Triple(d, b, e) }) { state, keepAlive ->
+    }.combine(combine(dozeExempt, bgRestricted, lastExit, ipcError) { d, b, e, err ->
+        arrayOf<Any?>(d, b, e, err)
+    }) { state, keepAlive ->
         state.copy(
-            dozeExempt = keepAlive.first,
-            backgroundRestricted = keepAlive.second,
-            lastExitSummary = keepAlive.third
+            dozeExempt = keepAlive[0] as Boolean,
+            backgroundRestricted = keepAlive[1] as Boolean,
+            lastExitSummary = keepAlive[2] as String,
+            ipcError = keepAlive[3] as String?
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(replayExpirationMillis = 0), DiagnosticsUiState())
 
-    fun setDashcam(enabled: Boolean) {
-        viewModelScope.launch { client.call { it.setRamMode(enabled) } }
+    private fun runIpcToggle(failMessage: String, block: (com.melonhu.echovault.ipc.IGuardianControl) -> Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val ok = client.call(block) == true
+            ipcError.value = if (ok) null else failMessage
+        }
     }
 
-    fun freeze() {
-        viewModelScope.launch { client.call { it.requestRamFreeze() } }
-    }
+    fun setDashcam(enabled: Boolean) = runIpcToggle("无法切换内存回溯模式，请先暂停录音守护") { it.setRamMode(enabled) }
+
+    fun freeze() = runIpcToggle("无法保存内存回溯，请确认守护正在运行") { it.requestRamFreeze(); true }
 
     fun refreshDiagnostics() {
         viewModelScope.launch(Dispatchers.IO) {
@@ -248,27 +256,23 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
     fun setGuardianEnabled(enabled: Boolean) {
         val ctx = getApplication<Application>()
         viewModelScope.launch(Dispatchers.IO) {
-            if (client.call { it.setArmed(enabled) } == true && enabled) {
-                RecordingStartPolicy.startGuardian(ctx)
-            }
+            val ok = client.call { it.setArmed(enabled) } == true
+            ipcError.value = if (ok) null else "无法更新录音守护状态，请检查守护连接"
+            if (ok && enabled) RecordingStartPolicy.startGuardian(ctx)
         }
     }
 
-    fun setSpeakerAntiPollution(enabled: Boolean) {
-        viewModelScope.launch { client.call { it.setSpeakerAntiPollution(enabled) } }
-    }
+    fun setSpeakerAntiPollution(enabled: Boolean) =
+        runIpcToggle("无法更新外放暂停设置") { it.setSpeakerAntiPollution(enabled); true }
 
-    fun setMinimalNotification(enabled: Boolean) {
-        viewModelScope.launch { client.call { it.setMinimalNotification(enabled) } }
-    }
+    fun setMinimalNotification(enabled: Boolean) =
+        runIpcToggle("无法更新低打扰通知设置") { it.setMinimalNotification(enabled) }
 
-    fun setPreferHotword(enabled: Boolean) {
-        viewModelScope.launch { client.call { it.setPreferHotword(enabled) } }
-    }
+    fun setPreferHotword(enabled: Boolean) =
+        runIpcToggle("无法更新免唤醒麦设置") { it.setPreferHotword(enabled) }
 
-    fun setStealthMode(enabled: Boolean) {
-        viewModelScope.launch { client.call { it.setStealthMode(enabled) } }
-    }
+    fun setStealthMode(enabled: Boolean) =
+        runIpcToggle("无法更新绿点隐藏设置") { it.setStealthMode(enabled) }
 
     fun runNativeSmokeCheck() = runNativeCheck(freezeRam = false)
 

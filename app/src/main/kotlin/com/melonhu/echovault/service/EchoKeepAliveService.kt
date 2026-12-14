@@ -239,7 +239,9 @@ class EchoKeepAliveService : Service() {
                                     val livePhrase = createDeviceProtectedStorageContext()
                                         .getSharedPreferences("live_kws", 0).getString("phrase", "").orEmpty().trim()
                                     if (livePhrase.isNotEmpty()) {
-                                        val backend = com.melonhu.echovault.audio.SherpaLiveKwsBackend.tryOpen(storage)
+                                        val backend = com.melonhu.echovault.audio.SherpaLiveKwsBackend.tryOpen(
+                                            storage, livePhrase
+                                        )
                                         if (backend != null) {
                                             it.kws = com.melonhu.echovault.audio.KwsTriggerDetector(livePhrase, backend)
                                         }

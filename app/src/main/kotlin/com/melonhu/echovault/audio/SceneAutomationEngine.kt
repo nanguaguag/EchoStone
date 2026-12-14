@@ -112,16 +112,21 @@ internal class SceneAutomationEngine(private val context: Context) {
         val visible = rules.mapEnabled && !RecordingStartPolicy.isStealthModeInDePrefs(context)
         val place = if (visible || rules.zones.isNotEmpty()) sampler.read(salt) else Place()
         ContextAnchorProvider.update(if (visible) place else Place())
-        val wifi = if (sampler.allowed() && (rules.privateWifi != null || rules.classroomWifi != null)) runCatching {
-            context.applicationContext.getSystemService(WifiManager::class.java)?.connectionInfo?.ssid
-                ?.removeSurrounding("\"")?.takeUnless { it.isBlank() || it == WifiManager.UNKNOWN_SSID }?.let(::hash)
-        }.getOrNull() else null
+        val cm = context.getSystemService(android.net.ConnectivityManager::class.java)
+        val wifiConnected = cm?.getNetworkCapabilities(cm.activeNetwork)
+            ?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true
+        val wifi = if (wifiConnected && sampler.allowed() && (rules.privateWifi != null || rules.classroomWifi != null)) {
+            runCatching {
+                context.applicationContext.getSystemService(WifiManager::class.java)?.connectionInfo?.ssid
+                    ?.removeSurrounding("\"")?.takeUnless { it.isBlank() || it == WifiManager.UNKNOWN_SSID }?.let(::hash)
+            }.getOrNull()
+        } else null
         return resolve(
             rules, wifi, device?.let(::hash), foreground in meetingPackages,
             context.getSystemService(BatteryManager::class.java)?.isCharging == true,
             context.getSystemService(PowerManager::class.java)?.isInteractive == false,
             now.hour, rules.zones.isNotEmpty() && (place.cell == null || place.cell in rules.zones),
-            rules.classes.any { it.active(now) }
+            rules.classes.any { it.active(now) }, wifiConnected
         )
     }
 
@@ -129,9 +134,11 @@ internal class SceneAutomationEngine(private val context: Context) {
         fun resolve(
             rules: SceneRules, wifi: ByteArray?, device: ByteArray?, meeting: Boolean,
             charging: Boolean, screenOff: Boolean, hour: Int, privateZone: Boolean = false,
-            scheduled: Boolean = false
+            scheduled: Boolean = false, wifiConnected: Boolean = true
         ): Scene {
-            if (privateZone || rules.privateWifi != null && (wifi == null || rules.privateWifi.contentEquals(wifi))) {
+            if (privateZone || (rules.privateWifi != null && wifiConnected &&
+                    (wifi == null || rules.privateWifi.contentEquals(wifi)))
+            ) {
                 return Scene(muted = true)
             }
             if (scheduled) return Scene(32000)

@@ -56,6 +56,14 @@ class EvidenceAndDuressTest {
         assertThrows(Exception::class.java) { EvidenceToken.verify(query, response, ByteArray(32), signer) }
         response[response.lastIndex] = response.last().inc()
         assertThrows(Exception::class.java) { EvidenceToken.verify(query, response, hash, signer) }
+        // Certificate lacking id-kp-timeStamping EKU must be rejected.
+        val goodResp = File(temp.root, "response.tsr").readBytes()
+        openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "noeku.key", "-out", "noeku.pem",
+            "-days", "1", "-subj", "/CN=NoEku", "-addext", "basicConstraints=critical,CA:false")
+        val noEkuCert = File(temp.root, "noeku.pem").inputStream().use {
+            CertificateFactory.getInstance("X.509").generateCertificate(it) as X509Certificate
+        }
+        assertThrows(Exception::class.java) { EvidenceToken.verify(query, goodResp, hash, noEkuCert) }
     }
 
     @Test

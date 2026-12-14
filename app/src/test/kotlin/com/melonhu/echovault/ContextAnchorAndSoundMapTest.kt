@@ -36,6 +36,13 @@ class ContextAnchorAndSoundMapTest {
         assertTrue(scene(false, false, true).sleep)
         assertEquals(16000, scene(false, false, false).bitrate)
         assertEquals(24000, scene(false, false, false, false).bitrate)
+
+        // Disconnected Wi-Fi must NOT mute outdoor recording even when privateWifi is set.
+        val priv = SceneRules(privateWifi = ByteArray(32) { 7 })
+        assertFalse(SceneAutomationEngine.resolve(priv, null, null, false, false, false, 12, wifiConnected = false).muted)
+        // Connected Wi-Fi with unreadable SSID must fail closed (muted).
+        assertTrue(SceneAutomationEngine.resolve(priv, null, null, false, false, false, 12, wifiConnected = true).muted)
+        assertTrue(SceneAutomationEngine.resolve(priv, ByteArray(32) { 7 }, null, false, false, false, 12, wifiConnected = true).muted)
     }
 
     @Test fun halfOpenRange() {

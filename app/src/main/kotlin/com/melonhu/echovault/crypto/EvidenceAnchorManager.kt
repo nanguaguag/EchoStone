@@ -44,6 +44,10 @@ internal object EvidenceToken {
         val info = token.timeStampInfo
         require(info.nonce == req.nonce && MessageDigest.isEqual(info.messageImprintDigest, imprint))
         trusted.checkValidity(info.genTime)
+        val eku = trusted.extendedKeyUsage
+        require(eku != null && "1.3.6.1.5.5.7.3.8" in eku) { "Missing id-kp-timeStamping EKU" }
+        val ku = trusted.keyUsage
+        require(ku == null || ku[0] || ku[1]) { "Certificate keyUsage forbids signing" }
         token.validate(JcaSimpleSignerInfoVerifierBuilder().build(trusted))
         return info.genTime.time
     }
@@ -122,7 +126,9 @@ internal class EvidenceAnchorManager(
     /** Explicit user-initiated HTTPS RFC 3161 submission to an owner-chosen TSA URL. */
     fun submitOnline(id: Long, tsaUrl: String, signer: X509Certificate): Long {
         val uri = URI(tsaUrl.trim())
-        require(uri.scheme == "https" && !uri.host.isNullOrBlank())
+        require(uri.scheme == "https" && !uri.host.isNullOrBlank() && uri.userInfo == null)
+        val existing = runCatching { store.evidence(pinned(id).segmentUuid) }.getOrNull()
+        check(existing?.response == null) { "Timestamp proof already anchored" }
         val req = prepare(id)
         val connection = connect(uri)
         val response = try {
@@ -135,6 +141,8 @@ internal class EvidenceAnchorManager(
             connection.setRequestProperty("Accept", "application/timestamp-reply")
             connection.outputStream.use { it.write(req) }
             check(connection.responseCode == 200) { "TSA HTTP ${connection.responseCode}" }
+            val ct = connection.contentType?.lowercase()
+            require(ct == null || ct.startsWith("application/timestamp-reply")) { "Unexpected TSA Content-Type" }
             connection.inputStream.use { stream ->
                 val out = java.io.ByteArrayOutputStream()
                 val buf = ByteArray(8192)

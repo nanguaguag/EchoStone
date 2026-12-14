@@ -183,9 +183,9 @@ class EchoBridgeProvider : ContentProvider() {
                 .intersect(SUPPORTED_VOIP_PACKAGES)
         }
 
-        fun setEnabledVoipPackages(context: Context, packages: Set<String>) {
+        fun setEnabledVoipPackages(context: Context, packages: Set<String>): Boolean {
             val allowed = packages.intersect(SUPPORTED_VOIP_PACKAGES)
-            context.createDeviceProtectedStorageContext()
+            return context.createDeviceProtectedStorageContext()
                 .getSharedPreferences("voip_hooks", Context.MODE_PRIVATE)
                 .edit()
                 .putStringSet("packages", allowed)

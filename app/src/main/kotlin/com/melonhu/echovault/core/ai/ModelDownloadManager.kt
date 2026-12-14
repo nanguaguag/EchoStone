@@ -40,7 +40,7 @@ internal object ModelDownloadManager {
             ced, labels -> HF + "k2-fsa/sherpa-onnx-ced-tiny-audio-tagging-2024-04-19/resolve/" +
                 "efe3a5cfad74e56598d855d055006903adc00e38/" + if (asset == ced) "model.int8.onnx" else labels.name
             camp -> RELEASE + "speaker-recongition-models/" + camp.name
-            silero -> "https://raw.githubusercontent.com/snakers4/silero-vad/master/src/silero_vad/data/silero_vad.onnx"
+            silero -> "https://raw.githubusercontent.com/snakers4/silero-vad/57053ec6ef95ab4704d380e3ff5b98c2f093586c/src/silero_vad/data/silero_vad.onnx"
             in kws -> RELEASE + "kws-models/$KWS.tar.bz2"
             else -> error("Unknown model")
         }
@@ -63,6 +63,7 @@ internal object ModelDownloadManager {
         if (part.length() > target.size) check(part.delete())
         check(dir.usableSpace > target.size - part.length() + 16000000)
         if (part.length() != target.size) {
+            var completed = false
             for (hop in 0..5) {
                 active()
                 require(trusted(url))
@@ -78,11 +79,13 @@ internal object ModelDownloadManager {
                         continue
                     }
                     transfer(connection, part, target.size, active, progress)
+                    completed = true
                     break
                 } finally {
                     connection.disconnect()
                 }
             }
+            if (!completed) throw java.io.IOException("Too many redirects")
         }
         check(part.length() == target.size)
         if (target != archive) return ModelManager.commitPart(dir, asset, active)

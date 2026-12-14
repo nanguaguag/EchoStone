@@ -160,7 +160,7 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
         check(writable().update("evidence_proofs", ContentValues().apply {
             put("request", request)
             put("response", response)
-        }, "segment_uuid=?", arrayOf(uuid)) == 1)
+        }, "segment_uuid=? AND response IS NULL", arrayOf(uuid)) == 1)
     }
 
     data class ColdObject(val key: String, val size: Long, val digest: ByteArray, val header: ByteArray)

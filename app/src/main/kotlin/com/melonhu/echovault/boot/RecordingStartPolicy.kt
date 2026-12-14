@@ -35,6 +35,8 @@ internal object RecordingStartPolicy {
     @Volatile var sourceRevision = 0L
         private set
 
+    fun bumpSourceRevision() { sourceRevision++ }
+
     fun preferHotword(context: Context) = dePrefs(context).getBoolean(HOTWORD, false)
 
     fun allowHotword(context: Context) = preferHotword(context) && !isStealthModeInDePrefs(context) &&

@@ -451,8 +451,13 @@ private fun EchoHome(
             )
         }
 
-        if (state.status.startsWith("暂时")) {
+        if (state.status.isNotBlank() && ("暂时" in state.status || "失败" in state.status ||
+                "无法" in state.status || "未完成" in state.status || "不可用" in state.status)
+        ) {
             InlineStatusBanner(state.status, icon = Icons.Outlined.Info, tone = BadgeTone.Error)
+        }
+        diagnostics.ipcError?.let { err ->
+            InlineStatusBanner(err, icon = Icons.Outlined.Info, tone = BadgeTone.Error)
         }
 
         // Block 3: Clean breathing memory timeline (pull-to-refresh)
@@ -1273,22 +1278,8 @@ internal val modelCapabilityGroups: List<ModelCapabilityGroup> = listOf(
     )
 )
 
-private fun officialModelUrl(asset: ModelAsset): String = when {
-    asset == ModelManager.qwen ->
-        "https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/tree/7dabda4d13d513e3e842b20f0d435c732f172cbe"
-    asset == ModelManager.bge || asset == ModelManager.vocab ->
-        "https://huggingface.co/Xenova/bge-small-zh-v1.5/tree/75c43b069aac4d136ba6bc1122f995fedcfd2781"
-    asset in ModelManager.kws ->
-        "https://github.com/k2-fsa/sherpa-onnx/releases/tag/kws-models"
-    asset == ModelManager.ced || asset == ModelManager.labels ->
-        "https://github.com/k2-fsa/sherpa-onnx/releases/tag/audio-tagging-models"
-    asset == ModelManager.camp ->
-        "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/${asset.name}"
-    asset == ModelManager.silero ->
-        "https://raw.githubusercontent.com/snakers4/silero-vad/master/src/silero_vad/data/silero_vad.onnx"
-    else ->
-        "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/${asset.name}"
-}
+private fun officialModelUrl(asset: ModelAsset): String =
+    com.melonhu.echovault.core.ai.ModelDownloadManager.source(asset)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

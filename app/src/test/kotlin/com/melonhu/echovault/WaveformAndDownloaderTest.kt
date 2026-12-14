@@ -36,7 +36,9 @@ class WaveformAndDownloaderTest {
 
     @Test fun urls() {
         for (asset in ModelManager.assets) {
-            assertTrue(ModelDownloadManager.trusted(URL(ModelDownloadManager.source(asset))))
+            val src = ModelDownloadManager.source(asset)
+            assertTrue(ModelDownloadManager.trusted(URL(src)))
+            assertFalse("Model URL must be pinned, not /master/: $src", "/master/" in src)
         }
         for (cdn in listOf("us.gcp.cdn.hf.co", "eu.gcp.cdn.hf.co", "cas-server.xethub.hf.co")) {
             assertTrue(ModelDownloadManager.trusted(URL("https://$cdn/model.bin")))

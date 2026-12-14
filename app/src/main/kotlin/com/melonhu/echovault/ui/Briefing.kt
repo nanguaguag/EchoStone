@@ -49,6 +49,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.StrokeCap
@@ -207,6 +208,10 @@ internal fun Briefing(
         }
     }
 
+    val tlState by vm.state.collectAsStateWithLifecycle()
+    LaunchedEffect(tlState.status) {
+        if (tlState.status == "来源已不可用") message = tlState.status to BadgeTone.Warning
+    }
     LaunchedEffect(Unit) { reload() }
 
     // Secondary full screen: Acoustic Health & Communication Coaching Analytics
@@ -422,13 +427,20 @@ internal fun Briefing(
                                 Checkbox(
                                     checked = item.completed,
                                     onCheckedChange = { checked ->
+                                        val prev = actionItems
                                         actionItems = actionItems.map {
                                             if (it.id == item.id) it.copy(completed = checked) else it
                                         }
                                         scope.launch(Dispatchers.IO) {
-                                            runCatching {
+                                            val ok = runCatching {
                                                 SqlcipherSegmentStore(context, StorageTierManager.create(context)).use {
                                                     it.digests.setActionCompleted(item.id, checked)
+                                                }
+                                            }.getOrDefault(false)
+                                            if (!ok) {
+                                                withContext(Dispatchers.Main) {
+                                                    actionItems = prev
+                                                    message = "无法更新待办状态" to BadgeTone.Error
                                                 }
                                             }
                                         }

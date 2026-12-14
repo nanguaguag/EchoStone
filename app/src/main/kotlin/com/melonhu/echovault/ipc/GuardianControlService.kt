@@ -142,21 +142,57 @@ internal class GuardianControlService : Service() {
             return ok && wiped
         }
 
-        override fun setVoipHookPackages(packages: Array<String>) {
+        override fun setVoipHookPackages(packages: Array<String>): Boolean {
             val clean = packages.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
-            EchoBridgeProvider.setEnabledVoipPackages(applicationContext, clean)
+            val saved = EchoBridgeProvider.setEnabledVoipPackages(applicationContext, clean)
+            if (saved) {
+                com.melonhu.echovault.audio.VoipCaptureReceiver.stopPackagesNotIn(
+                    clean.intersect(EchoBridgeProvider.SUPPORTED_VOIP_PACKAGES)
+                )
+            }
+            return saved
         }
 
         override fun getVoipHookPackages(): Array<String> =
             EchoBridgeProvider.enabledVoipPackages(applicationContext).sorted().toTypedArray()
 
-        override fun setLiveKwsPhrase(phrase: String) {
+        override fun setLiveKwsPhrase(phrase: String): Boolean {
             val prefs = applicationContext.createDeviceProtectedStorageContext().getSharedPreferences("live_kws", 0)
-            prefs.edit().putString("phrase", phrase.trim()).commit()
+            val saved = prefs.edit().putString("phrase", phrase.trim()).commit()
+            if (saved) RecordingStartPolicy.bumpSourceRevision()
+            return saved
         }
+
+        private val classroomLock = Any()
+        private var classroomToken: IBinder? = null
+        private var classroomDeath: IBinder.DeathRecipient? = null
 
         override fun setClassroomMicActive(active: Boolean) {
             Runtime.arbitrator.updateSignals { it.copy(classroomMicActive = active) }
+        }
+
+        override fun acquireClassroomMic(owner: IBinder) {
+            synchronized(classroomLock) {
+                classroomToken?.let { prev ->
+                    classroomDeath?.let { d -> runCatching { prev.unlinkToDeath(d, 0) } }
+                }
+                val recipient = IBinder.DeathRecipient { releaseClassroomMic(owner) }
+                val linked = runCatching { owner.linkToDeath(recipient, 0) }.isSuccess
+                if (!linked) return
+                classroomToken = owner
+                classroomDeath = recipient
+                Runtime.arbitrator.updateSignals { it.copy(classroomMicActive = true) }
+            }
+        }
+
+        override fun releaseClassroomMic(owner: IBinder) {
+            synchronized(classroomLock) {
+                if (classroomToken !== owner) return
+                classroomDeath?.let { runCatching { owner.unlinkToDeath(it, 0) } }
+                classroomToken = null
+                classroomDeath = null
+                Runtime.arbitrator.updateSignals { it.copy(classroomMicActive = false) }
+            }
         }
     }
 

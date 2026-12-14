@@ -55,6 +55,7 @@ import com.melonhu.echovault.ui.components.StatusBadge
 import com.melonhu.echovault.ui.components.VaultDivider
 import com.melonhu.echovault.ui.theme.tabular
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -178,10 +179,23 @@ internal fun Classroom() {
                             check(LlmPolicy.foregroundEligible(context) && models.installed(ModelManager.qwen))
                             val engine = SenseVoiceAsrEngine(context, storage)
                             val answer = engine.bound { remote ->
-                                try {
-                                    remote.generateForeground(DigestFormat.classroomPrompt(body), 0L)
-                                } finally {
-                                    runCatching { remote.finishGenerate() }
+                                kotlinx.coroutines.coroutineScope {
+                                    val reqId = classroomReqSeq.incrementAndGet()
+                                    val gen = async(Dispatchers.IO) {
+                                        remote.generateForeground(DigestFormat.classroomPrompt(body), reqId)
+                                    }
+                                    try {
+                                        while (!gen.isCompleted) {
+                                            delay(300)
+                                            check(LlmPolicy.foregroundEligible(context))
+                                        }
+                                        gen.await()
+                                    } finally {
+                                        withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
+                                            if (!gen.isCompleted) runCatching { remote.cancelForeground(reqId) }
+                                            runCatching { remote.finishGenerate() }
+                                        }
+                                    }
                                 }
                             }
                             check(answer.isNotBlank())
@@ -312,10 +326,13 @@ internal fun Classroom() {
     }
 }
 
+private val classroomReqSeq = java.util.concurrent.atomic.AtomicLong(1_000_000L)
+
 private suspend fun capture(context: Context, emit: suspend (String) -> Unit) = withContext(Dispatchers.IO) {
     check(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
     val guardian = GuardianControlClient(context)
-    runCatching { guardian.call { it.setClassroomMicActive(true) } }
+    val lease = android.os.Binder()
+    runCatching { guardian.call { it.acquireClassroomMic(lease) } }
     try {
         delay(150) // Allow :guardian ambient capture to yield microphone cleanly.
         val engine = SenseVoiceAsrEngine(context, StorageTierManager.create(context))
@@ -355,10 +372,14 @@ private suspend fun capture(context: Context, emit: suspend (String) -> Unit) = 
                 }
             } finally {
                 reader.cancel()
-                runCatching { remote.finishCaptions() }
+                withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
+                    runCatching { remote.finishCaptions() }
+                }
             }
         }
     } finally {
-        runCatching { guardian.call { it.setClassroomMicActive(false) } }
+        withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
+            runCatching { guardian.call { it.releaseClassroomMic(lease) } }
+        }
     }
 }

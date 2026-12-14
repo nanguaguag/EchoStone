@@ -4,6 +4,22 @@
 
 ## Current Status
 
+### White-Box Audit Batch B1 (`AUDIT-B1` P1 App/UI `DONE`) · 2026-12-14
+
+Completed Batch B1 (`B1-1`–`B1-7`) from [AUDIT_V4_WHITEBOX.md](AUDIT_V4_WHITEBOX.md): fixed custom KWS encoding & live reload + IPC-first sync (`KwsTriggerDetector`, `AudioHealthTagger`, `EchoKeepAliveService`, `NativeCaptureSink`, `GuardianControlService`, `TimelineViewModel`), added `IBinder`-leased `acquireClassroomMic`/`releaseClassroomMic` + `NonCancellable` cleanup + nonzero `requestId` in `Classroom`, surfaced swallowed errors across `EchoHome`, `DebugConsoleScreen`, `VaultSettings` (`gate.message`), and `Briefing` (todo rollback), distinguished disconnected Wi-Fi from unreadable SSID in `SceneAutomationEngine` (fail-closed default preserved), fixed `EncryptedOpusPlayer` `getMinBufferSize`/`STATE_INITIALIZED`/unsigned head/`ensureActive`, added `org.telegram.messenger.web` + immediate revocation to `VoipHookPanel`/`VoipCaptureReceiver`, hardened RFC 3161 EKU/KeyUsage/Content-Type/no-overwrite in `EvidenceAnchorManager`/`SqlcipherSegmentStore`, pinned `silero_vad.onnx` to verified commit `57053ec6ef95ab4704d380e3ff5b98c2f093586c`, and switched `TimelineViewModel` downloads to per-payload job/pause tracking.
+
+```text
+1/1 Test #1: echovault_dsp_host_tests ......... Passed 0.08 sec (ECHOVAULT_HAS_OPUS=1)
+app [106, 0, 0, 0]
+xposed-module [15, 0, 0, 0]
+PASS Xposed runtime
+PASS arm64-v8a 18647470 bytes, 8 libraries, signature, identity, ZIP and Xposed
+PASS x86_64 19995030 bytes, 8 libraries, signature, identity, ZIP and Xposed
+PASS module 18347136 bytes
+```
+
+Next focus — Batch B2 (`AUDIT-B2`, Native/AI P1 fixes). *(Note: `x86_64` APK has ~4.9 KB headroom under 20 MB; monitor/reclaim unused resources alongside B2–C.)*
+
 ### White-Box Audit Batch A (`AUDIT-A` P0 `DONE`) · 2026-12-14
 
 Completed Batch A (`A-1`–`A-4`) from [AUDIT_V4_WHITEBOX.md](AUDIT_V4_WHITEBOX.md): aligned `RetentionCleanerScheduler.UNIQUE_WORK_NAME` (`"echovault-retention"`) and hardened `DuressWipeManager` / `GuardianControlService` (stop `:ai`, `EchoInCallService`, `VoipCaptureReceiver`, reset `SosCoordinator`/`SosShareProvider`, crypto-erase Keystore & keys/DB before bulk audio wipe, clear DE/CE sensitive files/prefs/SAF grants, report incomplete cleanup on locked `DE_STAGING`); hardened `SystemServerHook`/`SystemUiPrivacyHook` reflection boundaries (catch non-VM `Throwable`, `findClassIfExists`); cleared unpolled `completed_` FIFO & `RamFlashbackRing::packets_` on `shred_recent_and_reset()`, switched `recoverReplacement` to `RecentAudioShredder.wipe()`, caught `AEADBadTagException`, and cleared old transcripts/FTS/embeddings/health/coach rows on `commitPrivacy()` (synced `docs/ARCHITECTURE.md`); added 5s TTL `StopLockSuppressor` + fail-closed lock read in `AppLockGate`.

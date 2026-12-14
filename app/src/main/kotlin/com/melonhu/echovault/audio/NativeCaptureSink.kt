@@ -64,6 +64,8 @@ internal class NativeCaptureSink private constructor(
         val status = NativeAudioEngine.nativeFlushSegment(handle)
         if (status != 0) EchoRuntimeCoordinator.recordEvent("Capture", "Native flush failed ($status)")
         pollCompletions()
+        // Clear any silence-period KWS trigger so it cannot bleed into the next capture session.
+        kws?.reset()
         publishStats()
     }
 

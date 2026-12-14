@@ -94,7 +94,14 @@ internal class AudioHealthTagger(private val models: ModelManager, private val c
                 })
             }.getOrNull()
             try {
-                val stream = kws?.createStream("")
+                val kwSpec = if (kws == null) "" else {
+                    com.melonhu.echovault.audio.SherpaLiveKwsBackend.encodeCustomKeywords(
+                        phrase,
+                        models.verified(ModelManager.kwsTokens).readText(),
+                        models.verified(ModelManager.keywords).readText()
+                    ) ?: ""
+                }
+                val stream = kws?.createStream(kwSpec)
                 val samples = FloatArray(80000)
                 val counts = AcousticCounts()
                 var position = 0L
