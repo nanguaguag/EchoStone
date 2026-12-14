@@ -29,4 +29,11 @@ class AsyncHeartbeatTest {
         assertEquals(30L, nextRetryDelaySeconds(5, schedule))
         assertNull(nextRetryDelaySeconds(6, schedule))
     }
+
+    @Test
+    fun policyCacheClearsImmediatelyOnDeathOrRepeatedFailure() {
+        assertFalse(shouldClearPolicyCache(consecutiveFailures = 1, deadObject = false))
+        assertTrue(shouldClearPolicyCache(consecutiveFailures = 2, deadObject = false))
+        assertTrue(shouldClearPolicyCache(consecutiveFailures = 0, deadObject = true))
+    }
 }

@@ -2,6 +2,7 @@ package com.echovault.xposed
 
 import android.content.Context
 import android.content.pm.ApplicationInfo
+import android.os.IBinder
 import android.view.KeyEvent
 import com.melonhu.echovault.xposed.BuildConfig
 import de.robv.android.xposed.XC_MethodHook
@@ -10,6 +11,7 @@ import de.robv.android.xposed.XposedHelpers
 import de.robv.android.xposed.callbacks.XC_LoadPackage.LoadPackageParam
 import java.lang.reflect.Field
 import java.lang.reflect.Method
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -44,9 +46,20 @@ internal object SystemServerHook {
     @Volatile private var prDirectCurAdjField: Field? = null
     @Volatile private var prDirectCurRawAdjField: Field? = null
     @Volatile private var prDirectCachedField: Field? = null
+    @Volatile private var stateClassCached: Class<*>? = null
     @Volatile private var stateCurAdjField: Field? = null
     @Volatile private var stateCurRawAdjField: Field? = null
     @Volatile private var stateCachedField: Field? = null
+
+    private class IdentityFields(
+        val processName: Field?,
+        val altProcessName: Field?,
+        val info: Field?,
+        val packageName: Field?,
+        val altPackageName: Field?
+    )
+
+    private val identityFieldCache = ConcurrentHashMap<Class<*>, IdentityFields>()
 
     fun init(lpparam: LoadPackageParam) {
         if (lpparam.processName != "android" || !initialized.compareAndSet(false, true)) return
@@ -177,9 +190,30 @@ internal object SystemServerHook {
             XposedBridge.hookAllMethods(ams, "killBackgroundProcesses", object : XC_MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) = guardCallback {
                     val pkg = param.args.firstOrNull() as? String ?: return@guardCallback
-                    if (pkg == TARGET_PACKAGE && IpcBridgeClient.isAntiKillProtectedCached()) {
+                    val decision = AntiKillPolicy.decideProcessKill(
+                        targetPackage = TARGET_PACKAGE,
+                        packageName = pkg,
+                        processName = null,
+                        reason = "background",
+                        isPackageWideForceStop = true,
+                        antiKillProtected = IpcBridgeClient.isAntiKillProtectedCached()
+                    )
+                    if (decision == KillDecision.BLOCK_PACKAGE_FORCE_STOP) {
                         IpcBridgeClient.refreshSystemPolicyAsync()
                         skipWithSafeReturn(param)
+                    }
+                }
+            })
+            XposedBridge.hookAllMethods(ams, "appDiedLocked", object : XC_MethodHook() {
+                override fun afterHookedMethod(param: MethodHookParam) = guardCallback {
+                    val app = param.args.firstOrNull() ?: return@guardCallback
+                    val (_, procName) = extractTargetIdentity(arrayOf(app))
+                    if (AntiKillPolicy.isGuardianProcess(procName, TARGET_PACKAGE)) {
+                        ensureProcessRecordFields(app.javaClass)
+                        val dyingPid = prPidField?.getInt(app) ?: (param.args.getOrNull(1) as? Int ?: -1)
+                        if (dyingPid <= 0 || dyingPid == guardianPid) {
+                            guardianPid = -1
+                        }
                     }
                 }
             })
@@ -276,8 +310,9 @@ internal object SystemServerHook {
         if (!AntiKillPolicy.isTargetPackageProcess(pkgName, procName, TARGET_PACKAGE)) return
 
         val reason = extractReason(param.args)
-        // MIUI ProcessKiller/ProcessManagerService calls always originate from background/recents cleaners.
-        val effectiveReason = reason ?: "SwipeUpClean"
+        // Package-wide forceStop without an explicit reason may come from Settings App Info; never block it.
+        // Single-process ProcessKiller calls without reason come from Recents/background cleaners.
+        val effectiveReason = if (isPackageWideForceStop) reason else (reason ?: "SwipeUpClean")
         val decision = AntiKillPolicy.decideProcessKill(
             targetPackage = TARGET_PACKAGE,
             packageName = pkgName,
@@ -302,7 +337,7 @@ internal object SystemServerHook {
         if (maps is MutableMap<*, *>) {
             for (value in maps.values) {
                 if (value is MutableCollection<*>) {
-                    value.remove(TARGET_PACKAGE)
+                    runCatching { value.remove(TARGET_PACKAGE) }
                 }
             }
         }
@@ -359,7 +394,7 @@ internal object SystemServerHook {
         if (!AntiKillPolicy.isGuardianProcess(processName, TARGET_PACKAGE)) return
 
         val pid = prPidField?.getInt(app) ?: -1
-        if (pid > 0) guardianPid = pid
+        guardianPid = if (pid > 0) pid else -1
         val uid = prUidField?.getInt(app) ?: -1
         if (uid > 0) guardianUid = uid
 
@@ -409,14 +444,30 @@ internal object SystemServerHook {
     }
 
     private fun ensureStateFields(stateCls: Class<*>) {
-        if (stateCurAdjField != null) return
+        if (stateClassCached === stateCls) return
         stateCurAdjField = findAccessibleField(stateCls, "mCurAdj")
         stateCurRawAdjField = findAccessibleField(stateCls, "mCurRawAdj")
         stateCachedField = findAccessibleField(stateCls, "mCached")
+        stateClassCached = stateCls
     }
 
     private fun findAccessibleField(cls: Class<*>, name: String): Field? =
         XposedHelpers.findFieldIfExists(cls, name)?.apply { isAccessible = true }
+
+    private fun shouldInspectForIdentity(arg: Any): Boolean =
+        arg !is Number && arg !is Boolean && arg !is Char && arg !is IBinder &&
+            arg !is Collection<*> && arg !is Map<*, *> && !arg.javaClass.isArray && !arg.javaClass.isPrimitive
+
+    private fun identityFieldsFor(cls: Class<*>): IdentityFields =
+        identityFieldCache.computeIfAbsent(cls) { c ->
+            IdentityFields(
+                processName = findAccessibleField(c, "processName"),
+                altProcessName = findAccessibleField(c, "mProcessName"),
+                info = findAccessibleField(c, "info"),
+                packageName = findAccessibleField(c, "packageName"),
+                altPackageName = findAccessibleField(c, "mPackageName")
+            )
+        }
 
     private fun extractTargetIdentity(args: Array<Any?>): Pair<String?, String?> {
         var pkg: String? = null
@@ -428,33 +479,45 @@ internal object SystemServerHook {
                 else if (arg.startsWith("$TARGET_PACKAGE:") && proc == null) proc = arg
                 continue
             }
-            val cls = arg.javaClass
-            val pName = findAccessibleField(cls, "processName")?.get(arg) as? String
-                ?: findAccessibleField(cls, "mProcessName")?.get(arg) as? String
+            if (!shouldInspectForIdentity(arg)) continue
+            val fields = identityFieldsFor(arg.javaClass)
+            val pName = fields.processName?.get(arg) as? String
+                ?: fields.altProcessName?.get(arg) as? String
             if (pName != null && proc == null) proc = pName
-            val info = findAccessibleField(cls, "info")?.get(arg) as? ApplicationInfo
+            val info = fields.info?.get(arg) as? ApplicationInfo
             if (info?.packageName != null && pkg == null) pkg = info.packageName
-            val rawPkg = findAccessibleField(cls, "packageName")?.get(arg) as? String
-                ?: findAccessibleField(cls, "mPackageName")?.get(arg) as? String
+            val rawPkg = fields.packageName?.get(arg) as? String
+                ?: fields.altPackageName?.get(arg) as? String
             if (rawPkg != null && pkg == null) pkg = rawPkg
         }
         return pkg to proc
     }
 
     private fun extractReason(args: Array<Any?>): String? {
+        var fallback: String? = null
         for (i in args.indices) {
             val s = args[i] as? String ?: continue
-            if (s != TARGET_PACKAGE && !s.startsWith("$TARGET_PACKAGE:")) return s
+            if (s == TARGET_PACKAGE || s.startsWith("$TARGET_PACKAGE:")) continue
+            if (AntiKillPolicy.isExplicitUserForceStopOrUninstall(s) ||
+                AntiKillPolicy.isBackgroundCleanReason(s)
+            ) return s
+            if (fallback == null && !looksLikeBarePackageName(s)) fallback = s
         }
-        return null
+        return fallback
+    }
+
+    private fun looksLikeBarePackageName(value: String): Boolean {
+        if (value.isEmpty() || value.contains(' ') || !value.contains('.')) return false
+        return value.all { it.isLetterOrDigit() || it == '.' || it == '_' }
     }
 
     private fun skipWithSafeReturn(param: XC_MethodHook.MethodHookParam) {
         val returnType = (param.method as? Method)?.returnType
-        param.result = when (returnType) {
-            Boolean::class.javaPrimitiveType, Boolean::class.javaObjectType -> false
-            Int::class.javaPrimitiveType, Int::class.javaObjectType -> 0
-            Long::class.javaPrimitiveType, Long::class.javaObjectType -> 0L
+        param.result = when {
+            returnType == Boolean::class.javaPrimitiveType || returnType == Boolean::class.javaObjectType -> false
+            returnType == Int::class.javaPrimitiveType || returnType == Int::class.javaObjectType -> 0
+            returnType == Long::class.javaPrimitiveType || returnType == Long::class.javaObjectType -> 0L
+            returnType != null && List::class.java.isAssignableFrom(returnType) -> emptyList<Any>()
             else -> null
         }
     }

@@ -50,6 +50,8 @@ internal class NativeCaptureSink private constructor(
         return result == 0
     }
 
+    fun handlePendingShred(): Boolean = handleShred()
+
     private fun handleShred(): Boolean {
         val response = controls.request.getAndSet(null) ?: return false
         controls.consumeFreeze()

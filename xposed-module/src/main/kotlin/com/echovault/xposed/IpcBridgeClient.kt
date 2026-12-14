@@ -2,6 +2,7 @@ package com.echovault.xposed
 
 import android.content.Context
 import android.net.Uri
+import android.os.DeadObjectException
 import android.os.PowerManager
 import android.os.SystemClock
 import com.echovault.ipc.ISystemBridge
@@ -10,6 +11,7 @@ import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.LockSupport
 
 /**
@@ -25,6 +27,7 @@ internal object IpcBridgeClient {
     private const val EXTRA_GUARDIAN_ACTIVE = "guardian_active"
     private const val REFRESH_MIN_INTERVAL_MS = 1500L
     private const val POLL_INTERVAL_SECONDS = 5L
+    private const val FAILURE_CLEAR_THRESHOLD = 2
     private val retryDelaysSeconds = longArrayOf(1L, 2L, 4L, 8L, 15L, 30L)
 
     private val worker = Executors.newSingleThreadScheduledExecutor { task ->
@@ -33,8 +36,11 @@ internal object IpcBridgeClient {
 
     private val pendingSos = AtomicBoolean()
     private val pendingFreeze = AtomicBoolean()
+    private val shortcutsStarted = AtomicBoolean()
     private val systemPollingStarted = AtomicBoolean()
     private val systemUiPollingStarted = AtomicBoolean()
+    private val systemFailures = AtomicInteger()
+    private val systemUiFailures = AtomicInteger()
 
     @Volatile private var systemContext: Context? = null
     @Volatile private var systemUiContext: Context? = null
@@ -50,20 +56,37 @@ internal object IpcBridgeClient {
             val sos = pendingSos.getAndSet(false)
             val freeze = pendingFreeze.getAndSet(false)
             if (!sos && !freeze) continue
-            try {
-                val bridge = getOrAcquireBridge() ?: continue
-                if (sos && bridge.isSosShortcutEnabled) bridge.onSilentSosTriggered(System.currentTimeMillis(), 5)
-                if (freeze && bridge.isGuardianActive) bridge.onRamFlashbackTriggered(System.currentTimeMillis())
-            } catch (_: LinkageError) {
-                continue
-            } catch (_: Exception) {
-                cachedBridge = null
-                // Optional shortcut. The user can still export from the foreground UI.
-            }
+            dispatchShortcutWithRetry(sos, freeze)
         }
     }, "EchoVault-Shortcut").apply { isDaemon = true }
 
-    fun startShortcuts() = dispatcher.start()
+    private fun dispatchShortcutWithRetry(sos: Boolean, freeze: Boolean) {
+        var retried = false
+        while (true) {
+            try {
+                val bridge = getOrAcquireBridge() ?: return
+                if (sos && bridge.isSosShortcutEnabled) bridge.onSilentSosTriggered(System.currentTimeMillis(), 5)
+                if (freeze && bridge.isGuardianActive) bridge.onRamFlashbackTriggered(System.currentTimeMillis())
+                return
+            } catch (_: DeadObjectException) {
+                cachedBridge = null
+                clearSystemPolicyCache()
+                if (retried) return
+                retried = true
+            } catch (error: Throwable) {
+                if (error is VirtualMachineError) throw error
+                cachedBridge = null
+                // Optional shortcut. The user can still export from the foreground UI.
+                return
+            }
+        }
+    }
+
+    fun startShortcuts() {
+        if (shortcutsStarted.compareAndSet(false, true)) {
+            dispatcher.start()
+        }
+    }
 
     fun isAntiKillProtectedCached(): Boolean = cachedAntiKillProtected
 
@@ -82,24 +105,48 @@ internal object IpcBridgeClient {
     }
 
     fun sendHeartbeatAsync(apiVersion: Int, context: () -> Context?) {
-        sendHeartbeatAsync(worker) { sendHeartbeat(apiVersion, context, attempt = 0) }
+        sendHeartbeatAsync(worker) {
+            try {
+                systemContext = context()
+                startSystemPolicyPolling()
+                sendHeartbeat(apiVersion, context, attempt = 0)
+            } catch (error: Throwable) {
+                if (error is VirtualMachineError) throw error
+            }
+        }
     }
 
     fun refreshSystemPolicyAsync() {
         val now = SystemClock.uptimeMillis()
-        if (now - lastRefreshUptimeMs < REFRESH_MIN_INTERVAL_MS) return
+        if (lastRefreshUptimeMs != 0L && now - lastRefreshUptimeMs < REFRESH_MIN_INTERVAL_MS) return
         lastRefreshUptimeMs = now
-        worker.execute { refreshSystemPolicy() }
+        worker.execute {
+            try {
+                refreshSystemPolicy()
+            } catch (error: Throwable) {
+                if (error is VirtualMachineError) throw error
+            }
+        }
     }
 
     fun attachSystemUiContext(context: Context) {
         systemUiContext = context.applicationContext ?: context
         if (systemUiPollingStarted.compareAndSet(false, true)) {
-            worker.execute { querySystemUiStealth(attempt = 0) }
+            worker.execute {
+                try {
+                    querySystemUiStealth(attempt = 0)
+                } catch (error: Throwable) {
+                    if (error is VirtualMachineError) throw error
+                }
+            }
             worker.scheduleWithFixedDelay(
                 {
-                    if (isInteractive(systemUiContext)) {
-                        querySystemUiStealthOnce()
+                    try {
+                        if (isInteractive(systemUiContext)) {
+                            querySystemUiStealthOnce()
+                        }
+                    } catch (error: Throwable) {
+                        if (error is VirtualMachineError) throw error
                     }
                 },
                 POLL_INTERVAL_SECONDS,
@@ -111,9 +158,15 @@ internal object IpcBridgeClient {
 
     fun refreshSystemUiStealthAsync() {
         val now = SystemClock.uptimeMillis()
-        if (now - lastRefreshUptimeMs < REFRESH_MIN_INTERVAL_MS) return
+        if (lastRefreshUptimeMs != 0L && now - lastRefreshUptimeMs < REFRESH_MIN_INTERVAL_MS) return
         lastRefreshUptimeMs = now
-        worker.execute { querySystemUiStealthOnce() }
+        worker.execute {
+            try {
+                querySystemUiStealthOnce()
+            } catch (error: Throwable) {
+                if (error is VirtualMachineError) throw error
+            }
+        }
     }
 
     private fun sendHeartbeat(apiVersion: Int, context: () -> Context?, attempt: Int) {
@@ -125,25 +178,34 @@ internal object IpcBridgeClient {
                 val bootEpoch = System.currentTimeMillis() - SystemClock.elapsedRealtime()
                 bridge.onHookHeartbeat(apiVersion, bootEpoch)
                 updateSystemPolicyFromBridge(bridge)
-                startSystemPolicyPolling()
                 return
             }
-        } catch (_: LinkageError) {
-            return
-        } catch (_: Exception) {
+        } catch (error: Throwable) {
+            if (error is VirtualMachineError) throw error
             cachedBridge = null
+            if (error is LinkageError) return
             // The provider can be unavailable while Android is still starting services.
         }
         val delaySeconds = nextRetryDelaySeconds(attempt, retryDelaysSeconds) ?: return
-        worker.schedule({ sendHeartbeat(apiVersion, context, attempt + 1) }, delaySeconds, TimeUnit.SECONDS)
+        worker.schedule({
+            try {
+                sendHeartbeat(apiVersion, context, attempt + 1)
+            } catch (error: Throwable) {
+                if (error is VirtualMachineError) throw error
+            }
+        }, delaySeconds, TimeUnit.SECONDS)
     }
 
     private fun startSystemPolicyPolling() {
         if (!systemPollingStarted.compareAndSet(false, true)) return
         worker.scheduleWithFixedDelay(
             {
-                if (isInteractive(systemContext)) {
-                    refreshSystemPolicy()
+                try {
+                    if (isInteractive(systemContext)) {
+                        refreshSystemPolicy()
+                    }
+                } catch (error: Throwable) {
+                    if (error is VirtualMachineError) throw error
                 }
             },
             POLL_INTERVAL_SECONDS,
@@ -154,38 +216,79 @@ internal object IpcBridgeClient {
 
     private fun refreshSystemPolicy() {
         try {
-            val bridge = getOrAcquireBridge() ?: return
+            val bridge = getOrAcquireBridge()
+            if (bridge == null) {
+                recordSystemFailure(immediateClear = false)
+                return
+            }
             updateSystemPolicyFromBridge(bridge)
-        } catch (_: LinkageError) {
-            // Incompatible runtime; keep cached state untouched.
-        } catch (_: Exception) {
+        } catch (_: DeadObjectException) {
             cachedBridge = null
+            recordSystemFailure(immediateClear = true)
+        } catch (error: Throwable) {
+            if (error is VirtualMachineError) throw error
+            cachedBridge = null
+            recordSystemFailure(immediateClear = false)
         }
     }
 
     private fun updateSystemPolicyFromBridge(bridge: ISystemBridge) {
+        systemFailures.set(0)
         cachedAntiKillProtected = bridge.isAntiKillProtected
         cachedStealthMode = bridge.isStealthModeEnabled
         cachedGuardianActive = bridge.isGuardianActive
     }
 
+    private fun recordSystemFailure(immediateClear: Boolean) {
+        if (immediateClear || systemFailures.incrementAndGet() >= FAILURE_CLEAR_THRESHOLD) {
+            clearSystemPolicyCache()
+        }
+    }
+
+    private fun clearSystemPolicyCache() {
+        cachedAntiKillProtected = false
+        cachedStealthMode = false
+        cachedGuardianActive = false
+    }
+
     private fun querySystemUiStealth(attempt: Int) {
         if (querySystemUiStealthOnce()) return
         val delaySeconds = nextRetryDelaySeconds(attempt, retryDelaysSeconds) ?: return
-        worker.schedule({ querySystemUiStealth(attempt + 1) }, delaySeconds, TimeUnit.SECONDS)
+        worker.schedule({
+            try {
+                querySystemUiStealth(attempt + 1)
+            } catch (error: Throwable) {
+                if (error is VirtualMachineError) throw error
+            }
+        }, delaySeconds, TimeUnit.SECONDS)
     }
 
     private fun querySystemUiStealthOnce(): Boolean {
         val ctx = systemUiContext ?: return false
         return try {
             val uri = Uri.parse("content://$AUTHORITY")
-            val reply = ctx.contentResolver.call(uri, METHOD_QUERY_STEALTH_STATE, null, null) ?: return false
+            val reply = ctx.contentResolver.call(uri, METHOD_QUERY_STEALTH_STATE, null, null)
+            if (reply == null) {
+                if (systemUiFailures.incrementAndGet() >= FAILURE_CLEAR_THRESHOLD) {
+                    cachedStealthMode = false
+                    cachedGuardianActive = false
+                }
+                return false
+            }
+            systemUiFailures.set(0)
             cachedStealthMode = reply.getBoolean(EXTRA_STEALTH_ENABLED, false)
             cachedGuardianActive = reply.getBoolean(EXTRA_GUARDIAN_ACTIVE, false)
             true
-        } catch (_: LinkageError) {
+        } catch (_: DeadObjectException) {
+            cachedStealthMode = false
+            cachedGuardianActive = false
             false
-        } catch (_: Exception) {
+        } catch (error: Throwable) {
+            if (error is VirtualMachineError) throw error
+            if (systemUiFailures.incrementAndGet() >= FAILURE_CLEAR_THRESHOLD) {
+                cachedStealthMode = false
+                cachedGuardianActive = false
+            }
             false
         }
     }
@@ -204,6 +307,7 @@ internal object IpcBridgeClient {
         if (existing != null && runCatching { existing.asBinder().isBinderAlive }.getOrDefault(false)) {
             return existing
         }
+        if (existing != null) clearSystemPolicyCache()
         val fresh = systemContext?.let(::acquireBridge)
         cachedBridge = fresh
         return fresh
@@ -222,3 +326,6 @@ internal fun nextRetryDelaySeconds(attempt: Int, schedule: LongArray): Long? =
 internal fun sendHeartbeatAsync(executor: Executor, send: () -> Unit) {
     executor.execute(send)
 }
+
+internal fun shouldClearPolicyCache(consecutiveFailures: Int, deadObject: Boolean, threshold: Int = 2): Boolean =
+    deadObject || consecutiveFailures >= threshold

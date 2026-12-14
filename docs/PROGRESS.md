@@ -4,6 +4,22 @@
 
 ## Current Status
 
+### White-Box Audit Batch B3 (`AUDIT-B3` P1 Xposed/VoIP `DONE`) · 2026-12-14
+
+Completed Batch B3 (`B3-1`–`B3-3`) from [AUDIT_V4_WHITEBOX.md](AUDIT_V4_WHITEBOX.md): isolated `VoipCaptureReceiver` pipe lifetimes with `PipeSession`, failed closed when `linkToDeath` throws, added `PcmFrameAligner` carry preservation across partial reads, switched pipe reads to `Os.poll(50ms)` + `NativeCaptureSink.handlePendingShred()` to eliminate quiet-pipe shred timeouts and cross-thread FD closes; filtered `VoipAudioHook` to main/`:voip`/`:call`/`:video` processes, separated uplink/downlink `NonBlockingPcmRing` instances with `resampleAndMixToMono16k` on the worker, eliminated per-callback heap allocations (`offerShorts`/`offerByteBuffer`), snapshotted `ByteBuffer.position()` in `beforeHookedMethod`, tracked `WeakHashMap` active track/record sets, enforced frame-aligned drops and bounds checks, switched timers to `elapsedRealtime`, and rolled back/backed off failed `acquireAudioPipe`; hardened `IpcBridgeClient` (`DeadObjectException` single retry, unconditional policy polling, cache clearing on death/repeated failure, `startShortcuts` guard), `SystemServerHook`/`SystemUiPrivacyHook` (cached reflection, lazy filtered lists, main SystemUI process guard, `extractReason` precision, `appDiedLocked` PID-checked `guardianPid` reset, immutable collection guard, `emptyList()` return), and `AntiKillPolicy` (missing stop markers and non-guardian PID freeze allow).
+
+```text
+1/1 Test #1: echovault_dsp_host_tests ......... Passed 0.08 sec (ECHOVAULT_HAS_OPUS=1)
+app [107, 0, 0, 0]
+xposed-module [18, 0, 0, 0]
+PASS Xposed runtime
+PASS arm64-v8a 18622222 bytes, 8 libraries, signature, identity, ZIP and Xposed
+PASS x86_64 19969782 bytes, 8 libraries, signature, identity, ZIP and Xposed
+PASS module 18339712 bytes
+```
+
+Next focus — Batch C (`AUDIT-C`, P2/P3 polish, consistency, and dead-code cleanup).
+
 ### White-Box Audit Batch B2 (`AUDIT-B2` P1 Native/AI `DONE`) · 2026-12-14
 
 Completed Batch B2 (`B2-1`–`B2-3`) from [AUDIT_V4_WHITEBOX.md](AUDIT_V4_WHITEBOX.md): added `failed_` guard and volatile memory zeroing in `OggOpusMuxer`, moved `SoftAgc` after gating (mono ambient only), decoupled `EnergyGate` hangover from Silero rejection and reset stateful VAD on non-candidate silence gaps, capped `"sos"` flashback duration, clamped `jni_bridge.cpp` privacy `pre_skip_48k` & frame bounds, hardened `llm.cpp` (`std::optional` failure signaling, `size+mtime` cache check, `<|im_start|>`/`<|im_end|>` special-token isolation, `int64_t` overflow check, `>1536` rejection, dynamic `piece`, UTF-8-safe truncation), added zero-norm/finite/`[0,2]` guards in `vec_distance.c`, switched `search.cpp` to retryable `dlopen` with `get_api()`/`inputs[i]`/`ExceptionCheck()`/rank/`token_type_ids` checks, decoupled `NightlyAiBatchWorker` stages with `blockedAsrIds`, isolated `models.verified()` errors, rethrew `CancellationException`, and preserved `Result.retry()` on interruption/failure, guarded `AiInferenceService.abortInference()` for active foreground calls & synchronized async `onTrimMemory()` release + `LinkageError` catch in `transcribe()`, and excluded unused `kotlin.kotlin_builtins` + androidx `LICENSE.txt` (~26.8 KB saved).

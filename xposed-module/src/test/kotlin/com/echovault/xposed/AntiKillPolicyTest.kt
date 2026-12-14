@@ -81,6 +81,11 @@ class AntiKillPolicyTest {
             "uninstall pkg",
             "pkg removed",
             "clear application user data",
+            "clearApplicationUserData",
+            "forceStop",
+            "force_stop",
+            "pkg_removed",
+            "removePackage",
             "upgrade package",
             "user request",
             "from pid 4123" // Direct Settings App Info forceStopPackage without cleaner reason
@@ -143,6 +148,7 @@ class AntiKillPolicyTest {
         assertTrue(AntiKillPolicy.shouldBlockFreeze(pkg, pkg, guardianProc, 2222, 2222, true))
         assertTrue(AntiKillPolicy.shouldBlockFreeze(pkg, null, null, 2222, 2222, true))
         assertTrue(AntiKillPolicy.shouldBlockFreeze(pkg, pkg, null, -1, 2222, true))
+        assertFalse(AntiKillPolicy.shouldBlockFreeze(pkg, pkg, null, 1111, 2222, true))
         assertFalse(AntiKillPolicy.shouldBlockFreeze(pkg, pkg, pkg, 1111, 2222, true))
         assertFalse(AntiKillPolicy.shouldBlockFreeze(pkg, pkg, guardianProc, 2222, 2222, false))
         assertFalse(AntiKillPolicy.shouldBlockFreeze(pkg, otherPkg, otherPkg, 3333, 2222, true))

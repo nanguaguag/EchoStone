@@ -3,6 +3,10 @@ package com.melonhu.echovault.audio
 import android.content.Context
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
+import android.system.StructPollfd
 import android.util.Log
 import com.melonhu.echovault.audio.nativeengine.NativeAudioEngine
 import com.melonhu.echovault.storage.SegmentIndex
@@ -13,12 +17,38 @@ import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
+ * Preserves PCM frame alignment across arbitrary pipe read chunk boundaries.
+ */
+internal class PcmFrameAligner(private val frameAlignBytes: Int) {
+    private val carry = ByteArray(frameAlignBytes.coerceAtLeast(1))
+    private var carryLen = 0
+
+    fun align(input: ByteArray, readBytes: Int, output: ByteArray): Int {
+        if (readBytes <= 0 || frameAlignBytes <= 0) return 0
+        val total = carryLen + readBytes
+        require(output.size >= total) { "Output buffer too small: ${output.size} < $total" }
+        if (carryLen > 0) System.arraycopy(carry, 0, output, 0, carryLen)
+        System.arraycopy(input, 0, output, carryLen, readBytes)
+        val aligned = total - (total % frameAlignBytes)
+        carryLen = total - aligned
+        if (carryLen > 0) System.arraycopy(output, aligned, carry, 0, carryLen)
+        return aligned
+    }
+
+    fun clear() {
+        carry.fill(0)
+        carryLen = 0
+    }
+}
+
+/**
  * Receives brokered VoIP PCM streams inside :guardian, preempts ambient mic capture
  * via VOIP_BYPASS (priority #2), and routes frames into NativeCaptureSink ("voip").
  */
 internal object VoipCaptureReceiver {
     private const val TAG = "VoipCaptureReceiver"
     private const val CHUNK_BYTES = 16000 // 500 ms @ 16kHz mono PCM16
+    private const val POLL_TIMEOUT_MS = 50
 
     private val lock = Any()
     private var activeSession: Session? = null
@@ -26,14 +56,26 @@ internal object VoipCaptureReceiver {
     val isVoipActive: Boolean
         get() = synchronized(lock) { activeSession != null }
 
+    private class PipeSession(
+        val stopFlag: AtomicBoolean = AtomicBoolean(),
+        @Volatile var worker: Thread? = null
+    )
+
     private class Session(
         val pkg: String,
         val token: IBinder,
         val stopFlag: AtomicBoolean = AtomicBoolean(),
-        var readPipe: ParcelFileDescriptor? = null,
-        var worker: Thread? = null,
+        var pipe: PipeSession? = null,
         var deathRecipient: IBinder.DeathRecipient? = null
     )
+
+    private fun attachDeathRecipient(token: IBinder, death: IBinder.DeathRecipient): Boolean =
+        try {
+            token.linkToDeath(death, 0)
+            true
+        } catch (_: Exception) {
+            false
+        }
 
     fun onCallStateChanged(
         context: Context,
@@ -55,8 +97,11 @@ internal object VoipCaptureReceiver {
             if (activeSession == null) {
                 val created = Session(pkg, sessionToken)
                 val death = IBinder.DeathRecipient { stopSession(pkg, sessionToken) }
+                if (!attachDeathRecipient(sessionToken, death)) {
+                    Log.w(TAG, "Rejected VoIP session with dead token ($pkg)")
+                    return
+                }
                 created.deathRecipient = death
-                runCatching { sessionToken.linkToDeath(death, 0) }
                 activeSession = created
                 EchoRuntimeCoordinator.arbitrator.updateSignals { it.copy(voipCallActive = true) }
                 EchoRuntimeCoordinator.recordEvent("VoIP", "VoIP bypass active ($pkg ${sampleRateHz}Hz/${channels}ch)")
@@ -78,78 +123,109 @@ internal object VoipCaptureReceiver {
         val readEnd = pipe[0]
         val writeEnd = pipe[1]
 
+        val replacedPipe: PipeSession?
+        val rejected: Boolean
         synchronized(lock) {
             val current = activeSession
             if (current != null && current.token !== sessionToken) {
                 stopLocked(current)
             }
-            val session = activeSession ?: Session(pkg, sessionToken).also { created ->
+            var session = activeSession
+            if (session == null) {
+                val created = Session(pkg, sessionToken)
                 val death = IBinder.DeathRecipient { stopSession(pkg, sessionToken) }
-                created.deathRecipient = death
-                runCatching { sessionToken.linkToDeath(death, 0) }
-                activeSession = created
-                EchoRuntimeCoordinator.arbitrator.updateSignals { it.copy(voipCallActive = true) }
+                if (!attachDeathRecipient(sessionToken, death)) {
+                    Log.w(TAG, "Rejected VoIP pipe acquisition with dead token ($pkg)")
+                    replacedPipe = null
+                    rejected = true
+                } else {
+                    created.deathRecipient = death
+                    activeSession = created
+                    EchoRuntimeCoordinator.arbitrator.updateSignals { it.copy(voipCallActive = true) }
+                    session = created
+                    replacedPipe = null
+                    rejected = false
+                }
+            } else {
+                replacedPipe = session.pipe?.also { it.stopFlag.set(true) }
+                rejected = false
             }
-            runCatching { session.readPipe?.close() }
-            session.readPipe = readEnd
-            val worker = Thread({
-                drainVoipPipe(app, session, readEnd, safeRate, safeChannels)
-            }, "EchoVault-VoipWorker").apply { isDaemon = true }
-            session.worker = worker
-            worker.start()
+            if (!rejected && session != null) {
+                val nextPipe = PipeSession()
+                session.pipe = nextPipe
+                val worker = Thread({
+                    drainVoipPipe(app, session, nextPipe, readEnd, safeRate, safeChannels)
+                }, "EchoVault-VoipWorker").apply { isDaemon = true }
+                nextPipe.worker = worker
+                worker.start()
+            }
         }
+        if (rejected) {
+            runCatching { readEnd.close() }
+            runCatching { writeEnd.close() }
+            return null
+        }
+        // Let the previous pipe worker close its own readEnd cleanly on exit without cross-thread FD close race.
+        replacedPipe?.worker?.join(500)
         return writeEnd
     }
 
     fun stopSession(pkg: String, sessionToken: IBinder) {
-        val toStop = synchronized(lock) {
+        val worker = synchronized(lock) {
             val current = activeSession ?: return
             if (current.pkg != pkg || current.token !== sessionToken) return
             stopLocked(current)
         }
-        toStop.worker?.join(1500)
+        worker?.join(1500)
     }
 
     fun stopForDuress() {
-        val toStop = synchronized(lock) {
+        val worker = synchronized(lock) {
             val current = activeSession ?: return
             stopLocked(current)
         }
-        toStop.worker?.join(1500)
+        worker?.join(1500)
     }
 
     fun stopPackagesNotIn(allowed: Set<String>) {
-        val toStop = synchronized(lock) {
+        val worker = synchronized(lock) {
             val current = activeSession ?: return
             if (current.pkg in allowed) return
             stopLocked(current)
         }
-        toStop.worker?.join(1500)
+        worker?.join(1500)
     }
 
-    private fun stopLocked(session: Session): Session {
+    private fun stopLocked(session: Session): Thread? {
         session.stopFlag.set(true)
+        val pipeWorker = session.pipe?.let {
+            it.stopFlag.set(true)
+            it.worker
+        }
+        session.pipe = null
         session.deathRecipient?.let { runCatching { session.token.unlinkToDeath(it, 0) } }
-        runCatching { session.readPipe?.close() }
         if (activeSession === session) {
             activeSession = null
             EchoRuntimeCoordinator.arbitrator.updateSignals { it.copy(voipCallActive = false) }
             EchoRuntimeCoordinator.recordEvent("VoIP", "VoIP bypass released (${session.pkg})")
         }
-        return session
+        return pipeWorker
     }
 
     private fun drainVoipPipe(
         context: Context,
         session: Session,
+        pipeSession: PipeSession,
         readEnd: ParcelFileDescriptor,
         sampleRateHz: Int,
         channels: Int
     ) {
         val storage = StorageTierManager.create(context)
         val frameAlign = 2 * channels
-        val direct = ByteBuffer.allocateDirect(CHUNK_BYTES).order(ByteOrder.LITTLE_ENDIAN)
+        val aligner = PcmFrameAligner(frameAlign)
+        val direct = ByteBuffer.allocateDirect(CHUNK_BYTES + frameAlign).order(ByteOrder.LITTLE_ENDIAN)
         val staging = ByteArray(CHUNK_BYTES)
+        val alignedBuf = ByteArray(CHUNK_BYTES + frameAlign)
         try {
             if (!NativeAudioEngine.ensureLoaded()) return
             NativeAudioEngine.nativePinToLittleCores()
@@ -166,17 +242,38 @@ internal object VoipCaptureReceiver {
                 ) ?: return
                 sink.use { nativeSink ->
                     ParcelFileDescriptor.AutoCloseInputStream(readEnd).use { input ->
-                        while (!session.stopFlag.get()) {
+                        val pollfd = StructPollfd().apply {
+                            fd = readEnd.fileDescriptor
+                            events = (OsConstants.POLLIN or OsConstants.POLLERR or OsConstants.POLLHUP).toShort()
+                        }
+                        val pollSet = arrayOf(pollfd)
+                        while (!session.stopFlag.get() && !pipeSession.stopFlag.get()) {
+                            if (nativeSink.handlePendingShred()) {
+                                aligner.clear()
+                                staging.fill(0)
+                                alignedBuf.fill(0)
+                            }
+                            pollfd.revents = 0
+                            val ready = try {
+                                Os.poll(pollSet, POLL_TIMEOUT_MS)
+                            } catch (e: ErrnoException) {
+                                if (e.errno == OsConstants.EINTR) continue
+                                break
+                            }
+                            if (ready == 0) continue
+                            if ((pollfd.revents.toInt() and (OsConstants.POLLIN or OsConstants.POLLHUP or OsConstants.POLLERR)) == 0) {
+                                continue
+                            }
                             val n = try {
                                 input.read(staging)
                             } catch (_: IOException) {
                                 break
                             }
                             if (n <= 0) break
-                            val aligned = n - (n % frameAlign)
+                            val aligned = aligner.align(staging, n, alignedBuf)
                             if (aligned <= 0) continue
                             direct.clear()
-                            direct.put(staging, 0, aligned)
+                            direct.put(alignedBuf, 0, aligned)
                             direct.flip()
                             if (!nativeSink.process(direct, aligned, System.currentTimeMillis())) break
                         }
@@ -187,9 +284,18 @@ internal object VoipCaptureReceiver {
         } catch (error: Exception) {
             Log.w(TAG, "VoIP capture stream ended with error: ${error.javaClass.simpleName}")
         } finally {
+            aligner.clear()
             staging.fill(0)
+            alignedBuf.fill(0)
+            runCatching { readEnd.close() }
             synchronized(lock) {
-                if (activeSession === session) stopLocked(session)
+                val replaced = pipeSession.stopFlag.get() && session.pipe !== pipeSession
+                if (!replaced && session.pipe === pipeSession) {
+                    session.pipe = null
+                }
+                if (!replaced && activeSession === session) {
+                    stopLocked(session)
+                }
             }
         }
     }

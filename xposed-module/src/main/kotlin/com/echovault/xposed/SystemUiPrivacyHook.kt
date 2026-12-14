@@ -7,6 +7,9 @@ import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
 import de.robv.android.xposed.XposedHelpers
 import de.robv.android.xposed.callbacks.XC_LoadPackage.LoadPackageParam
+import java.lang.reflect.Field
+import java.lang.reflect.Method
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -18,11 +21,15 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 internal object SystemUiPrivacyHook {
     private const val TARGET_PACKAGE = BuildConfig.TARGET_PACKAGE
+    private val MISSING_MEMBER = Any()
     private val initialized = AtomicBoolean()
     private val contextAttached = AtomicBoolean()
+    private val memberCache = ConcurrentHashMap<Class<*>, ConcurrentHashMap<String, Any>>()
 
     fun init(lpparam: LoadPackageParam) {
-        if (lpparam.packageName != "com.android.systemui" || !initialized.compareAndSet(false, true)) return
+        if (lpparam.packageName != "com.android.systemui") return
+        if (lpparam.processName != null && lpparam.processName != "com.android.systemui") return
+        if (!initialized.compareAndSet(false, true)) return
         val cl = lpparam.classLoader
         installContextBootstrapHook(cl)
         installAppOpsControllerHooks(cl)
@@ -199,16 +206,19 @@ internal object SystemUiPrivacyHook {
     }
 
     private fun filterAppOpItems(items: List<*>): List<*> {
-        var changed = false
-        val out = ArrayList<Any?>(items.size)
-        for (item in items) {
+        var out: ArrayList<Any?>? = null
+        for (i in items.indices) {
+            val item = items[i]
             if (item != null && isHiddenAppOpItem(item)) {
-                changed = true
+                if (out == null) {
+                    out = ArrayList(items.size)
+                    for (j in 0 until i) out.add(items[j])
+                }
             } else {
-                out.add(item)
+                out?.add(item)
             }
         }
-        return if (changed) out else items
+        return out ?: items
     }
 
     private fun isHiddenAppOpItem(item: Any): Boolean {
@@ -222,16 +232,19 @@ internal object SystemUiPrivacyHook {
     }
 
     private fun filterPrivacyItems(items: List<*>): List<*> {
-        var changed = false
-        val out = ArrayList<Any?>(items.size)
-        for (item in items) {
+        var out: ArrayList<Any?>? = null
+        for (i in items.indices) {
+            val item = items[i]
             if (item != null && isHiddenPrivacyItem(item)) {
-                changed = true
+                if (out == null) {
+                    out = ArrayList(items.size)
+                    for (j in 0 until i) out.add(items[j])
+                }
             } else {
-                out.add(item)
+                out?.add(item)
             }
         }
-        return if (changed) out else items
+        return out ?: items
     }
 
     private fun isHiddenPrivacyItem(item: Any): Boolean {
@@ -255,11 +268,18 @@ internal object SystemUiPrivacyHook {
     }
 
     private fun readObjectFieldOrGetter(obj: Any, vararg names: String): Any? {
+        val cls = obj.javaClass
+        val classCache = memberCache.computeIfAbsent(cls) { ConcurrentHashMap() }
         for (name in names) {
-            val field = XposedHelpers.findFieldIfExists(obj.javaClass, name)
-            if (field != null) return field.apply { isAccessible = true }.get(obj)
-            val method = XposedHelpers.findMethodExactIfExists(obj.javaClass, name)
-            if (method != null) return method.invoke(obj)
+            val member = classCache.computeIfAbsent(name) { n ->
+                XposedHelpers.findFieldIfExists(cls, n)?.apply { isAccessible = true }
+                    ?: XposedHelpers.findMethodExactIfExists(cls, n)?.apply { isAccessible = true }
+                    ?: MISSING_MEMBER
+            }
+            when (member) {
+                is Field -> return member.get(obj)
+                is Method -> return member.invoke(obj)
+            }
         }
         return null
     }

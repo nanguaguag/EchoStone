@@ -46,13 +46,18 @@ internal object AntiKillPolicy {
     private val EXPLICIT_STOP_MARKERS = arrayOf(
         "uninstall",
         "pkg removed",
+        "pkg_removed",
         "package removed",
+        "removepackage",
         "clear data",
         "clear application user data",
+        "clearapplicationuserdata",
         "install",
         "upgrade",
         "replace",
         "force stop",
+        "force_stop",
+        "forcestop",
         "user request",
         "settings",
         "app info",
@@ -190,6 +195,7 @@ internal object AntiKillPolicy {
         if (guardianPid > 0 && targetPid == guardianPid) return true
         if (isGuardianProcess(processName, targetPackage)) return true
         if (isMainUiProcess(processName, targetPackage)) return false
+        if (processName == null && targetPid > 0 && guardianPid > 0 && targetPid != guardianPid) return false
         return processName == null && packageName == targetPackage
     }
 
