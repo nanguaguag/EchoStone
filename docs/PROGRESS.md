@@ -4,6 +4,44 @@
 
 ## Current Status
 
+### DSP Onset/LSTM Tuning, SenseVoice Valley Chunking, BT Mic Pill, Colored Speaker Avatars, Global Transitions & Orphan Index Cleanup · 2026-12-15
+
+1. **Pre-Silero Audio Cleanup (`192.168.31.180:5554`)**:
+   - Deleted all `2,112` encrypted segments recorded before `silero_vad.onnx` (`2026-12-14 00:41:39 +0800`): `2026-12-11` (`26`), `2026-12-12` (`959`), `2026-12-13` (`1,127`). Only `2026-12-14` (`393` files) remains on disk.
+   - Added `SqlcipherSegmentStore.pruneMissingLocalSegments(audioRoot)` (respects `cold_archive_key IS NULL` and `evicted=0`, cascades + runs `TranscriptStore.PRUNE`) and wired `"清理缺失录音索引"` in `SettingsHub` (`系统与诊断`) so the user can drop matching encrypted SQLCipher rows without orphan entries.
+2. **Native DSP Onset & Silero LSTM Preservation (`audio_pipeline.hpp` / `audio_pipeline.cpp`)**:
+   - Added `onset_confirm_ms = 200` (10 consecutive candidate frames for ambient/BT; `call`/`voip` bypass delay so first syllables are never lost; unconfirmed onset frames stay in `ring_buffer_` so pre-roll flushes without duplication).
+   - Added `vad_reset_after_ms = 500` so brief `< 500 ms` `-42 dBFS` energy dips no longer reset Silero's LSTM context; sustained silence (`>= 500 ms`) and closing an active segment still reset cleanly.
+   - Fixed `close_active_segment()` so it only clears onset/silence counters when closing an active recording.
+   - Benchmarked on `dario_16k.pcm`: segments dropped from `13` → `7` (`min_seg=1240ms`). Added `test_ambient_onset_confirmation_and_call_bypass` and updated `test_rejected_vad_does_not_open_hangover` in `dsp_pipeline_tests.cpp`.
+3. **Tail Word Loss Fix (`SpeechChunker` in `AiInferenceService.kt`)**:
+   - Root cause: `SpeakerDiarization.windowSeconds = 4` hard-sliced audio every `4.0 s` mid-word with zero trailing padding.
+   - Added `SpeechChunker`: splits within `4–10 s` (with `cam++`) or `12–20 s` (without `cam++`) at the midpoint of a `200 ms` low-RMS pause (`<= 0.015f`), falling back to the lowest-RMS `40 ms` valley in the last `3 s`; appends `400 ms` (`6400` samples) trailing zero-padding for SenseVoice decoding only (leaving speaker identification and utterance timestamps exact). Added unit test `speechChunkerSplitsAtPauseAndPadsTail` in `UiDesignSystemTest`.
+4. **Bluetooth vs Built-in Mic Pill & Echo Home Top-Left Layout**:
+   - Propagated `ambientSourceTag` (`"bt"` / `"amb"`) from `EchoKeepAliveService` → `EchoRuntimeCoordinator` → `GuardianControlService` → `GuardianSnapshot` → `DiagnosticsUiState`.
+   - `guardianPillStatus` now reports `"正在聆听 · 蓝牙麦"` vs `"正在聆听 · 机身麦"`. Verified live on device (`正在聆听 · 蓝牙麦` with A2DP connected).
+   - Removed the `"回响"` title on `EchoHome`, moved `LiveGuardianPill` to the top-left, and kept the cancellable `"正在离线转录 X/Y"` pill on the top-right. Updated empty-state hint copy.
+5. **Colored Speaker Identifier Avatars (`MemoryScreen.kt`)**:
+   - Added `speakerAvatarGlyph` / `speakerColorIndex` / `SpeakerAvatar`: `"说话人 A"` displays `"A"` (not `"说"`), `"说话人 12"` → `"12"`, `"本人 · 张三"` → `"张"`, `"已授权 · 李四"` → `"李"`, unknown → `"?"`, with an 8-hue Light/Dark adaptive palette (guaranteed distinct indices for `A`–`H`). Added `speakerAvatarUsesIdentifierGlyphAndDistinctColors` in `UiDesignSystemTest`.
+6. **Global Page Transitions & APK Size Headroom**:
+   - Added shared `slideFadeSpec(forward)` (`ContentTransform` with subtle horizontal slide + fade + `SizeTransform(clip = false)`).
+   - Wired across `MainActivity` (root onboarding ↔ main + `LockOverlay` instant enter / `fadeOut(180)` exit), `MemoryScreen` (3-tab switch + Timeline ↔ Conversation push/pop), `SettingsHub` (`ROOT` ↔ subpages), and `OnboardingFlow` steps.
+   - Aligned `echovault_dsp` and `echovault_jni` in `native-audio-engine/CMakeLists.txt` with `-Os -ffunction-sections -fdata-sections` and `-Wl,--exclude-libs,ALL -Wl,--gc-sections` (matching `echovault_search` / `echovault_llm`), bringing `x86_64` APK down from `20,015,246 B` to `19,957,902 B` (**~42.1 KB headroom**).
+7. **Verification (`bash scripts/verify_v4_device.sh`, `task-1134`)**:
+   ```text
+   1/1 Test #1: echovault_dsp_host_tests ......... Passed 0.09 sec (ECHOVAULT_HAS_OPUS=1)
+   app [111, 0, 0, 0]
+   xposed-module [17, 0, 0, 0]
+   PASS Xposed runtime
+   PASS arm64-v8a 18610342 bytes, 8 libraries, signature, identity, ZIP and Xposed
+   PASS x86_64 19957902 bytes, 8 libraries, signature, identity, ZIP and Xposed
+   PASS module 18343970 bytes
+   PENDING_DEVICE no device accessed during host checks
+   ```
+   Installed `arm64-v8a` `EchoVault.apk` (`Success`) on `192.168.31.180:5554`; verified top-left `"正在聆听 · 蓝牙麦"`, removed `"回响"` title, and live `FLAG_SECURE` (`screencap` 0 B).
+
+Next focus — user to tap `设置 → 系统与诊断 → 清理缺失录音索引` once on device to remove the remaining `2,112` encrypted SQLCipher index rows, and optionally re-import/re-transcribe the Dario interview to verify `SpeechChunker` tail-word preservation.
+
 ### Echo Home Top-Right Status Pills, Silero VAD Diagnosis & Live Device ASR Verification · 2026-12-14
 
 1. **Echo Home Top-Right Header ([MemoryScreen.kt](../app/src/main/kotlin/com/melonhu/echovault/ui/MemoryScreen.kt))**: Moved `LiveGuardianPill` (compact `CircleShape`, tapping opens `GuardianQuickControlSheet`) and the cancellable `foregroundAsr` progress pill (`正在离线转录 X/Y` + close icon) to the top-right column beside the `"回响"` title; updated empty-state hint copy.

@@ -5,8 +5,7 @@ import android.content.Intent
 import android.provider.Settings
 import android.text.format.Formatter
 import androidx.activity.compose.LocalActivity
-import androidx.compose.animation.Crossfade
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -180,7 +179,11 @@ internal fun OnboardingFlow(
                     .weight(1f)
                     .fillMaxWidth()
             ) {
-                Crossfade(targetState = step, animationSpec = tween(180), label = "onboardingStep") { current ->
+                AnimatedContent(
+                    targetState = step,
+                    transitionSpec = { slideFadeSpec(forward = targetState >= initialState) },
+                    label = "onboardingStep"
+                ) { current ->
                     Column(
                         modifier = Modifier
                             .fillMaxSize()

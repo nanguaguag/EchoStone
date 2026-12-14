@@ -29,6 +29,8 @@ struct PipelineConfig {
     float energy_threshold_dbfs = -42.0f;
     int pre_roll_seconds = 3;
     int hangover_ms = 1200;
+    int onset_confirm_ms = 200;
+    int vad_reset_after_ms = 500;
     int max_segment_seconds = 300;
     ZcrBounds zcr_bounds{};
     bool enable_fvad = false;
@@ -130,6 +132,10 @@ private:
     std::size_t frame_sample_count_ = 0;
     std::size_t leftover_samples_ = 0;
     int64_t leftover_epoch_ms_ = 0;
+    int onset_frames_required_ = 10;
+    int consecutive_candidate_frames_ = 0;
+    int vad_reset_after_frames_ = 25;
+    int vad_silence_frames_ = 0;
     uint32_t segment_seq_ = 0;
     std::array<CompletedSegmentMeta, kCompletedCapacity> completed_{};
     std::size_t completed_head_ = 0;

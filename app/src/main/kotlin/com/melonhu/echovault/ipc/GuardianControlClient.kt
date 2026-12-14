@@ -24,6 +24,7 @@ internal data class GuardianSnapshot(
     val running: Boolean = false,
     val mode: CaptureSourceMode = CaptureSourceMode.IDLE,
     val mic: Boolean = false,
+    val ambientTag: String = "amb",
     val foreground: String? = null,
     val speaker: Boolean = true,
     val loaded: Boolean = false,
@@ -57,7 +58,7 @@ internal data class GuardianSnapshot(
 
         fun from(b: Bundle) = decode(b.getString("mode"), b.getLongArray("metrics"), b.getStringArray("events")).copy(
             pid = b.getInt("pid"), armed = b.getBoolean("armed"), running = b.getBoolean("running"),
-            mic = b.getBoolean("mic"), foreground = b.getString("foreground"), speaker = b.getBoolean("speaker"),
+            mic = b.getBoolean("mic"), ambientTag = b.getString("ambientTag") ?: "amb", foreground = b.getString("foreground"), speaker = b.getBoolean("speaker"),
             loaded = b.getBoolean("native"), pinned = if (b.containsKey("pinned")) b.getBoolean("pinned") else null,
             bridge = b.getInt("bridge").takeIf { it > 0 }, ramEnabled = b.getBoolean("ramEnabled"),
             ramActive = b.getBoolean("ramActive"), sosEnabled = b.getBoolean("sosEnabled"),

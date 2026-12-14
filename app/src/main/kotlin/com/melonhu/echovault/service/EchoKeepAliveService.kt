@@ -134,6 +134,7 @@ class EchoKeepAliveService : Service() {
             activeOwner = null
             EchoBridgeProvider.guardianActiveFlag = false
             EchoRuntimeCoordinator.setServiceRunning(false)
+            EchoRuntimeCoordinator.setAmbientSourceTag("amb")
             EchoRuntimeCoordinator.arbitrator.updateSignals { it.copy(guardianEnabled = false) }
         }
         captureJob?.cancel()
@@ -220,6 +221,7 @@ class EchoKeepAliveService : Service() {
             while (coroutine.isActive) {
                 activeMode.first { it == ambientMode }
                 val plan = router.plan
+                EchoRuntimeCoordinator.setAmbientSourceTag(plan.tag)
                 val revision = RecordingStartPolicy.sourceRevision
                 val useHotword = storage.currentTier() == StorageTier.CE_HOT_VAULT &&
                     RecordingStartPolicy.allowHotword(this)

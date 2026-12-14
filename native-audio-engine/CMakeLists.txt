@@ -104,6 +104,7 @@ target_compile_options(echovault_dsp
         -Wall
         -Wextra
         -Wpedantic
+        $<$<BOOL:${ANDROID}>:-Os -ffunction-sections -fdata-sections>
         $<$<NOT:$<BOOL:${ANDROID}>>:-Werror>
 )
 
@@ -137,12 +138,17 @@ if(ANDROID)
             -Wall
             -Wextra
             -Wpedantic
+            -Os
             -fvisibility=hidden
+            -ffunction-sections
+            -fdata-sections
     )
 
     # Ensure 16KB ELF page-size compatibility on Android 15/16 devices
     target_link_options(echovault_jni
         PRIVATE
+            "-Wl,--exclude-libs,ALL"
+            "-Wl,--gc-sections"
             "-Wl,-z,max-page-size=16384"
     )
 endif()

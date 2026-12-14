@@ -267,8 +267,10 @@ void test_three_second_ring_and_pipeline_preroll() {
     EV_CHECK(drained == kCapacity && std::equal(output.begin(), output.end(), input.begin() + 320),
              "Three seconds of PCM drain in exact chronological order after wrap");
 
+    echovault::PipelineConfig immediate_cfg{};
+    immediate_cfg.onset_confirm_ms = 0;
     echovault::AudioPipeline pipeline;
-    EV_CHECK(pipeline.init({}), "Three-second pre-roll pipeline initializes");
+    EV_CHECK(pipeline.init(immediate_cfg), "Three-second pre-roll pipeline initializes");
     std::vector<int16_t> silence(4 * 16000);
     const auto speech = generate_sine(800.0, 16000, 20, 9000.0);
     watch_allocations = true;
@@ -284,7 +286,7 @@ void test_three_second_ring_and_pipeline_preroll() {
     EV_CHECK(allocation_count == 0, "Pre-roll, split frames and encoding make no C++ heap allocations");
 
     echovault::AudioPipeline epoch_zero_pipeline;
-    EV_CHECK(epoch_zero_pipeline.init({}), "Epoch-zero pipeline initializes");
+    EV_CHECK(epoch_zero_pipeline.init(immediate_cfg), "Epoch-zero pipeline initializes");
     std::vector<int16_t> short_silence(16000);
     EV_CHECK(epoch_zero_pipeline.process_pcm(short_silence, 0) == 0, "Epoch-zero silence processes");
     EV_CHECK(epoch_zero_pipeline.process_pcm(speech, 1000) == 0, "Epoch-zero onset processes");
@@ -519,6 +521,7 @@ void test_ogg_opus_muxer_1s_roundtrip() {
     cfg.frame_ms = 20;
     cfg.bitrate_bps = 24000;
     cfg.pre_roll_seconds = 0;  // Exact 1s = 50 frames for granule math check
+    cfg.onset_confirm_ms = 0;
     cfg.hangover_ms = 200;
     cfg.output_dir = temp_dir.string();
     cfg.source_tag = "amb";
@@ -720,9 +723,40 @@ void test_rejected_vad_does_not_open_hangover() {
     }
     EV_CHECK(pipeline.process_pcm(tone, 1000) == 0, "Process loud tone rejected by VAD");
     EV_CHECK(pipeline.stats().frames_encoded == 0, "Rejecting VAD encodes zero frames");
-    std::vector<int16_t> silence(640, 0);
-    EV_CHECK(pipeline.process_pcm(silence, 2000) == 0, "Process silence gap");
-    EV_CHECK(raw_vad->resets > 0, "Silence gap resets stateful VAD");
+    std::vector<int16_t> brief_silence(640, 0);  // 40 ms dip < 500 ms reset threshold
+    EV_CHECK(pipeline.process_pcm(brief_silence, 2000) == 0, "Process brief energy dip");
+    EV_CHECK(raw_vad->resets == 0, "Brief energy dip preserves stateful VAD LSTM state");
+    std::vector<int16_t> long_silence(8000, 0);  // 500 ms sustained silence
+    EV_CHECK(pipeline.process_pcm(long_silence, 2040) == 0, "Process sustained silence");
+    EV_CHECK(raw_vad->resets > 0, "Sustained silence gap resets stateful VAD");
+}
+
+void test_ambient_onset_confirmation_and_call_bypass() {
+    echovault::PipelineConfig cfg{};
+    cfg.sample_rate_hz = 16000;
+    cfg.channels = 1;
+    cfg.pre_roll_seconds = 1;
+    cfg.onset_confirm_ms = 200;
+    cfg.source_tag = "amb";
+    echovault::AudioPipeline amb;
+    EV_CHECK(amb.init(cfg), "Init ambient onset pipeline");
+    const auto blip = generate_sine(800.0, 16000, 120, 9000.0);  // 6 frames < 10
+    const auto gap = std::vector<int16_t>(320, 0);
+    EV_CHECK(amb.process_pcm(blip, 1000) == 0 && !amb.stats().recording_active && amb.stats().frames_encoded == 0,
+             "120 ms ambient blip stays gated out");
+    EV_CHECK(amb.process_pcm(gap, 1120) == 0, "Reset onset counter after blip");
+    const auto speech = generate_sine(800.0, 16000, 200, 9000.0);  // 10 frames
+    EV_CHECK(amb.process_pcm(speech, 1140) == 0 && amb.stats().recording_active,
+             "200 ms sustained speech confirms onset");
+    // 6 blip + 1 gap + 9 onset pre-roll + 10th live frame = 17 frames (no duplicate onset frames).
+    EV_CHECK(amb.stats().frames_encoded == 17, "Confirmed onset flushes ring without duplicating onset frames");
+
+    cfg.source_tag = "call";
+    echovault::AudioPipeline call;
+    EV_CHECK(call.init(cfg), "Init call pipeline");
+    const auto short_call = generate_sine(800.0, 16000, 40, 9000.0);
+    EV_CHECK(call.process_pcm(short_call, 1000) == 0 && call.stats().recording_active,
+             "Cellular call bypasses ambient onset delay");
 }
 
 void test_shred_clears_completed_queue() {
@@ -757,6 +791,7 @@ void test_shred_clears_completed_queue() {
 
 int main() {
     test_rejected_vad_does_not_open_hangover();
+    test_ambient_onset_confirmation_and_call_bypass();
     test_shred_clears_completed_queue();
     test_memory_muxer();
     test_dsp_v4_enhancements();

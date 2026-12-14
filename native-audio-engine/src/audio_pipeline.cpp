@@ -90,6 +90,12 @@ bool AudioPipeline::init(const PipelineConfig& config,
     last_segment_path_.reserve(512);
     last_segment_path_.clear();
     leftover_samples_ = 0;
+    const int safe_onset_ms = std::max(config_.onset_confirm_ms, 0);
+    onset_frames_required_ = safe_onset_ms / config_.frame_ms + (safe_onset_ms % config_.frame_ms != 0);
+    consecutive_candidate_frames_ = 0;
+    const int safe_reset_ms = std::max(config_.vad_reset_after_ms, 0);
+    vad_reset_after_frames_ = safe_reset_ms / config_.frame_ms + (safe_reset_ms % config_.frame_ms != 0);
+    vad_silence_frames_ = 0;
     segment_seq_ = 0;
     completed_head_ = 0;
     completed_count_ = 0;
@@ -139,13 +145,27 @@ bool AudioPipeline::process_single_frame(std::span<int16_t> frame_pcm,
     bool gate_open = candidate;
     if (candidate) {
         energy_gate_.trigger_hangover();
+        vad_silence_frames_ = 0;
+        if (!recording) ++consecutive_candidate_frames_;
     } else if (recording) {
         gate_open = energy_gate_.tick_hangover();
-    } else if (!metrics.speech_candidate && vad_) {
-        // Reset stateful VAD only when a non-candidate silence gap breaks consecutive frames.
-        vad_->reset();
+        vad_silence_frames_ = 0;
+    } else {
+        consecutive_candidate_frames_ = 0;
+        if (!metrics.speech_candidate && vad_) {
+            // Preserve stateful VAD LSTM context across brief energy dips (< vad_reset_after_ms).
+            ++vad_silence_frames_;
+            if (vad_reset_after_frames_ == 0 || vad_silence_frames_ >= vad_reset_after_frames_) {
+                vad_->reset();
+                vad_silence_frames_ = 0;
+            }
+        } else {
+            vad_silence_frames_ = 0;
+        }
     }
-    if (!candidate && !(recording && gate_open)) {
+    const int required_onset = ambient ? onset_frames_required_ : 0;
+    const bool onset_confirmed = recording || (candidate && consecutive_candidate_frames_ >= std::max(1, required_onset));
+    if (!onset_confirmed || (!candidate && !(recording && gate_open))) {
         const bool closed = close_active_segment();
         ring_buffer_.push(frame_pcm);
         ++stats_.frames_gated_out;
@@ -157,6 +177,7 @@ bool AudioPipeline::process_single_frame(std::span<int16_t> frame_pcm,
 
     bool ok = true;
     if (!recording) {
+        consecutive_candidate_frames_ = 0;
         const auto preroll = ring_buffer_.read_chronological(pre_roll_scratch_);
         const auto frames = static_cast<int64_t>(preroll / frame_sample_count_);
         auto epoch_ms = std::max<int64_t>(0, frame_epoch_ms - frames * config_.frame_ms);
@@ -241,7 +262,11 @@ uint16_t AudioPipeline::pre_skip_48k() const noexcept {
 }
 
 bool AudioPipeline::close_active_segment() noexcept {
-    if (stats_.recording_active && vad_) vad_->reset();
+    if (stats_.recording_active) {
+        if (vad_) vad_->reset();
+        consecutive_candidate_frames_ = 0;
+        vad_silence_frames_ = 0;
+    }
     const auto start_ms = stats_.active_segment_start_ms;
     const auto duration_ms = stats_.active_segment_duration_ms;
     stats_.recording_active = false;
@@ -299,6 +324,8 @@ int AudioPipeline::flush_segment() noexcept {
     }
     const bool closed = close_active_segment();
     leftover_samples_ = 0;
+    consecutive_candidate_frames_ = 0;
+    vad_silence_frames_ = 0;
     ring_buffer_.clear();
     energy_gate_.reset();
     agc_.reset();

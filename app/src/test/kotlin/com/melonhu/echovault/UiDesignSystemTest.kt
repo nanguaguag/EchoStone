@@ -5,12 +5,15 @@ import com.melonhu.echovault.audio.CaptureSourceMode
 import com.melonhu.echovault.audio.SceneRules
 import com.melonhu.echovault.audio.WeeklyClass
 import com.melonhu.echovault.core.ai.ModelManager
+import com.melonhu.echovault.core.ai.SpeechChunker
 import com.melonhu.echovault.ui.DiagnosticsUiState
 import com.melonhu.echovault.ui.SettingsRoute
 import com.melonhu.echovault.ui.TimelineState
 import com.melonhu.echovault.ui.guardianPillStatus
 import com.melonhu.echovault.ui.modelCapabilityGroups
 import com.melonhu.echovault.ui.sceneRulesSummary
+import com.melonhu.echovault.ui.speakerAvatarGlyph
+import com.melonhu.echovault.ui.speakerColorIndex
 import com.melonhu.echovault.ui.theme.tabular
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -30,9 +33,21 @@ class UiDesignSystemTest {
         assertEquals("正在连接录音服务…", guardianPillStatus(DiagnosticsUiState(pid = 0)))
         assertEquals("录音未开启", guardianPillStatus(DiagnosticsUiState(pid = 100)))
         assertEquals(
-            "正在聆听 · 现场麦",
+            "正在聆听 · 机身麦",
             guardianPillStatus(
-                DiagnosticsUiState(pid = 100, serviceRunning = true, activeMode = CaptureSourceMode.AMBIENT_GUARDIAN)
+                DiagnosticsUiState(
+                    pid = 100, serviceRunning = true, activeMode = CaptureSourceMode.AMBIENT_GUARDIAN,
+                    ambientSourceTag = "amb"
+                )
+            )
+        )
+        assertEquals(
+            "正在聆听 · 蓝牙麦",
+            guardianPillStatus(
+                DiagnosticsUiState(
+                    pid = 100, serviceRunning = true, activeMode = CaptureSourceMode.AMBIENT_GUARDIAN,
+                    ambientSourceTag = "bt"
+                )
             )
         )
         assertEquals(
@@ -40,6 +55,33 @@ class UiDesignSystemTest {
             guardianPillStatus(DiagnosticsUiState(pid = 100, serviceRunning = true, ramActive = true))
         )
         assertEquals(5, SettingsRoute.entries.size)
+    }
+
+    @Test
+    fun speakerAvatarUsesIdentifierGlyphAndDistinctColors() {
+        assertEquals("A", speakerAvatarGlyph("说话人 A"))
+        assertEquals("B", speakerAvatarGlyph("说话人 B"))
+        assertEquals("12", speakerAvatarGlyph("说话人 12"))
+        assertEquals("张", speakerAvatarGlyph("本人 · 张三"))
+        assertEquals("李", speakerAvatarGlyph("已授权 · 李四"))
+        assertEquals("?", speakerAvatarGlyph(null))
+        assertEquals("?", speakerAvatarGlyph("未识别"))
+        assertTrue(speakerColorIndex("说话人 A") != speakerColorIndex("说话人 B"))
+        assertEquals(speakerColorIndex("说话人 A"), speakerColorIndex("说话人 A"))
+    }
+
+    @Test
+    fun speechChunkerSplitsAtPauseAndPadsTail() {
+        val sr = SpeechChunker.SAMPLE_RATE
+        val maxSamples = 10 * sr
+        val pcm = FloatArray(maxSamples) { 0.1f }
+        // Insert a 300 ms quiet pause at 6.5s..6.8s.
+        pcm.fill(0.0f, 6 * sr + 8000, 6 * sr + 12800)
+        val split = SpeechChunker.findSplit(pcm, maxSamples, 4 * sr, maxSamples)
+        assertTrue("Expected split inside pause, got $split", split in (6 * sr + 8000)..(6 * sr + 12800))
+        val padded = SpeechChunker.padTail(FloatArray(1600) { 0.2f })
+        assertEquals(1600 + SpeechChunker.TAIL_PAD_SAMPLES, padded.size)
+        assertEquals(0.0f, padded.last(), 0.0f)
     }
 
     @Test

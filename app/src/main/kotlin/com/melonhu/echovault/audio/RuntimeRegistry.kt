@@ -56,6 +56,9 @@ internal object EchoRuntimeCoordinator {
     private val _ambientMicOpen = MutableStateFlow(false)
     val ambientMicOpen: StateFlow<Boolean> = _ambientMicOpen.asStateFlow()
 
+    private val _ambientSourceTag = MutableStateFlow("amb")
+    val ambientSourceTag: StateFlow<String> = _ambientSourceTag.asStateFlow()
+
     private val _foregroundPackage = MutableStateFlow<String?>(null)
     val foregroundPackage: StateFlow<String?> = _foregroundPackage.asStateFlow()
 
@@ -86,6 +89,10 @@ internal object EchoRuntimeCoordinator {
 
     fun setAmbientMicOpen(open: Boolean) {
         _ambientMicOpen.value = open
+    }
+
+    fun setAmbientSourceTag(tag: String) {
+        _ambientSourceTag.value = if (tag == "bt") "bt" else "amb"
     }
 
     fun setForegroundPackage(packageName: String?) {

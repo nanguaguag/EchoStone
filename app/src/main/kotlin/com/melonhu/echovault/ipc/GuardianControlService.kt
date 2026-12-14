@@ -28,6 +28,7 @@ internal class GuardianControlService : Service() {
             putBoolean("running", Runtime.serviceRunning.value)
             putString("mode", Runtime.arbitrator.activeMode.value.name)
             putBoolean("mic", Runtime.ambientMicOpen.value)
+            putString("ambientTag", Runtime.ambientSourceTag.value)
             putString("foreground", Runtime.foregroundPackage.value)
             putBoolean("speaker", Runtime.arbitrator.signals.value.speakerAntiPollutionEnabled)
             putBoolean("native", Runtime.nativeLoaded.value)

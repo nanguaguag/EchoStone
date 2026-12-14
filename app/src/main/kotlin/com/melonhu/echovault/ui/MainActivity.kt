@@ -10,6 +10,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -150,27 +155,41 @@ open class MainActivity : FragmentActivity() {
                             }
 
                             val showOnboarding = !armOnLaunch && (replayOnboarding || onboardingCompleted == false)
-                            if (showOnboarding) {
-                                OnboardingFlow(
-                                    diagnostics = state,
-                                    actions = actions,
-                                    timelineVm = timeline,
-                                    onComplete = { startGuardian ->
-                                        replayOnboarding = false
-                                        onboardingCompleted = true
-                                        scope.launch { OnboardingPrefs.markCompleted(applicationContext, true) }
-                                        if (startGuardian) handleGuardianToggle(true)
-                                    }
-                                )
-                            } else if (onboardingCompleted == true || armOnLaunch) {
-                                MemoryScreen(
-                                    vm = timeline,
-                                    diagnosticsState = state,
-                                    actions = actions
-                                )
+                            val rootTarget = when {
+                                showOnboarding -> 0
+                                onboardingCompleted == true || armOnLaunch -> 1
+                                else -> -1
+                            }
+                            AnimatedContent(
+                                targetState = rootTarget,
+                                transitionSpec = { slideFadeSpec(forward = targetState >= initialState) },
+                                label = "根页面切换"
+                            ) { target ->
+                                when (target) {
+                                    0 -> OnboardingFlow(
+                                        diagnostics = state,
+                                        actions = actions,
+                                        timelineVm = timeline,
+                                        onComplete = { startGuardian ->
+                                            replayOnboarding = false
+                                            onboardingCompleted = true
+                                            scope.launch { OnboardingPrefs.markCompleted(applicationContext, true) }
+                                            if (startGuardian) handleGuardianToggle(true)
+                                        }
+                                    )
+                                    1 -> MemoryScreen(
+                                        vm = timeline,
+                                        diagnosticsState = state,
+                                        actions = actions
+                                    )
+                                }
                             }
                         }
-                        if (!gate.open) {
+                        AnimatedVisibility(
+                            visible = !gate.open,
+                            enter = EnterTransition.None,
+                            exit = fadeOut(tween(180))
+                        ) {
                             LockOverlay(gate)
                         }
                     }

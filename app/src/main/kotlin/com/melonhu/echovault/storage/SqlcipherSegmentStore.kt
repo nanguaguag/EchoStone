@@ -294,6 +294,22 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
         }
     }
 
+    /** Removes local CE index rows whose audio file no longer exists and has no cold-archive copy. */
+    fun pruneMissingLocalSegments(audioRoot: File): Int {
+        val missingIds = ArrayList<Long>()
+        readable().rawQuery(
+            "SELECT id, relative_path FROM $TABLE WHERE storage_tier=? AND cold_archive_key IS NULL " +
+                "AND segment_uuid NOT IN (SELECT segment_uuid FROM cold_entries WHERE evicted=1)",
+            arrayOf(StorageTier.CE_HOT_VAULT.storageKey)
+        ).use { c ->
+            while (c.moveToNext()) {
+                val rel = c.getString(1)
+                if (rel.isNullOrBlank() || !File(audioRoot, rel).exists()) missingIds.add(c.getLong(0))
+            }
+        }
+        return deleteByIds(missingIds)
+    }
+
     override fun recentSegments(limit: Int): List<SegmentRecord> {
         require(limit >= 0)
         return query(null, null, "start_epoch_ms DESC, id DESC", limit.toString())

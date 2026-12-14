@@ -7,12 +7,19 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -109,6 +116,8 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -159,11 +168,95 @@ internal fun emotionDisplayLabel(tag: String?) = when (tag?.uppercase()) {
     else -> tag.orEmpty()
 }
 
+internal fun slideFadeSpec(forward: Boolean): ContentTransform {
+    val dir = if (forward) 1 else -1
+    return ContentTransform(
+        targetContentEnter = slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { dir * it / 5 } +
+            fadeIn(tween(180)),
+        initialContentExit = slideOutHorizontally(tween(180, easing = FastOutSlowInEasing)) { -dir * it / 6 } +
+            fadeOut(tween(130)),
+        sizeTransform = SizeTransform(clip = false)
+    )
+}
+
+internal fun speakerAvatarGlyph(speaker: String?): String {
+    val label = speaker?.trim().orEmpty()
+    if (label.isEmpty() || label == "未识别") return "?"
+    if (label.startsWith("说话人")) {
+        return label.removePrefix("说话人").trim().uppercase().take(2).ifEmpty { "?" }
+    }
+    if (label.startsWith("本人 · ")) {
+        return label.removePrefix("本人 · ").trim().firstOrNull()?.uppercaseChar()?.toString() ?: "我"
+    }
+    if (label.startsWith("已授权 · ")) {
+        return label.removePrefix("已授权 · ").trim().firstOrNull()?.uppercaseChar()?.toString() ?: "✓"
+    }
+    return label.first().uppercaseChar().toString()
+}
+
+internal fun speakerColorIndex(speaker: String?): Int {
+    val glyph = speakerAvatarGlyph(speaker)
+    if (glyph.length == 1 && glyph[0] in 'A'..'Z') return (glyph[0] - 'A') % 8
+    glyph.toIntOrNull()?.let { return (it and 0x7FFFFFFF) % 8 }
+    return (speaker.orEmpty().hashCode() and 0x7FFFFFFF) % 8
+}
+
+private val speakerLightBg = longArrayOf(
+    0xFFD0ECF7, 0xFFDCE1FF, 0xFFFFE5B8, 0xFFFFD8DD,
+    0xFFCFF0DC, 0xFFEBDCFF, 0xFFC7F0EE, 0xFFFFDDD0
+)
+private val speakerLightFg = longArrayOf(
+    0xFF0A4B63, 0xFF203578, 0xFF5D3A00, 0xFF6B1E2E,
+    0xFF0F4C2E, 0xFF472473, 0xFF0B4947, 0xFF6A2910
+)
+private val speakerDarkBg = longArrayOf(
+    0xFF144B60, 0xFF2A3D78, 0xFF5C3E0B, 0xFF662432,
+    0xFF174D32, 0xFF4A2B73, 0xFF114C4A, 0xFF662B16
+)
+private val speakerDarkFg = longArrayOf(
+    0xFFBCE8FA, 0xFFD6DCFF, 0xFFFFDFA6, 0xFFFFD1D8,
+    0xFFC3ECD3, 0xFFE5D4FF, 0xFFBAEAE7, 0xFFFFD6C7
+)
+
+@Composable
+private fun SpeakerAvatar(speaker: String?, isSelf: Boolean) {
+    val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val unknown = speaker.isNullOrBlank() || speaker == "未识别"
+    val idx = speakerColorIndex(speaker)
+    val bg = when {
+        isSelf -> MaterialTheme.colorScheme.primaryContainer
+        unknown -> MaterialTheme.colorScheme.surfaceContainerHighest
+        dark -> Color(speakerDarkBg[idx])
+        else -> Color(speakerLightBg[idx])
+    }
+    val fg = when {
+        isSelf -> MaterialTheme.colorScheme.onPrimaryContainer
+        unknown -> MaterialTheme.colorScheme.onSurfaceVariant
+        dark -> Color(speakerDarkFg[idx])
+        else -> Color(speakerLightFg[idx])
+    }
+    Surface(
+        shape = CircleShape,
+        color = bg,
+        modifier = Modifier.size(32.dp)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = speakerAvatarGlyph(speaker),
+                style = MaterialTheme.typography.labelMedium,
+                color = fg,
+                maxLines = 1
+            )
+        }
+    }
+}
+
 internal fun guardianPillStatus(state: DiagnosticsUiState): String = when {
     state.pid <= 0 -> "正在连接录音服务…"
     state.ramActive -> "仅内存回溯 · 运行中"
     state.serviceRunning -> when (state.activeMode) {
-        CaptureSourceMode.AMBIENT_GUARDIAN -> "正在聆听 · 现场麦"
+        CaptureSourceMode.AMBIENT_GUARDIAN ->
+            if (state.ambientSourceTag == "bt") "正在聆听 · 蓝牙麦" else "正在聆听 · 机身麦"
         CaptureSourceMode.CELLULAR_VOICE_CALL -> "正在录制 · 蜂窝通话"
         CaptureSourceMode.VOIP_BYPASS -> "正在录制 · 网络通话"
         CaptureSourceMode.MEDIA_PLAYBACK_SUPPRESSED -> "外放播放 · 已自动暂停"
@@ -211,8 +304,6 @@ internal fun MemoryScreen(
 
     if (row != null) {
         BackHandler { vm.back() }
-        Conversation(state, row, vm) { confirmShred = true }
-        return
     }
 
     val navItems = listOf(
@@ -223,7 +314,15 @@ internal fun MemoryScreen(
     val navDividerColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
     val showNavBar = !(tab == 2 && settingsRoute != SettingsRoute.ROOT)
 
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    AnimatedContent(
+        targetState = row,
+        transitionSpec = { slideFadeSpec(forward = targetState != null) },
+        contentKey = { it?.id },
+        label = "详情页切换"
+    ) { activeRow ->
+        if (activeRow != null) {
+            Conversation(state, activeRow, vm) { confirmShred = true }
+        } else BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 600.dp
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
@@ -275,9 +374,9 @@ internal fun MemoryScreen(
                     VerticalDivider(thickness = 1.dp, color = navDividerColor)
                 }
                 Box(Modifier.weight(1f).fillMaxHeight()) {
-                    Crossfade(
+                    AnimatedContent(
                         targetState = tab,
-                        animationSpec = tween(160),
+                        transitionSpec = { slideFadeSpec(forward = targetState >= initialState) },
                         label = "主导航切换"
                     ) { page ->
                         when (page) {
@@ -312,6 +411,7 @@ internal fun MemoryScreen(
                     }
                 }
             }
+        }
         }
     }
 }
@@ -374,43 +474,37 @@ private fun EchoHome(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = stringResource(R.string.timeline),
-                style = MaterialTheme.typography.headlineMedium
-            )
-            Column(
-                horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
+            Box(Modifier.weight(1f, fill = false)) {
                 LiveGuardianPill(
                     state = diagnostics,
                     onOpenQuickSheet = { showQuickControl = true }
                 )
-                state.foregroundAsr?.takeIf { it.running }?.let { progress ->
-                    Surface(
-                        onClick = vm::cancelForegroundAsr,
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
-                        modifier = Modifier.semantics { contentDescription = "取消离线转录" }
+            }
+            state.foregroundAsr?.takeIf { it.running }?.let { progress ->
+                Spacer(Modifier.width(8.dp))
+                Surface(
+                    onClick = vm::cancelForegroundAsr,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
+                    modifier = Modifier.semantics { contentDescription = "取消离线转录" }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "正在离线转录 ${progress.done}/${progress.total}",
-                                style = MaterialTheme.typography.labelSmall.tabular(),
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                maxLines = 1
-                            )
-                            Icon(
-                                imageVector = Icons.Outlined.Close,
-                                contentDescription = "取消",
-                                modifier = Modifier.size(14.dp),
-                                tint = MaterialTheme.colorScheme.onSecondaryContainer
-                            )
-                        }
+                        Text(
+                            text = "正在离线转录 ${progress.done}/${progress.total}",
+                            style = MaterialTheme.typography.labelSmall.tabular(),
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            maxLines = 1
+                        )
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = "取消",
+                            modifier = Modifier.size(14.dp),
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
                     }
                 }
             }
@@ -506,7 +600,7 @@ private fun EchoHome(
                     EmptyStateCard(
                         icon = Icons.Outlined.GraphicEq,
                         title = if (f == SearchFilters()) "还没有录音记忆" else "没有找到匹配的片段",
-                        subtitle = if (f == SearchFilters()) "轻点右上角状态胶囊即可开启静默记录"
+                        subtitle = if (f == SearchFilters()) "轻点左上角状态胶囊即可开启静默记录"
                         else "换个关键词试试，或清除当前筛选",
                         action = if (f != SearchFilters()) {
                             { FilledTonalButton({ vm.filters(SearchFilters()) }) { Text("清除筛选") } }
@@ -1163,22 +1257,13 @@ private fun Conversation(state: TimelineState, row: SegmentRecord, vm: TimelineV
                     val active = position in turn.startMs until turn.endMs
                     val right = selfBubble(turn.speaker)
                     val speakerLabel = turn.speaker?.takeIf { it.isNotBlank() } ?: "未识别"
-                    val avatarChar = speakerLabel.removePrefix("本人 · ").firstOrNull()?.uppercaseChar()?.toString() ?: "?"
                     Row(
                         Modifier.fillMaxWidth(),
                         horizontalArrangement = if (right) Arrangement.End else Arrangement.Start,
                         verticalAlignment = Alignment.Top
                     ) {
                         if (!right) {
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.secondaryContainer,
-                                modifier = Modifier.size(32.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(avatarChar, style = MaterialTheme.typography.labelMedium)
-                                }
-                            }
+                            SpeakerAvatar(turn.speaker, isSelf = false)
                             Spacer(Modifier.width(8.dp))
                         }
                         Surface(
@@ -1220,15 +1305,7 @@ private fun Conversation(state: TimelineState, row: SegmentRecord, vm: TimelineV
                         }
                         if (right) {
                             Spacer(Modifier.width(8.dp))
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.primaryContainer,
-                                modifier = Modifier.size(32.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(avatarChar, style = MaterialTheme.typography.labelMedium)
-                                }
-                            }
+                            SpeakerAvatar(turn.speaker, isSelf = true)
                         }
                     }
                 }

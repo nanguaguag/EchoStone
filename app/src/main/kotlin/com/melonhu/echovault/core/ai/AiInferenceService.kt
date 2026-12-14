@@ -41,6 +41,60 @@ internal object SenseVoiceParser {
     fun millis(samples: Long) = samples / 16
 }
 
+/** Splits continuous PCM at quiet valleys and pads chunk tails so SenseVoice keeps final words. */
+internal object SpeechChunker {
+    const val SAMPLE_RATE = 16000
+    const val TAIL_PAD_SAMPLES = 6400  // 400 ms zero padding for SenseVoice encoder tail
+    private const val FRAME_SAMPLES = 320  // 20 ms
+    private const val PAUSE_FRAMES = 10  // 200 ms continuous low energy
+    private const val QUIET_RMS = 0.015f
+
+    fun findSplit(samples: FloatArray, used: Int, minSamples: Int, maxSamples: Int): Int {
+        if (used < maxSamples) return used
+        val lo = minSamples.coerceIn(FRAME_SAMPLES, used - FRAME_SAMPLES)
+        val hi = maxSamples.coerceIn(lo, used)
+        var quietRun = 0
+        var end = hi
+        while (end - FRAME_SAMPLES >= lo) {
+            val frameStart = end - FRAME_SAMPLES
+            if (frameRms(samples, frameStart, FRAME_SAMPLES) <= QUIET_RMS) {
+                quietRun++
+                if (quietRun >= PAUSE_FRAMES) return frameStart + (quietRun * FRAME_SAMPLES) / 2
+            } else {
+                quietRun = 0
+            }
+            end -= FRAME_SAMPLES
+        }
+        val searchLo = maxOf(lo, hi - 3 * SAMPLE_RATE)
+        var bestPos = hi
+        var bestRms = Float.MAX_VALUE
+        var pos = searchLo
+        while (pos + FRAME_SAMPLES * 2 <= hi) {
+            val rms = frameRms(samples, pos, FRAME_SAMPLES * 2)
+            if (rms < bestRms) {
+                bestRms = rms
+                bestPos = pos + FRAME_SAMPLES
+            }
+            pos += FRAME_SAMPLES
+        }
+        return bestPos.coerceIn(lo, hi)
+    }
+
+    fun padTail(samples: FloatArray, padSamples: Int = TAIL_PAD_SAMPLES): FloatArray {
+        if (padSamples <= 0) return samples
+        return samples.copyOf(samples.size + padSamples)
+    }
+
+    private fun frameRms(samples: FloatArray, offset: Int, count: Int): Float {
+        var sum = 0.0
+        for (i in offset until offset + count) {
+            val v = samples[i].toDouble()
+            sum += v * v
+        }
+        return kotlin.math.sqrt(sum / count).toFloat()
+    }
+}
+
 /** Bound-only service. Remote AIDL calls execute on a Binder worker in :ai. */
 internal class AiInferenceService : Service() {
     private val foreground = java.util.concurrent.atomic.AtomicLong()
@@ -354,40 +408,49 @@ internal class AiInferenceService : Service() {
         checkAllowed: () -> Unit = { check(!batchCancelled.get() && AiBatchPolicy.eligible(this)) }
     ): String {
         val result = JSONArray()
-        val block = FloatArray(16000 * speakers.windowSeconds)
+        val hasDiarization = speakers.windowSeconds < 10
+        val minSamples = SpeechChunker.SAMPLE_RATE * if (hasDiarization) 4 else 12
+        val maxSamples = SpeechChunker.SAMPLE_RATE * if (hasDiarization) 10 else 20
+        val block = FloatArray(maxSamples)
         var used = 0
         var start = 0L
-        fun submit() {
-            if (used < 16) {
-                start += used
-                used = 0
+        fun submit(flushAll: Boolean) {
+            val count = if (flushAll) used else SpeechChunker.findSplit(block, used, minSamples, maxSamples)
+            if (count < 16) {
+                start += count
+                if (count < used) block.copyInto(block, 0, count, used)
+                block.fill(0f, used - count, used)
+                used -= count
                 return
             }
             checkAllowed()
+            val samples = block.copyOf(count)
+            val padded = SpeechChunker.padTail(samples)
             val stream = recognizer.createStream()
             try {
-                val samples = if (used == block.size) block else block.copyOf(used)
                 val speaker = speakers.identify(samples)
-                if (speaker == null) {
-                    start += used
-                    used = 0
-                    return
+                if (speaker != null) {
+                    stream.acceptWaveform(padded, SpeechChunker.SAMPLE_RATE)
+                    checkAllowed()
+                    recognizer.decode(stream)
+                    val raw = recognizer.getResult(stream)
+                    val row = SenseVoiceParser.parse(raw.text, raw.lang, raw.emotion, raw.event)
+                    if (row.text.isNotEmpty() || row.event.isNotEmpty()) {
+                        val first = raw.timestamps.firstOrNull()?.times(1000)?.toLong() ?: 0L
+                        val end = SenseVoiceParser.millis(start + count).coerceAtLeast(1L)
+                        val begin = (SenseVoiceParser.millis(start) + first).coerceIn(0L, end - 1)
+                        result.put(JSONObject().put("start", begin).put("end", end).put("text", row.text)
+                            .put("speaker", speaker).put("language", row.language).put("emotion", row.emotion).put("events", row.event))
+                    }
                 }
-                stream.acceptWaveform(samples, 16000)
-                checkAllowed()
-                recognizer.decode(stream)
-                val raw = recognizer.getResult(stream)
-                val row = SenseVoiceParser.parse(raw.text, raw.lang, raw.emotion, raw.event)
-                if (row.text.isNotEmpty() || row.event.isNotEmpty()) {
-                    val first = raw.timestamps.firstOrNull()?.times(1000)?.toLong() ?: 0L
-                    val end = SenseVoiceParser.millis(start + used).coerceAtLeast(1L)
-                    val begin = (SenseVoiceParser.millis(start) + first).coerceIn(0L, end - 1)
-                    result.put(JSONObject().put("start", begin).put("end", end).put("text", row.text)
-                        .put("speaker", speaker).put("language", row.language).put("emotion", row.emotion).put("events", row.event))
-                }
-                start += used
-                used = 0
+                start += count
+                val remain = used - count
+                if (remain > 0) block.copyInto(block, 0, count, used)
+                block.fill(0f, remain, used)
+                used = remain
             } finally {
+                padded.fill(0f)
+                samples.fill(0f)
                 stream.release()
             }
         }
@@ -399,10 +462,10 @@ internal class AiInferenceService : Service() {
                     pcm.copyInto(block, used, offset, offset + n)
                     used += n
                     offset += n
-                    if (used == block.size) submit()
+                    if (used == block.size) submit(flushAll = false)
                 }
             }
-            submit()
+            while (used > 0) submit(flushAll = true)
             return result.toString().also { require(it.length < 180000) }
         } finally {
             block.fill(0f)

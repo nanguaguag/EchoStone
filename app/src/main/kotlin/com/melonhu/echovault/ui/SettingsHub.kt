@@ -3,6 +3,7 @@ package com.melonhu.echovault.ui
 import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -42,6 +43,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,6 +70,7 @@ import com.melonhu.echovault.ui.components.TonalSectionCard
 import com.melonhu.echovault.ui.components.VaultDivider
 import com.melonhu.echovault.ui.theme.VaultDimens
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
@@ -133,7 +136,11 @@ internal fun SettingsHub(
         )
     }
 
-    when (route) {
+    AnimatedContent(
+        targetState = route,
+        transitionSpec = { slideFadeSpec(forward = targetState != SettingsRoute.ROOT) },
+        label = "设置子页切换"
+    ) { activeRoute -> when (activeRoute) {
         SettingsRoute.ROOT -> SettingsRootDirectory(
             diagnosticsState = diagnosticsState,
             timelineState = timelineState,
@@ -294,6 +301,9 @@ internal fun SettingsHub(
 
         SettingsRoute.SYSTEM -> {
             var showDeveloper by remember { mutableStateOf(false) }
+            var pruneStatus by remember { mutableStateOf<String?>(null) }
+            var pruning by remember { mutableStateOf(false) }
+            val sysScope = rememberCoroutineScope()
             LaunchedEffect(Unit) { actions.onRefresh() }
             if (showDeveloper) {
                 DeveloperDiagnosticsSheet(
@@ -351,6 +361,42 @@ internal fun SettingsHub(
                                 modifier = Modifier.fillMaxWidth()
                             ) { Text("重新查看新手引导") }
                             OutlinedButton(
+                                onClick = {
+                                    if (!pruning) {
+                                        pruning = true
+                                        sysScope.launch {
+                                            val count = withContext(Dispatchers.IO) {
+                                                runCatching {
+                                                    val storage = StorageTierManager.create(context)
+                                                    SqlcipherSegmentStore(context, storage).use {
+                                                        it.pruneMissingLocalSegments(storage.ceAudioRoot())
+                                                    }
+                                                }.getOrNull()
+                                            }
+                                            pruning = false
+                                            pruneStatus = when (count) {
+                                                null -> "清理失败，请稍后重试"
+                                                0 -> "没有缺失的录音索引"
+                                                else -> "已清理 $count 条缺失录音索引"
+                                            }
+                                            if (count != null && count > 0) {
+                                                actions.onRefresh()
+                                                timelineVm.refresh()
+                                            }
+                                        }
+                                    }
+                                },
+                                enabled = !pruning,
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text(if (pruning) "正在清理…" else "清理缺失录音索引") }
+                            pruneStatus?.let {
+                                Text(
+                                    text = it,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            OutlinedButton(
                                 onClick = { showDeveloper = true },
                                 modifier = Modifier.fillMaxWidth()
                             ) {
@@ -363,6 +409,7 @@ internal fun SettingsHub(
                 }
             }
         }
+    }
     }
 }
 

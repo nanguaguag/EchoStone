@@ -78,6 +78,7 @@ internal data class DiagnosticsUiState(
     val guardianArmed: Boolean = false,
     val serviceRunning: Boolean = false,
     val activeMode: CaptureSourceMode = CaptureSourceMode.IDLE,
+    val ambientSourceTag: String = "amb",
     val speakerAntiPollutionEnabled: Boolean = true,
     val minimalNotification: Boolean = true,
     val preferHotword: Boolean = false,
@@ -116,7 +117,7 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
         DiagnosticsUiState(
             pid = snapshot.pid, mic = snapshot.mic, voipActive = snapshot.voipActive, dashcam = snapshot.ramEnabled,
             ramActive = snapshot.ramActive, sosEnabled = snapshot.sosEnabled, sosReviewPending = snapshot.review, serviceRunning = snapshot.running,
-            guardianArmed = snapshot.armed, activeMode = snapshot.mode, speakerAntiPollutionEnabled = snapshot.speaker,
+            guardianArmed = snapshot.armed, activeMode = snapshot.mode, ambientSourceTag = snapshot.ambientTag, speakerAntiPollutionEnabled = snapshot.speaker,
             preferHotword = snapshot.preferHotword,
             minimalNotification = snapshot.minimalNotification, stealthMode = snapshot.stealthMode,
             nativeLoaded = snapshot.loaded, littleCoresPinned = snapshot.pinned, nativeMetrics = snapshot.metrics,
