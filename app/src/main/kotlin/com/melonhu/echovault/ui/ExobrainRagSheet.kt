@@ -1,6 +1,5 @@
 package com.melonhu.echovault.ui
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -92,7 +91,9 @@ internal fun ExobrainRagSubpage(
         job?.cancel()
         onBack()
     }
-    BackHandler(onBack = ::dismiss)
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { job?.cancel() }
+    }
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { job?.cancel() }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { job?.cancel() }
     LaunchedEffect(Unit) {

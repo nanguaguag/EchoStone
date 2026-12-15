@@ -4,9 +4,12 @@ import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -69,9 +72,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -161,13 +166,20 @@ internal fun MemoDisguiseScreen(
 ) {
     val context = LocalContext.current.applicationContext
     val haptic = LocalHapticFeedback.current
+    val focusManager = LocalFocusManager.current
     val scope = rememberCoroutineScope()
 
     var notes by remember(decoyOnly) { mutableStateOf<List<MemoNote>>(emptyList()) }
     var editing by remember(decoyOnly) { mutableStateOf<MemoNote?>(null) }
-    var searchOpen by remember { mutableStateOf(false) }
+    var searchFocused by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf("全部") }
+
+    BackHandler(enabled = editing == null && (query.isNotEmpty() || searchFocused)) {
+        query = ""
+        searchFocused = false
+        focusManager.clearFocus()
+    }
 
     LaunchedEffect(decoyOnly) {
         if (!decoyOnly) {
@@ -233,24 +245,22 @@ internal fun MemoDisguiseScreen(
                 topBar = {
                     TopAppBar(
                         title = {
-                            Column {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
                                 Text("备忘录", style = MaterialTheme.typography.headlineSmall)
-                                Text(
-                                    "${notes.size} 条笔记",
-                                    style = MaterialTheme.typography.labelSmall.tabular(),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        },
-                        actions = {
-                            IconButton(onClick = {
-                                searchOpen = !searchOpen
-                                if (!searchOpen) query = ""
-                            }) {
-                                Icon(
-                                    if (searchOpen) Icons.Outlined.Close else Icons.Outlined.Search,
-                                    contentDescription = if (searchOpen) "关闭搜索" else "搜索备忘录"
-                                )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh
+                                ) {
+                                    Text(
+                                        text = "${notes.size} 条",
+                                        style = MaterialTheme.typography.labelSmall.tabular(),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
+                                }
                             }
                         }
                     )
@@ -296,27 +306,114 @@ internal fun MemoDisguiseScreen(
                         .padding(horizontal = VaultDimens.ScreenHorizontal),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    AnimatedVisibility(
-                        visible = searchOpen,
-                        enter = expandVertically() + fadeIn(),
-                        exit = shrinkVertically() + fadeOut()
+                    val searchBorderColor by animateColorAsState(
+                        targetValue = if (searchFocused) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                        },
+                        label = "memoSearchBorder"
+                    )
+                    val searchContainerColor by animateColorAsState(
+                        targetValue = if (searchFocused) {
+                            MaterialTheme.colorScheme.surfaceContainerHighest
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        },
+                        label = "memoSearchContainer"
+                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = searchContainerColor,
+                        border = BorderStroke(1.dp, searchBorderColor),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
                     ) {
-                        OutlinedTextField(
-                            value = query,
-                            onValueChange = { query = it },
-                            placeholder = { Text("搜索标题或正文…") },
-                            leadingIcon = { Icon(Icons.Outlined.Search, null) },
-                            trailingIcon = if (query.isNotEmpty()) {
-                                {
-                                    IconButton(onClick = { query = "" }) {
-                                        Icon(Icons.Outlined.Close, contentDescription = "清空")
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (searchFocused || query.isNotEmpty()) {
+                                IconButton(
+                                    onClick = {
+                                        query = ""
+                                        searchFocused = false
+                                        focusManager.clearFocus()
+                                    },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        Icons.AutoMirrored.Outlined.ArrowBack,
+                                        contentDescription = "退出搜索",
+                                        modifier = Modifier.size(20.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            } else {
+                                Icon(
+                                    Icons.Outlined.Search,
+                                    contentDescription = null,
+                                    modifier = Modifier.padding(start = 4.dp).size(20.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Box(
+                                modifier = Modifier.weight(1f),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                if (query.isEmpty()) {
+                                    Text(
+                                        text = "搜索备忘录…",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                        maxLines = 1
+                                    )
+                                }
+                                BasicTextField(
+                                    value = query,
+                                    onValueChange = { query = it },
+                                    singleLine = true,
+                                    textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    ),
+                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .onFocusChanged { searchFocused = it.isFocused }
+                                )
+                            }
+                            AnimatedVisibility(
+                                visible = query.isNotEmpty(),
+                                enter = fadeIn() + scaleIn(initialScale = 0.85f),
+                                exit = fadeOut() + scaleOut(targetScale = 0.85f)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = "${filtered.size}",
+                                        style = MaterialTheme.typography.labelSmall.tabular(),
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    IconButton(
+                                        onClick = { query = "" },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Outlined.Close,
+                                            contentDescription = "清空搜索",
+                                            modifier = Modifier.size(18.dp),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
                                     }
                                 }
-                            } else null,
-                            singleLine = true,
-                            shape = MaterialTheme.shapes.large,
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                            }
+                        }
                     }
 
                     Row(

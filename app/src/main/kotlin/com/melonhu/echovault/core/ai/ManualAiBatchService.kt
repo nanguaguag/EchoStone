@@ -34,8 +34,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.time.Instant
-import java.time.LocalDate
 import java.time.ZoneId
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
 internal enum class AiTaskStage(val title: String, val modelLabel: String) {
@@ -44,6 +44,12 @@ internal enum class AiTaskStage(val title: String, val modelLabel: String) {
     HEALTH("声音健康", "CED AudioSet"),
     VECTOR("语义索引", "BGE-small-zh"),
     DIGEST("每日简报", "Qwen 3B")
+}
+
+internal enum class AiPipelineRunMode {
+    IDLE,
+    AUTO_FOREGROUND,
+    MANUAL_BACKGROUND
 }
 
 internal data class AiStageProgress(
@@ -61,10 +67,13 @@ internal data class AiStageProgress(
 internal data class AiPipelineState(
     val running: Boolean = false,
     val manualBackground: Boolean = false,
+    val runMode: AiPipelineRunMode = AiPipelineRunMode.IDLE,
     val paused: Boolean = false,
     val activeStage: AiTaskStage? = null,
     val stages: List<AiStageProgress> = AiTaskStage.entries.map { AiStageProgress(it) },
-    val statusMessage: String = ""
+    val statusMessage: String = "",
+    val latestSegmentId: Long = 0L,
+    val digestRevision: Int = 0
 ) {
     val totalPendingInstalled: Int
         get() = stages.filter { it.installed }.sumOf { it.pending }
@@ -83,100 +92,207 @@ internal object ManualAiCoordinator {
     private val mutable = MutableStateFlow(AiPipelineState())
     val state: StateFlow<AiPipelineState> = mutable.asStateFlow()
 
+    private val stageNoteOverrides = ConcurrentHashMap<AiTaskStage, String>()
     private val reqSeq = AtomicLong(4_000_000L)
+    private val autoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    @Volatile private var autoJob: Job? = null
+    @Volatile private var userPausedAutoSession: Boolean = false
+
     fun nextRequestId(): Long = reqSeq.incrementAndGet()
 
-    suspend fun refresh(context: Context, activeStage: AiTaskStage? = null) = withContext(Dispatchers.IO) {
+    fun setStageNote(stage: AiTaskStage, note: String?) {
+        if (note.isNullOrBlank()) stageNoteOverrides.remove(stage) else stageNoteOverrides[stage] = note
+    }
+
+    fun clearStageNotes() = stageNoteOverrides.clear()
+
+    fun resetAutoSessionPause() {
+        userPausedAutoSession = false
+    }
+
+    fun isUserPausedThisSession(): Boolean = userPausedAutoSession
+
+    fun pauseAutoForeground(userInitiated: Boolean) {
+        if (userInitiated) userPausedAutoSession = true
+        val active = autoJob
+        autoJob = null
+        active?.cancel()
+        if (mutable.value.runMode == AiPipelineRunMode.AUTO_FOREGROUND) {
+            updateRunning(
+                running = false,
+                runMode = AiPipelineRunMode.IDLE,
+                paused = userInitiated,
+                activeStage = null,
+                statusMessage = if (userInitiated) "已手动暂停离线处理" else ""
+            )
+        }
+    }
+
+    fun startAutoForeground(context: Context, force: Boolean = false) {
         val app = context.applicationContext
-        val storage = StorageTierManager.create(app)
-        if (storage.currentTier() != StorageTier.CE_HOT_VAULT) return@withContext
-        val models = ModelManager(storage)
-        val asrInstalled = models.installed(ModelManager.sense) && models.installed(ModelManager.tokens)
-        val campInstalled = models.installed(ModelManager.camp)
-        val cedInstalled = models.installed(ModelManager.ced) && models.installed(ModelManager.labels)
-        val bgeInstalled = models.installed(ModelManager.bge) && models.installed(ModelManager.vocab)
-        val qwenInstalled = models.installed(ModelManager.qwen)
-        val yesterday = LocalDate.now().minusDays(1).toString()
-
-        val counts = runCatching {
-            SqlcipherSegmentStore(app, storage).use { it.aiPipelineCounts(yesterday) }
-        }.getOrNull() ?: return@withContext
-
-        mutable.update { current ->
-            val runningStage = activeStage ?: if (current.running) current.activeStage else null
-            val stages = listOf(
-                AiStageProgress(
-                    stage = AiTaskStage.ASR,
-                    installed = asrInstalled,
-                    done = counts.asrDone,
-                    total = counts.asrTotal,
-                    running = runningStage == AiTaskStage.ASR,
-                    note = when {
-                        !asrInstalled -> "未安装模型"
-                        counts.asrTotal == 0 -> "暂无录音"
-                        counts.asrDone >= counts.asrTotal -> "已全部转写"
-                        else -> "剩余 ${counts.asrTotal - counts.asrDone} 条"
-                    }
-                ),
-                AiStageProgress(
-                    stage = AiTaskStage.SPEAKER,
-                    installed = campInstalled,
-                    done = counts.speakerEnrolled,
-                    total = counts.speakerEnrolled + counts.speakerPending,
-                    running = runningStage == AiTaskStage.SPEAKER,
-                    note = when {
-                        !campInstalled -> "未安装模型"
-                        counts.speakerPending > 0 -> "待登记 ${counts.speakerPending} 条"
-                        counts.speakerEnrolled > 0 -> "已登记 ${counts.speakerEnrolled} 个声纹"
-                        else -> "暂无待登记队列"
-                    }
-                ),
-                AiStageProgress(
-                    stage = AiTaskStage.HEALTH,
-                    installed = cedInstalled,
-                    done = counts.healthDone,
-                    total = counts.healthTotal,
-                    running = runningStage == AiTaskStage.HEALTH,
-                    note = when {
-                        !cedInstalled -> "未安装模型"
-                        counts.healthTotal == 0 -> "暂无录音"
-                        counts.healthDone >= counts.healthTotal -> "已全部标注"
-                        else -> "剩余 ${counts.healthTotal - counts.healthDone} 条"
-                    }
-                ),
-                AiStageProgress(
-                    stage = AiTaskStage.VECTOR,
-                    installed = bgeInstalled,
-                    done = counts.vectorDone,
-                    total = counts.vectorTotal,
-                    running = runningStage == AiTaskStage.VECTOR,
-                    note = when {
-                        !bgeInstalled -> "未安装模型"
-                        counts.vectorTotal == 0 -> "暂无转写文本"
-                        counts.vectorDone >= counts.vectorTotal -> "索引已同步"
-                        else -> "剩余 ${counts.vectorTotal - counts.vectorDone} 条"
-                    }
-                ),
-                AiStageProgress(
-                    stage = AiTaskStage.DIGEST,
-                    installed = qwenInstalled,
-                    done = if (counts.digestDone) 1 else 0,
-                    total = 1,
-                    running = runningStage == AiTaskStage.DIGEST,
-                    note = when {
-                        !qwenInstalled -> "未安装模型"
-                        counts.digestDone -> "昨日简报已生成"
-                        else -> "待生成昨日简报"
+        val current = mutable.value
+        if (current.runMode == AiPipelineRunMode.MANUAL_BACKGROUND && current.running) return
+        if (!force && userPausedAutoSession) return
+        if (autoJob?.isActive == true) return
+        autoJob = autoScope.launch {
+            try {
+                val storage = StorageTierManager.create(app)
+                if (storage.currentTier() != StorageTier.CE_HOT_VAULT) return@launch
+                refresh(app)
+                val settings = TranscriptionPrefs.load(app)
+                if (!settings.autoTranscribeOnOpen) return@launch
+                if (!AiBatchPolicy.foregroundAsrEligible(app)) return@launch
+                if (mutable.value.totalPendingInstalled <= 0) return@launch
+                clearStageNotes()
+                val outcome = executeOfflinePipeline(
+                    app = app,
+                    stageFilter = null,
+                    manualBackground = false,
+                    shouldContinue = { isActive && mutable.value.runMode != AiPipelineRunMode.MANUAL_BACKGROUND },
+                    onStageUpdate = { stage, message ->
+                        updateRunning(
+                            running = true,
+                            runMode = AiPipelineRunMode.AUTO_FOREGROUND,
+                            paused = false,
+                            activeStage = stage,
+                            statusMessage = message
+                        )
+                        refresh(app, stage)
                     }
                 )
-            )
-            current.copy(stages = stages)
+                if (mutable.value.runMode == AiPipelineRunMode.AUTO_FOREGROUND) {
+                    updateRunning(
+                        running = false,
+                        runMode = AiPipelineRunMode.IDLE,
+                        paused = outcome.stoppedByGuard,
+                        activeStage = null,
+                        statusMessage = outcome.message
+                    )
+                    refresh(app, null)
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                if (mutable.value.runMode == AiPipelineRunMode.AUTO_FOREGROUND) {
+                    updateRunning(
+                        running = false,
+                        runMode = AiPipelineRunMode.IDLE,
+                        paused = false,
+                        activeStage = null,
+                        statusMessage = ""
+                    )
+                    runCatching { refresh(app, null) }
+                }
+            } finally {
+                autoJob = null
+            }
         }
+    }
+
+    suspend fun refresh(context: Context, activeStage: AiTaskStage? = null): SqlcipherSegmentStore.AiPipelineCounts? =
+        withContext(Dispatchers.IO) {
+            val app = context.applicationContext
+            val storage = StorageTierManager.create(app)
+            if (storage.currentTier() != StorageTier.CE_HOT_VAULT) return@withContext null
+            val models = ModelManager(storage)
+            val asrInstalled = models.installed(ModelManager.sense) && models.installed(ModelManager.tokens)
+            val campInstalled = models.installed(ModelManager.camp)
+            val cedInstalled = models.installed(ModelManager.ced) && models.installed(ModelManager.labels)
+            val bgeInstalled = models.installed(ModelManager.bge) && models.installed(ModelManager.vocab)
+            val qwenInstalled = models.installed(ModelManager.qwen)
+
+            val counts = runCatching {
+                SqlcipherSegmentStore(app, storage).use { it.aiPipelineCounts() }
+            }.getOrNull() ?: return@withContext null
+
+            mutable.update { current ->
+                val runningStage = activeStage ?: if (current.running) current.activeStage else null
+                val digestOverride = stageNoteOverrides[AiTaskStage.DIGEST]
+                val stages = listOf(
+                    AiStageProgress(
+                        stage = AiTaskStage.ASR,
+                        installed = asrInstalled,
+                        done = counts.asrDone,
+                        total = counts.asrTotal,
+                        running = runningStage == AiTaskStage.ASR,
+                        note = stageNoteOverrides[AiTaskStage.ASR] ?: when {
+                            !asrInstalled -> "未安装模型"
+                            counts.asrTotal == 0 -> "暂无录音"
+                            counts.asrDone >= counts.asrTotal -> "已全部转写"
+                            else -> "剩余 ${counts.asrTotal - counts.asrDone} 条"
+                        }
+                    ),
+                    AiStageProgress(
+                        stage = AiTaskStage.SPEAKER,
+                        installed = campInstalled,
+                        done = counts.speakerEnrolled,
+                        total = counts.speakerEnrolled + counts.speakerPending,
+                        running = runningStage == AiTaskStage.SPEAKER,
+                        note = stageNoteOverrides[AiTaskStage.SPEAKER] ?: when {
+                            !campInstalled -> "未安装模型"
+                            counts.speakerPending > 0 -> "待登记 ${counts.speakerPending} 条"
+                            counts.speakerEnrolled > 0 -> "已登记 ${counts.speakerEnrolled} 个声纹"
+                            else -> "暂无待登记队列"
+                        }
+                    ),
+                    AiStageProgress(
+                        stage = AiTaskStage.HEALTH,
+                        installed = cedInstalled,
+                        done = counts.healthDone,
+                        total = counts.healthTotal,
+                        running = runningStage == AiTaskStage.HEALTH,
+                        note = stageNoteOverrides[AiTaskStage.HEALTH] ?: when {
+                            !cedInstalled -> "未安装模型"
+                            counts.healthTotal == 0 -> "暂无录音"
+                            counts.healthDone >= counts.healthTotal -> "已全部标注"
+                            else -> "剩余 ${counts.healthTotal - counts.healthDone} 条"
+                        }
+                    ),
+                    AiStageProgress(
+                        stage = AiTaskStage.VECTOR,
+                        installed = bgeInstalled,
+                        done = counts.vectorDone,
+                        total = counts.vectorTotal,
+                        running = runningStage == AiTaskStage.VECTOR,
+                        note = stageNoteOverrides[AiTaskStage.VECTOR] ?: when {
+                            !bgeInstalled -> "未安装模型"
+                            counts.vectorTotal == 0 -> "暂无转写文本"
+                            counts.vectorDone >= counts.vectorTotal -> "索引已同步"
+                            else -> "剩余 ${counts.vectorTotal - counts.vectorDone} 条"
+                        }
+                    ),
+                    AiStageProgress(
+                        stage = AiTaskStage.DIGEST,
+                        installed = qwenInstalled,
+                        done = counts.digestDoneCount,
+                        total = counts.digestTotalCount,
+                        running = runningStage == AiTaskStage.DIGEST,
+                        note = digestOverride ?: when {
+                            !qwenInstalled -> "未安装模型"
+                            counts.digestTotalCount == 0 -> "暂无可汇总转写"
+                            counts.digestDoneCount >= counts.digestTotalCount -> "近 ${counts.digestTotalCount} 日简报已生成"
+                            else -> "待生成 ${counts.digestTotalCount - counts.digestDoneCount} 日简报"
+                        }
+                    )
+                )
+                val prevDigestDone = current.stages.firstOrNull { it.stage == AiTaskStage.DIGEST }?.done ?: 0
+                current.copy(
+                    stages = stages,
+                    latestSegmentId = counts.latestSegmentId,
+                    digestRevision = if (counts.digestDoneCount > prevDigestDone) current.digestRevision + 1 else current.digestRevision
+                )
+            }
+            counts
+        }
+
+    internal fun bumpDigestRevision() {
+        mutable.update { it.copy(digestRevision = it.digestRevision + 1) }
     }
 
     internal fun updateRunning(
         running: Boolean,
-        manualBackground: Boolean,
+        runMode: AiPipelineRunMode,
         paused: Boolean,
         activeStage: AiTaskStage?,
         statusMessage: String = ""
@@ -184,7 +300,8 @@ internal object ManualAiCoordinator {
         mutable.update { current ->
             current.copy(
                 running = running,
-                manualBackground = manualBackground,
+                manualBackground = runMode == AiPipelineRunMode.MANUAL_BACKGROUND && running,
+                runMode = if (running) runMode else AiPipelineRunMode.IDLE,
                 paused = paused,
                 activeStage = activeStage,
                 stages = current.stages.map { it.copy(running = running && it.stage == activeStage) },
@@ -192,6 +309,307 @@ internal object ManualAiCoordinator {
             )
         }
     }
+}
+
+internal data class PipelineRunOutcome(
+    val stoppedByGuard: Boolean,
+    val message: String
+)
+
+/**
+ * Shared sequential offline AI pipeline executor used by both:
+ * - Auto foreground runs (all installed models in order; pauses when backgrounded)
+ * - Manual foreground-service runs ([ManualAiBatchService]; continues in background)
+ */
+internal suspend fun executeOfflinePipeline(
+    app: Context,
+    stageFilter: AiTaskStage?,
+    manualBackground: Boolean,
+    shouldContinue: () -> Boolean,
+    onStageUpdate: suspend (AiTaskStage, String) -> Unit
+): PipelineRunOutcome {
+    val storage = StorageTierManager.create(app)
+    if (storage.currentTier() != StorageTier.CE_HOT_VAULT) {
+        return PipelineRunOutcome(stoppedByGuard = false, message = "设备尚未解锁，无法访问加密存储")
+    }
+    fun stagePolicyAllowed(): Boolean = if (manualBackground) {
+        AiBatchPolicy.manualBackgroundEligible(app)
+    } else {
+        AiBatchPolicy.foregroundAsrEligible(app)
+    }
+    if (!stagePolicyAllowed()) {
+        return PipelineRunOutcome(stoppedByGuard = true, message = "设备电量、温度或内存受限，已暂停")
+    }
+    val models = ModelManager(storage)
+    val engine = SenseVoiceAsrEngine(app, storage)
+    val targets = if (stageFilter != null) listOf(stageFilter) else listOf(
+        AiTaskStage.SPEAKER,
+        AiTaskStage.ASR,
+        AiTaskStage.HEALTH,
+        AiTaskStage.VECTOR,
+        AiTaskStage.DIGEST
+    )
+    var stoppedByGuard = false
+    var customFailureMessage: String? = null
+    val maxPasses = if (stageFilter != null) 1 else 6
+
+    SqlcipherSegmentStore(app, storage).use { store ->
+        for (pass in 0 until maxPasses) {
+            var didWorkThisPass = false
+            for (stage in targets) {
+                if (!shouldContinue()) break
+                if (!stagePolicyAllowed()) {
+                    stoppedByGuard = true
+                    break
+                }
+                when (stage) {
+                    AiTaskStage.SPEAKER -> if (models.installed(ModelManager.camp)) {
+                        val pending = store.speakers.pending()
+                        if (pending.isNotEmpty()) {
+                            didWorkThisPass = true
+                            onStageUpdate(AiTaskStage.SPEAKER, "正在登记待处理声纹…")
+                            val windowPrefs = app.getSharedPreferences("enroll_windows", 0)
+                            for ((uuid, relative) in pending) {
+                                if (!shouldContinue()) break
+                                if (!stagePolicyAllowed()) {
+                                    stoppedByGuard = true
+                                    break
+                                }
+                                val file = File(storage.ceAudioRoot(), relative)
+                                if (!file.isFile) continue
+                                val parts = windowPrefs.getString(uuid, null)?.split(':')
+                                val startMs = parts?.getOrNull(0)?.toLongOrNull() ?: 0L
+                                val endMs = parts?.getOrNull(1)?.toLongOrNull() ?: 0L
+                                val sample = try {
+                                    engine.enroll(
+                                        file, startMs, endMs,
+                                        foreground = !manualBackground,
+                                        manual = manualBackground,
+                                        requestId = ManualAiCoordinator.nextRequestId()
+                                    )
+                                } catch (cancel: CancellationException) {
+                                    throw cancel
+                                } catch (_: Exception) {
+                                    continue
+                                }
+                                try {
+                                    store.speakers.complete(uuid, sample)
+                                    windowPrefs.edit().remove(uuid).apply()
+                                } catch (_: IllegalArgumentException) {
+                                    store.speakers.dropQueued(uuid)
+                                    windowPrefs.edit().remove(uuid).apply()
+                                } finally {
+                                    sample.fill(0f)
+                                }
+                                ManualAiCoordinator.refresh(app, AiTaskStage.SPEAKER)
+                            }
+                        }
+                    }
+
+                    AiTaskStage.ASR -> if (models.installed(ModelManager.sense) && models.installed(ModelManager.tokens)) {
+                        val failedIds = mutableSetOf<Long>()
+                        var consecutiveFailures = 0
+                        while (shouldContinue()) {
+                            if (!stagePolicyAllowed()) {
+                                stoppedByGuard = true
+                                break
+                            }
+                            val batch = store.pendingAsr(newestFirst = true).filterNot { it.id in failedIds }
+                            if (batch.isEmpty()) break
+                            didWorkThisPass = true
+                            onStageUpdate(AiTaskStage.ASR, "正在离线语音转写…")
+                            for (row in batch) {
+                                if (!shouldContinue()) break
+                                if (!stagePolicyAllowed()) {
+                                    stoppedByGuard = true
+                                    break
+                                }
+                                val file = File(storage.ceAudioRoot(), row.relativePath)
+                                if (!file.isFile || file.length() != row.sizeBytes || !file.canRead()) {
+                                    store.skipAsr(row.id)
+                                    consecutiveFailures = 0
+                                } else {
+                                    val res = engine.transcribeSegment(
+                                        opusFilePath = file.path,
+                                        foreground = !manualBackground,
+                                        requestId = ManualAiCoordinator.nextRequestId(),
+                                        manual = manualBackground
+                                    )
+                                    if (res.isSuccess) {
+                                        consecutiveFailures = 0
+                                    } else if (res.exceptionOrNull() is CorruptAudioException) {
+                                        store.skipAsr(row.id)
+                                        consecutiveFailures = 0
+                                    } else {
+                                        failedIds.add(row.id)
+                                        consecutiveFailures++
+                                        if (consecutiveFailures >= 3) break
+                                        delay(350)
+                                        continue
+                                    }
+                                }
+                                ManualAiCoordinator.refresh(app, AiTaskStage.ASR)
+                            }
+                            if (stoppedByGuard || consecutiveFailures >= 3) break
+                        }
+                    }
+
+                    AiTaskStage.HEALTH -> if (models.installed(ModelManager.ced) && models.installed(ModelManager.labels)) {
+                        val phrase = app.getSharedPreferences("kws", 0).getString("phrase", "").orEmpty()
+                        val blocked = mutableSetOf<String>()
+                        var passes = 0
+                        while (shouldContinue() && passes < 16) {
+                            if (!stagePolicyAllowed()) {
+                                stoppedByGuard = true
+                                break
+                            }
+                            val batch = store.pendingHealth().filterNot { it.segmentUuid in blocked }
+                            if (batch.isEmpty()) break
+                            didWorkThisPass = true
+                            passes++
+                            onStageUpdate(AiTaskStage.HEALTH, "正在分析声音健康事件…")
+                            for (row in batch) {
+                                if (!shouldContinue()) break
+                                if (!stagePolicyAllowed()) {
+                                    stoppedByGuard = true
+                                    break
+                                }
+                                val file = File(storage.ceAudioRoot(), row.relativePath)
+                                if (!file.isFile || file.length() != row.sizeBytes) {
+                                    store.health.skipCorrupt(row.segmentUuid)
+                                    continue
+                                }
+                                try {
+                                    val hour = Instant.ofEpochMilli(row.startEpochMs)
+                                        .atZone(ZoneId.systemDefault()).hour
+                                    val sleep = (row.flags and SegmentRecord.FLAG_SLEEP != 0) || hour >= 22 || hour < 7
+                                    val result = engine.health(
+                                        file, sleep, phrase,
+                                        manual = true,
+                                        requestId = ManualAiCoordinator.nextRequestId()
+                                    )
+                                    store.health.commit(row.segmentUuid, result)
+                                } catch (cancel: CancellationException) {
+                                    throw cancel
+                                } catch (_: CorruptAudioException) {
+                                    store.health.skipCorrupt(row.segmentUuid)
+                                } catch (_: Exception) {
+                                    blocked.add(row.segmentUuid)
+                                }
+                                ManualAiCoordinator.refresh(app, AiTaskStage.HEALTH)
+                            }
+                            if (stoppedByGuard) break
+                        }
+                    }
+
+                    AiTaskStage.VECTOR -> if (models.installed(ModelManager.bge) && models.installed(ModelManager.vocab)) {
+                        while (shouldContinue()) {
+                            if (!stagePolicyAllowed()) {
+                                stoppedByGuard = true
+                                break
+                            }
+                            val pending = store.vectors.pending()
+                            if (pending.isEmpty()) break
+                            didWorkThisPass = true
+                            onStageUpdate(AiTaskStage.VECTOR, "正在建立语义向量索引…")
+                            val vectors = try {
+                                engine.embed(
+                                    pending.map { it.text },
+                                    manual = true,
+                                    requestId = ManualAiCoordinator.nextRequestId()
+                                )
+                            } catch (cancel: CancellationException) {
+                                throw cancel
+                            } catch (_: Exception) {
+                                break
+                            }
+                            store.vectors.insert(pending, vectors)
+                            ManualAiCoordinator.refresh(app, AiTaskStage.VECTOR)
+                        }
+                    }
+
+                    AiTaskStage.DIGEST -> if (models.installed(ModelManager.qwen)) {
+                        val pendingDays = store.digests.pendingDigestDays(lookbackDays = 7)
+                        val targetDays = when {
+                            pendingDays.isNotEmpty() -> pendingDays
+                            stageFilter == AiTaskStage.DIGEST ->
+                                store.digests.recentDigestStatus(lookbackDays = 7).firstOrNull()?.first?.let { listOf(it) }.orEmpty()
+                            else -> emptyList()
+                        }
+                        if (targetDays.isEmpty()) {
+                            if (stageFilter == AiTaskStage.DIGEST) {
+                                ManualAiCoordinator.setStageNote(AiTaskStage.DIGEST, "近 7 日暂无可汇总的转写文本")
+                                customFailureMessage = "近 7 日暂无可汇总的转写文本"
+                            }
+                        } else {
+                            val denyReason = LlmPolicy.ineligibleReason(app, requireInteractive = !manualBackground)
+                            if (denyReason != null) {
+                                ManualAiCoordinator.setStageNote(AiTaskStage.DIGEST, denyReason)
+                                if (stageFilter == AiTaskStage.DIGEST) {
+                                    stoppedByGuard = true
+                                    customFailureMessage = denyReason
+                                }
+                            } else {
+                                didWorkThisPass = true
+                                val worker = DailyDigestWorker(app, engine, store.digests)
+                                for (dayIso in targetDays) {
+                                    if (!shouldContinue()) break
+                                    val loopDeny = LlmPolicy.ineligibleReason(app, requireInteractive = !manualBackground)
+                                    if (loopDeny != null) {
+                                        ManualAiCoordinator.setStageNote(AiTaskStage.DIGEST, loopDeny)
+                                        if (stageFilter == AiTaskStage.DIGEST) {
+                                            stoppedByGuard = true
+                                            customFailureMessage = loopDeny
+                                        }
+                                        break
+                                    }
+                                    ManualAiCoordinator.setStageNote(AiTaskStage.DIGEST, "正在汇总 $dayIso…")
+                                    onStageUpdate(AiTaskStage.DIGEST, "正在使用 Qwen 3B 生成 $dayIso 简报…")
+                                    val result = worker.summarizeDay(
+                                        dateIso = dayIso,
+                                        manual = true,
+                                        nextRequestId = ManualAiCoordinator::nextRequestId,
+                                        onChunkProgress = { done, total ->
+                                            ManualAiCoordinator.setStageNote(
+                                                AiTaskStage.DIGEST,
+                                                "正在生成 $dayIso 简报（$done/$total 段）…"
+                                            )
+                                        }
+                                    )
+                                    if (result.isSuccess) {
+                                        ManualAiCoordinator.setStageNote(AiTaskStage.DIGEST, null)
+                                        ManualAiCoordinator.bumpDigestRevision()
+                                    } else {
+                                        val err = result.exceptionOrNull()?.message ?: "Qwen 3B 简报生成失败"
+                                        ManualAiCoordinator.setStageNote(AiTaskStage.DIGEST, err)
+                                        if (stageFilter == AiTaskStage.DIGEST) {
+                                            stoppedByGuard = true
+                                            customFailureMessage = err
+                                        }
+                                        break
+                                    }
+                                    ManualAiCoordinator.refresh(app, AiTaskStage.DIGEST)
+                                }
+                            }
+                        }
+                    }
+                }
+                if (stoppedByGuard || !shouldContinue()) break
+            }
+            if (stoppedByGuard || !shouldContinue() || !didWorkThisPass) break
+            // Check whether newly recorded segments arrived while processing.
+            val counts = ManualAiCoordinator.refresh(app)
+            val morePending = counts != null && (
+                (models.installed(ModelManager.sense) && models.installed(ModelManager.tokens) && counts.asrDone < counts.asrTotal) ||
+                    (models.installed(ModelManager.ced) && models.installed(ModelManager.labels) && counts.healthDone < counts.healthTotal) ||
+                    (models.installed(ModelManager.bge) && models.installed(ModelManager.vocab) && counts.vectorDone < counts.vectorTotal)
+                )
+            if (!morePending) break
+        }
+    }
+
+    val finalMsg = customFailureMessage ?: if (stoppedByGuard) "因设备温度或内存限制已暂停" else "离线处理已完成"
+    return PipelineRunOutcome(stoppedByGuard = stoppedByGuard, message = finalMsg)
 }
 
 /**
@@ -209,9 +627,10 @@ internal class ManualAiBatchService : Service() {
             ACTION_PAUSE -> {
                 activeJob?.cancel()
                 activeJob = null
+                ManualAiCoordinator.pauseAutoForeground(userInitiated = true)
                 ManualAiCoordinator.updateRunning(
                     running = false,
-                    manualBackground = false,
+                    runMode = AiPipelineRunMode.IDLE,
                     paused = true,
                     activeStage = null,
                     statusMessage = "已手动暂停离线处理"
@@ -224,6 +643,9 @@ internal class ManualAiBatchService : Service() {
             ACTION_START -> {
                 val filterName = intent.getStringExtra(EXTRA_STAGE)
                 val filter = filterName?.let { name -> AiTaskStage.entries.firstOrNull { it.name == name } }
+                ManualAiCoordinator.resetAutoSessionPause()
+                ManualAiCoordinator.pauseAutoForeground(userInitiated = false)
+                ManualAiCoordinator.clearStageNotes()
                 startForegroundWithNotification("正在准备离线处理…")
                 activeJob?.cancel()
                 activeJob = serviceScope.launch { runPipeline(filter) }
@@ -280,220 +702,25 @@ internal class ManualAiBatchService : Service() {
     }
 
     private suspend fun runPipeline(stageFilter: AiTaskStage?) {
-        val app = applicationContext
-        val storage = StorageTierManager.create(app)
-        if (storage.currentTier() != StorageTier.CE_HOT_VAULT) {
-            finishRun(paused = false, message = "设备尚未解锁，无法访问加密存储")
-            return
-        }
-        if (!AiBatchPolicy.manualBackgroundEligible(app)) {
-            finishRun(paused = true, message = "设备温度过高或内存不足，已暂停")
-            return
-        }
-        val models = ModelManager(storage)
-        val engine = SenseVoiceAsrEngine(app, storage)
-        val targets = if (stageFilter != null) listOf(stageFilter) else listOf(
-            AiTaskStage.SPEAKER,
-            AiTaskStage.ASR,
-            AiTaskStage.HEALTH,
-            AiTaskStage.VECTOR,
-            AiTaskStage.DIGEST
-        )
-        var stoppedByGuard = false
         try {
-            SqlcipherSegmentStore(app, storage).use { store ->
-                for (stage in targets) {
-                    if (!coroutineContextActive()) break
-                    if (!AiBatchPolicy.manualBackgroundEligible(app)) {
-                        stoppedByGuard = true
-                        break
-                    }
-                    when (stage) {
-                        AiTaskStage.SPEAKER -> if (models.installed(ModelManager.camp)) {
-                            val pending = store.speakers.pending()
-                            if (pending.isNotEmpty()) {
-                                setStage(AiTaskStage.SPEAKER, "正在登记待处理声纹…")
-                                val windowPrefs = app.getSharedPreferences("enroll_windows", 0)
-                                for ((uuid, relative) in pending) {
-                                    if (!AiBatchPolicy.manualBackgroundEligible(app)) {
-                                        stoppedByGuard = true
-                                        break
-                                    }
-                                    val file = File(storage.ceAudioRoot(), relative)
-                                    if (!file.isFile) continue
-                                    val parts = windowPrefs.getString(uuid, null)?.split(':')
-                                    val startMs = parts?.getOrNull(0)?.toLongOrNull() ?: 0L
-                                    val endMs = parts?.getOrNull(1)?.toLongOrNull() ?: 0L
-                                    val sample = try {
-                                        engine.enroll(
-                                            file, startMs, endMs,
-                                            manual = true,
-                                            requestId = ManualAiCoordinator.nextRequestId()
-                                        )
-                                    } catch (cancel: CancellationException) {
-                                        throw cancel
-                                    } catch (_: Exception) {
-                                        continue
-                                    }
-                                    try {
-                                        store.speakers.complete(uuid, sample)
-                                        windowPrefs.edit().remove(uuid).apply()
-                                    } catch (_: IllegalArgumentException) {
-                                        store.speakers.dropQueued(uuid)
-                                        windowPrefs.edit().remove(uuid).apply()
-                                    } finally {
-                                        sample.fill(0f)
-                                    }
-                                    ManualAiCoordinator.refresh(app, AiTaskStage.SPEAKER)
-                                }
-                            }
-                        }
-
-                        AiTaskStage.ASR -> if (models.installed(ModelManager.sense) && models.installed(ModelManager.tokens)) {
-                            val failedIds = mutableSetOf<Long>()
-                            var consecutiveFailures = 0
-                            while (coroutineContextActive()) {
-                                if (!AiBatchPolicy.manualBackgroundEligible(app)) {
-                                    stoppedByGuard = true
-                                    break
-                                }
-                                val batch = store.pendingAsr(newestFirst = true).filterNot { it.id in failedIds }
-                                if (batch.isEmpty()) break
-                                setStage(AiTaskStage.ASR, "正在离线语音转写…")
-                                for (row in batch) {
-                                    if (!AiBatchPolicy.manualBackgroundEligible(app)) {
-                                        stoppedByGuard = true
-                                        break
-                                    }
-                                    val file = File(storage.ceAudioRoot(), row.relativePath)
-                                    if (!file.isFile || file.length() != row.sizeBytes || !file.canRead()) {
-                                        store.skipAsr(row.id)
-                                        consecutiveFailures = 0
-                                    } else {
-                                        val res = engine.transcribeSegment(
-                                            opusFilePath = file.path,
-                                            foreground = false,
-                                            requestId = ManualAiCoordinator.nextRequestId(),
-                                            manual = true
-                                        )
-                                        if (res.isSuccess) {
-                                            consecutiveFailures = 0
-                                        } else if (res.exceptionOrNull() is CorruptAudioException) {
-                                            store.skipAsr(row.id)
-                                            consecutiveFailures = 0
-                                        } else {
-                                            failedIds.add(row.id)
-                                            consecutiveFailures++
-                                            if (consecutiveFailures >= 3) break
-                                            delay(350)
-                                            continue
-                                        }
-                                    }
-                                    ManualAiCoordinator.refresh(app, AiTaskStage.ASR)
-                                }
-                                if (stoppedByGuard || consecutiveFailures >= 3) break
-                            }
-                        }
-
-                        AiTaskStage.HEALTH -> if (models.installed(ModelManager.ced) && models.installed(ModelManager.labels)) {
-                            val phrase = app.getSharedPreferences("kws", 0).getString("phrase", "").orEmpty()
-                            val blocked = mutableSetOf<String>()
-                            var passes = 0
-                            while (coroutineContextActive() && passes < 16) {
-                                if (!AiBatchPolicy.manualBackgroundEligible(app)) {
-                                    stoppedByGuard = true
-                                    break
-                                }
-                                val batch = store.pendingHealth().filterNot { it.segmentUuid in blocked }
-                                if (batch.isEmpty()) break
-                                passes++
-                                setStage(AiTaskStage.HEALTH, "正在分析声音健康事件…")
-                                for (row in batch) {
-                                    if (!AiBatchPolicy.manualBackgroundEligible(app)) {
-                                        stoppedByGuard = true
-                                        break
-                                    }
-                                    val file = File(storage.ceAudioRoot(), row.relativePath)
-                                    if (!file.isFile || file.length() != row.sizeBytes) {
-                                        store.health.skipCorrupt(row.segmentUuid)
-                                        continue
-                                    }
-                                    try {
-                                        val hour = Instant.ofEpochMilli(row.startEpochMs)
-                                            .atZone(ZoneId.systemDefault()).hour
-                                        val sleep = (row.flags and SegmentRecord.FLAG_SLEEP != 0) || hour >= 22 || hour < 7
-                                        val result = engine.health(
-                                            file, sleep, phrase,
-                                            manual = true,
-                                            requestId = ManualAiCoordinator.nextRequestId()
-                                        )
-                                        store.health.commit(row.segmentUuid, result)
-                                    } catch (cancel: CancellationException) {
-                                        throw cancel
-                                    } catch (_: CorruptAudioException) {
-                                        store.health.skipCorrupt(row.segmentUuid)
-                                    } catch (_: Exception) {
-                                        blocked.add(row.segmentUuid)
-                                    }
-                                    ManualAiCoordinator.refresh(app, AiTaskStage.HEALTH)
-                                }
-                                if (stoppedByGuard) break
-                            }
-                        }
-
-                        AiTaskStage.VECTOR -> if (models.installed(ModelManager.bge) && models.installed(ModelManager.vocab)) {
-                            while (coroutineContextActive()) {
-                                if (!AiBatchPolicy.manualBackgroundEligible(app)) {
-                                    stoppedByGuard = true
-                                    break
-                                }
-                                val pending = store.vectors.pending()
-                                if (pending.isEmpty()) break
-                                setStage(AiTaskStage.VECTOR, "正在建立语义向量索引…")
-                                val vectors = try {
-                                    engine.embed(
-                                        pending.map { it.text },
-                                        manual = true,
-                                        requestId = ManualAiCoordinator.nextRequestId()
-                                    )
-                                } catch (cancel: CancellationException) {
-                                    throw cancel
-                                } catch (_: Exception) {
-                                    break
-                                }
-                                store.vectors.insert(pending, vectors)
-                                ManualAiCoordinator.refresh(app, AiTaskStage.VECTOR)
-                            }
-                        }
-
-                        AiTaskStage.DIGEST -> if (models.installed(ModelManager.qwen)) {
-                            val yesterday = LocalDate.now().minusDays(1).toString()
-                            if (!store.digests.hasDigest(yesterday)) {
-                                if (!LlmPolicy.manualEligible(app)) {
-                                    if (stageFilter == AiTaskStage.DIGEST) {
-                                        stoppedByGuard = true
-                                    }
-                                } else {
-                                    setStage(AiTaskStage.DIGEST, "正在使用 Qwen 3B 生成昨日简报…")
-                                    runCatching {
-                                        DailyDigestWorker(app, engine, store.digests).summarizeDay(
-                                            dateIso = yesterday,
-                                            manual = true,
-                                            nextRequestId = ManualAiCoordinator::nextRequestId
-                                        )
-                                    }
-                                    ManualAiCoordinator.refresh(app, AiTaskStage.DIGEST)
-                                }
-                            }
-                        }
-                    }
-                    if (stoppedByGuard) break
+            val outcome = executeOfflinePipeline(
+                app = applicationContext,
+                stageFilter = stageFilter,
+                manualBackground = true,
+                shouldContinue = { serviceScope.isActive && activeJob?.isActive != false },
+                onStageUpdate = { stage, text ->
+                    ManualAiCoordinator.updateRunning(
+                        running = true,
+                        runMode = AiPipelineRunMode.MANUAL_BACKGROUND,
+                        paused = false,
+                        activeStage = stage,
+                        statusMessage = text
+                    )
+                    ManualAiCoordinator.refresh(applicationContext, stage)
+                    updateNotification(text)
                 }
-            }
-            finishRun(
-                paused = stoppedByGuard,
-                message = if (stoppedByGuard) "因设备温度或内存限制已暂停" else "离线处理已完成"
             )
+            finishRun(paused = outcome.stoppedByGuard, message = outcome.message)
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
@@ -501,22 +728,10 @@ internal class ManualAiBatchService : Service() {
         }
     }
 
-    private suspend fun setStage(stage: AiTaskStage, notifText: String) {
-        ManualAiCoordinator.updateRunning(
-            running = true,
-            manualBackground = true,
-            paused = false,
-            activeStage = stage,
-            statusMessage = notifText
-        )
-        ManualAiCoordinator.refresh(applicationContext, stage)
-        updateNotification(notifText)
-    }
-
     private suspend fun finishRun(paused: Boolean, message: String) {
         ManualAiCoordinator.updateRunning(
             running = false,
-            manualBackground = false,
+            runMode = AiPipelineRunMode.IDLE,
             paused = paused,
             activeStage = null,
             statusMessage = message
@@ -525,8 +740,6 @@ internal class ManualAiBatchService : Service() {
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
-
-    private fun coroutineContextActive(): Boolean = serviceScope.isActive && activeJob?.isActive != false
 
     companion object {
         private const val NOTIFICATION_ID = 2041

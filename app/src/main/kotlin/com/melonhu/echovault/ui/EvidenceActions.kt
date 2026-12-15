@@ -1,7 +1,6 @@
 package com.melonhu.echovault.ui
 
 import android.net.Uri
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
@@ -140,7 +139,6 @@ internal fun EvidenceSubpage(id: Long, onBack: () -> Unit) {
         }
     }
 
-    BackHandler(onBack = onBack)
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {

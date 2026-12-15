@@ -2,7 +2,6 @@ package com.melonhu.echovault.ui
 
 import android.Manifest
 import android.content.pm.PackageManager
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -121,7 +120,6 @@ internal fun SceneRulesSubpage(
         }
     }
 
-    BackHandler(onBack = onBack)
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refreshLocationGrants() }
 
     LaunchedEffect(Unit) {

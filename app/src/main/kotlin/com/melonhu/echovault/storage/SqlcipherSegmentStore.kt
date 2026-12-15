@@ -326,11 +326,27 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
         query("segment_uuid=? AND (flags & 4)=0", arrayOf(uuid), "id", "1").firstOrNull()
 
     fun facets(speakers: Boolean): List<String> {
-        val source = if (speakers) "speaker_label FROM transcript_segments WHERE speaker_label"
-            else "cell_id FROM audio_segments WHERE (flags & 4)=0 AND cell_id"
-        return readable().rawQuery(
-            "SELECT DISTINCT $source IS NOT NULL ORDER BY 1 LIMIT 24", emptyArray<String>()
+        if (!speakers) {
+            return readable().rawQuery(
+                "SELECT DISTINCT cell_id FROM audio_segments WHERE (flags & 4)=0 AND cell_id IS NOT NULL ORDER BY 1 LIMIT 24",
+                emptyArray<String>()
+            ).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
+        }
+        val activeProfiles = readable().rawQuery(
+            "SELECT label FROM speaker_profiles", emptyArray<String>()
+        ).use { c -> buildSet { while (c.moveToNext()) add(c.getString(0)) } }
+        val raw = readable().rawQuery(
+            "SELECT DISTINCT speaker_label FROM transcript_segments " +
+                "WHERE speaker_label IS NOT NULL AND length(trim(speaker_label)) > 0 ORDER BY 1 LIMIT 48",
+            emptyArray<String>()
         ).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
+        return raw.filter { label ->
+            when {
+                label.startsWith("本人 · ") -> label.removePrefix("本人 · ") in activeProfiles
+                label.startsWith("已授权 · ") -> label.removePrefix("已授权 · ") in activeProfiles
+                else -> true
+            }
+        }.take(24)
     }
 
     fun wifiPlaces() = readable().rawQuery(
@@ -347,15 +363,23 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
     fun timeline(
         term: String, source: String?, emotion: String?, anchor: String?,
         speaker: String? = null, cell: String? = null, inspirationOnly: Boolean = false,
-        fromMs: Long = 0L, untilMs: Long = Long.MAX_VALUE, pinnedOnly: Boolean = false
+        fromMs: Long = 0L, untilMs: Long = Long.MAX_VALUE, pinnedOnly: Boolean = false,
+        minTokens: Int = 0
     ): List<Triple<SegmentRecord, String, Long>> {
         val args = mutableListOf<String>()
         val fts = term.codePointCount(0, term.length) >= 3
+        val browsingAll = term.isBlank() && emotion == null && speaker == null
+        val fetchLimit = if (minTokens > 0) 320 else 100
         val sql = buildString {
-            append("SELECT a.*,t.text,t.start_offset_ms FROM audio_segments a ")
-            if (term.isBlank() && emotion == null && speaker == null) {
-                append("LEFT JOIN transcript_segments t ON t.segment_uuid=a.segment_uuid AND t.utterance_index=0 ")
+            if (browsingAll) {
+                append(
+                    "SELECT a.*,t.text,t.start_offset_ms," +
+                        "(SELECT group_concat(ts.text, ' ') FROM transcript_segments ts WHERE ts.segment_uuid=a.segment_uuid) AS full_text " +
+                        "FROM audio_segments a " +
+                        "LEFT JOIN transcript_segments t ON t.segment_uuid=a.segment_uuid AND t.utterance_index=0 "
+                )
             } else {
+                append("SELECT a.*,t.text,t.start_offset_ms,t.text AS full_text FROM audio_segments a ")
                 append("JOIN transcript_segments t ON t.segment_uuid=a.segment_uuid ")
             }
             if (fts) append("JOIN transcript_fts ON transcript_fts.rowid=t.id ")
@@ -401,13 +425,24 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
             }
             append("ORDER BY ")
             if (fts) append("bm25(transcript_fts),")
-            append("a.start_epoch_ms DESC,t.utterance_index LIMIT 100")
+            append("a.start_epoch_ms DESC,t.utterance_index LIMIT $fetchLimit")
         }
         return readable().rawQuery(sql, args.toTypedArray()).use { c ->
-            val text = c.getColumnIndexOrThrow("text")
-            val start = c.getColumnIndexOrThrow("start_offset_ms")
+            val textIdx = c.getColumnIndexOrThrow("text")
+            val fullIdx = c.getColumnIndexOrThrow("full_text")
+            val startIdx = c.getColumnIndexOrThrow("start_offset_ms")
             buildList {
-                while (c.moveToNext()) add(Triple(c.toRecord(), c.getString(text).orEmpty(), c.getLong(start)))
+                while (c.moveToNext() && size < 100) {
+                    val record = c.toRecord()
+                    val snippet = c.getString(textIdx).orEmpty()
+                    val fullText = c.getString(fullIdx).orEmpty()
+                    if (minTokens > 0 && record.asrStatus != 0) {
+                        val candidate = if (browsingAll) fullText else snippet
+                        if (TranscriptTextMetrics.count(candidate) < minTokens) continue
+                    }
+                    val displayText = snippet.ifBlank { fullText.take(120) }
+                    add(Triple(record, displayText, c.getLong(startIdx)))
+                }
             }
         }
     }
@@ -469,12 +504,16 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
         val healthTotal: Int = 0,
         val vectorDone: Int = 0,
         val vectorTotal: Int = 0,
-        val digestDone: Boolean = false
+        val digestDoneCount: Int = 0,
+        val digestTotalCount: Int = 0,
+        val latestSegmentId: Long = 0L
     )
 
-    fun aiPipelineCounts(yesterdayIso: String): AiPipelineCounts {
+    fun aiPipelineCounts(): AiPipelineCounts {
         fun singleInt(sql: String, args: Array<String> = emptyArray()): Int =
             readable().rawQuery(sql, args).use { if (it.moveToFirst()) it.getInt(0) else 0 }
+        fun singleLong(sql: String, args: Array<String> = emptyArray()): Long =
+            readable().rawQuery(sql, args).use { if (it.moveToFirst()) it.getLong(0) else 0L }
         val asrTotal = singleInt("SELECT count(*) FROM audio_segments WHERE storage_tier='CE_HOT' AND (flags & 5)=0")
         val asrDone = singleInt("SELECT count(*) FROM audio_segments WHERE storage_tier='CE_HOT' AND (flags & 5)=0 AND asr_status!=0")
         val speakerEnrolled = singleInt("SELECT count(*) FROM speaker_profiles")
@@ -492,7 +531,10 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
         )
         val vectorTotal = singleInt("SELECT count(*) FROM transcript_segments")
         val vectorDone = singleInt("SELECT count(*) FROM utterance_vec")
-        val digestDone = digests.hasDigest(yesterdayIso)
+        val recentDigests = digests.recentDigestStatus(lookbackDays = 7)
+        val digestTotalCount = recentDigests.size
+        val digestDoneCount = recentDigests.count { it.second }
+        val latestSegmentId = singleLong("SELECT coalesce(max(id), 0) FROM audio_segments WHERE storage_tier='CE_HOT' AND (flags & 4)=0")
         return AiPipelineCounts(
             asrDone = asrDone,
             asrTotal = asrTotal,
@@ -502,7 +544,9 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
             healthTotal = healthTotal,
             vectorDone = vectorDone,
             vectorTotal = vectorTotal,
-            digestDone = digestDone
+            digestDoneCount = digestDoneCount,
+            digestTotalCount = digestTotalCount,
+            latestSegmentId = latestSegmentId
         )
     }
 

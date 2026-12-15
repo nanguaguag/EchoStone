@@ -1,36 +1,51 @@
 package com.echovault.xposed
 
-import de.robv.android.xposed.IXposedHookLoadPackage
-import de.robv.android.xposed.XposedBridge
-import de.robv.android.xposed.callbacks.XC_LoadPackage.LoadPackageParam
+import android.util.Log
+import com.melonhu.echovault.xposed.BuildConfig
+import io.github.libxposed.api.XposedInterface
+import io.github.libxposed.api.XposedModule
+import io.github.libxposed.api.XposedModuleInterface
 
 /**
- * Minimal Xposed entry point.
+ * Modern libxposed API 102 module entry point.
  * Red line: never import UI, database, or AI libraries into hooked target processes.
  */
-class HookEntry : IXposedHookLoadPackage {
+class HookEntry : XposedModule() {
 
-    override fun handleLoadPackage(lpparam: LoadPackageParam) = guardCallback {
-        when (lpparam.packageName) {
-            SYSTEM_SERVER_PKG -> SystemServerHook.init(lpparam)
-            SYSTEM_UI_PKG -> SystemUiPrivacyHook.init(lpparam)
-            in VOIP_TARGET_PACKAGES -> VoipAudioHook.init(lpparam)
+    @Volatile
+    private var currentProcessName: String = ""
+
+    override fun onModuleLoaded(param: XposedModuleInterface.ModuleLoadedParam) = guardCallback {
+        activeModule = this
+        currentProcessName = param.processName
+    }
+
+    override fun onSystemServerStarting(param: XposedModuleInterface.SystemServerStartingParam) = guardCallback {
+        activeModule = this
+        SystemServerHook.init(this, param.classLoader)
+    }
+
+    override fun onPackageReady(param: XposedModuleInterface.PackageReadyParam) = guardCallback {
+        activeModule = this
+        val pkg = param.packageName
+        when {
+            pkg == SYSTEM_UI_PKG -> SystemUiPrivacyHook.init(this, pkg, currentProcessName, param.classLoader)
+            pkg != SYSTEM_SERVER_PKG && pkg != SYSTEM_VIRTUAL_PKG && pkg != BuildConfig.TARGET_PACKAGE ->
+                VoipAudioHook.init(this, pkg, currentProcessName)
         }
     }
 
     companion object {
+        private const val TAG = "EchoVaultXposed"
         private const val SYSTEM_SERVER_PKG = "android"
+        private const val SYSTEM_VIRTUAL_PKG = "system"
         private const val SYSTEM_UI_PKG = "com.android.systemui"
-        private val VOIP_TARGET_PACKAGES = setOf(
-            "com.tencent.mm",
-            "com.tencent.mobileqq",
-            "org.telegram.messenger",
-            "org.telegram.messenger.web",
-            "com.whatsapp"
-        )
+
+        @Volatile
+        private var activeModule: XposedInterface? = null
 
         internal fun log(message: String) {
-            XposedBridge.log("EchoVaultXposed: $message")
+            runCatching { activeModule?.log(Log.INFO, TAG, message) }
         }
     }
 }

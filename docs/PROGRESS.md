@@ -4,6 +4,42 @@
 
 ## Current Status
 
+### Qwen 3B Digest Fix, Reactive Sequential AI Pipeline, LSPosed 102 Migration, Unified AppNavigator & UI Polish · 2026-12-15
+
+1. **Qwen 3B Daily Digest Root-Cause Fix (`native-audio-engine/CMakeLists.txt`, `jni/llm.cpp`, `LocalLlmEngine.kt`, `DigestStore.kt`, `DailyDigestWorker.kt`, `AiInferenceService.kt`, `ManualAiBatchService.kt`, `Briefing.kt`)**:
+   - Compiled `llama.cpp` with `-O2` (instead of `-Oz`), scaled CPU inference threads (`2–4` by core count), capped chunk generation to `320` tokens, and added redacted native failure logs.
+   - Cached verified 2.1 GB GGUF `(size, mtime, sha256)` in private CE prefs so `:ai` restarts no longer stall 10 s re-hashing on every invocation.
+   - Fixed date targeting via `DigestStore.recentDigestStatus()` / `pendingDigestDays()` (summarizes recent days with actual transcripts including today & yesterday; manual Qwen 3B start regenerates latest day if already done), capped per-day summary to at most 4 evenly sampled chunks of meaningful utterances, prevented silent failure swallowing, surfaced explicit `LlmPolicy.ineligibleReason()` diagnostics, and auto-reloaded `Briefing` on `digestRevision`.
+2. **Unified Sequential & Reactive Offline AI State Machine (`ManualAiBatchService.kt`, `TimelineViewModel.kt`, `MemoryScreen.kt`)**:
+   - Unified `AUTO_FOREGROUND` and `MANUAL_BACKGROUND` (`ManualAiBatchService`) over a shared sequential executor (`SPEAKER -> ASR -> HEALTH -> VECTOR -> DIGEST`).
+   - Added foreground reactive segment watching (5 s count/ID check + multi-pass loop) so newly recorded slices arriving while the app stays open are automatically picked up and processed through all installed models without restarting the app.
+3. **LSPosed 102 (`io.github.libxposed:api:102.0.0` + `service:102.0.0`) & Collapsible Settings Top Card (`gradle/libs.versions.toml`, `xposed-module/`, `LsposedServiceBridge.kt`, `EchoBridgeProvider.kt`, `SettingsHub.kt`, `VaultSettings.kt`, `ReadinessChecklist.kt`, `scripts/verify_v2_apks.py`)**:
+   - Migrated `:xposed-module` off legacy Xposed API 82 (`xposed_init`, manifest meta-data) to modern `XposedModule` + `META-INF/xposed/{module.prop,java_init.list,scope.list}` (`minApiVersion=101`, `targetApiVersion=102`, `compileSdk = 37`).
+   - Integrated `XposedServiceHelper` (`LsposedServiceBridge`) to read live `getScope()` and `getRunningTargets()`, automatically syncing scoped user apps to DE `voip_hooks` (eliminating manual VoIP checkboxes).
+   - Removed the `"设置"` title in `SettingsRootDirectory` and added the top collapsible `MagiskLsposedStatusCard` showing Magisk readiness (+ Download Module), LSPosed API 102 status, and all checked apps.
+4. **Unified App Navigation (`AppNavigator.kt`, `MainActivity.kt`, `MemoryScreen.kt`, `SettingsHub.kt`, `Briefing.kt`, `SceneSettings.kt`, `DeveloperDiagnosticsSheet.kt`, `ExobrainRagSheet.kt`, `EvidenceActions.kt`, `AboutScreen.kt`)**:
+   - Replaced scattered overlay booleans and conflicting nested `BackHandler`s with one typed `AppNavigator` back stack + single centralized `BackHandler` (unwinding subpages step-by-step and returning non-home tabs to `MainTab.ECHO`), and suppressed `AppLockGate` stop-lock when launching in-app `SosActivity` so returning never drops into Memo disguise.
+5. **UI & Filter Polish (`MemoDisguiseScreen.kt`, `MemoryScreen.kt`, `OnboardingFlow.kt`, `TranscriptTextMetrics.kt`, `SqlcipherSegmentStore.kt`, `SpeakerProfileStore.kt`)**:
+   - Redesigned Memo search bar into an M3 Expressive tonal pill bar with animated focus border, clear/back controls, and live match count.
+   - Replaced the bloated turn-picker enrollment dialog with long-press on any utterance bubble (`< 1 s` shows clear prompt; `>= 1 s` opens compact enrollment dialog and auto-pins if needed).
+   - Added `TranscriptTextMetrics` and `SearchFilters.minTokens = 2` (default ≥ 2 words/CJK chars excluding punctuation, configurable in `TimelineFilterSheet`).
+   - Fixed deleted voiceprints lingering in Filter → Speaker (`SpeakerProfileStore.remove` clears historical `transcript_segments.speaker_label`, `facets(true)` filters orphaned profile labels, and deletion refreshes `TimelineViewModel`).
+   - Added Step 1 (`StepMagiskModule`) inside first-launch `OnboardingFlow` with one-tap `MagiskModuleExporter` download to `Downloads`.
+6. **Verification (`bash scripts/verify_v4_device.sh`, `task-586`)**:
+   ```text
+   1/1 Test #1: echovault_dsp_host_tests ......... Passed 0.08 sec (ECHOVAULT_HAS_OPUS=1)
+   app [116, 0, 0, 0]
+   xposed-module [17, 0, 0, 0]
+   PASS Xposed runtime
+   PASS arm64-v8a 21143856 bytes, 8 libraries, signature, identity, ZIP and Xposed (EchoDebug)
+   PASS x86_64 23033472 bytes, 8 libraries, signature, identity, ZIP and Xposed (EchoDebug)
+   PASS arm64-v8a 21144548 bytes, 8 libraries, signature, identity, ZIP and Xposed (com.melonhu.echovault)
+   PASS module 20818454 bytes
+   PENDING_DEVICE no device accessed during host checks
+   ```
+
+Next focus — install updated `com.melonhu.echovault` `arm64-v8a` APK / Magisk module on device once ADB reconnects and verify live LSPosed 102 `getScope()` + Qwen 3B daily digest on device.
+
 ### Icon Refresh, MD3 Memo Disguise, About & Licenses, Magisk Module Export & Background-Safe Manual AI · 2026-12-15
 
 1. **Brand & Memo Adaptive Icons (`app/src/main/res/mipmap-*`, `drawable-nodpi/`, `AndroidManifest.xml`, `EchoInCallService.kt`, `EchoKeepAliveService.kt`, `RecordingStartPolicy.kt`)**:

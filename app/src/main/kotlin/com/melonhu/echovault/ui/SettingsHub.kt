@@ -1,8 +1,8 @@
 package com.melonhu.echovault.ui
 
 import android.content.Context
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -24,6 +24,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lock
@@ -32,6 +35,7 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -60,6 +64,7 @@ import com.melonhu.echovault.BuildConfig
 import com.melonhu.echovault.R
 import com.melonhu.echovault.audio.SceneAutomationEngine
 import com.melonhu.echovault.audio.SceneRules
+import com.melonhu.echovault.boot.MagiskModuleExporter
 import com.melonhu.echovault.core.ai.MarkdownVaultSync
 import com.melonhu.echovault.core.ai.ModelManager
 import com.melonhu.echovault.core.ai.TranscriptionPrefs
@@ -67,7 +72,10 @@ import com.melonhu.echovault.core.sync.ColdConfig
 import com.melonhu.echovault.storage.ActionItem
 import com.melonhu.echovault.storage.SqlcipherSegmentStore
 import com.melonhu.echovault.storage.StorageTierManager
+import com.melonhu.echovault.ui.components.BadgeTone
+import com.melonhu.echovault.ui.components.InlineStatusBanner
 import com.melonhu.echovault.ui.components.SettingSwitchRow
+import com.melonhu.echovault.ui.components.StatusBadge
 import com.melonhu.echovault.ui.components.TonalSectionCard
 import com.melonhu.echovault.ui.components.VaultDivider
 import com.melonhu.echovault.ui.theme.VaultDimens
@@ -126,6 +134,7 @@ internal fun SettingsRootScreen(
         timelineState = timelineState,
         appLockEnabled = gate?.enabled == true,
         summary = summary,
+        onRefresh = actions.onRefresh,
         onNavigate = onNavigate
     )
 }
@@ -134,6 +143,7 @@ internal fun SettingsRootScreen(
 @Composable
 internal fun SettingsSubpage(
     route: SettingsRoute,
+    onBack: () -> Unit,
     onRouteChange: (SettingsRoute) -> Unit,
     diagnosticsState: DiagnosticsUiState,
     actions: GuardianActions,
@@ -145,8 +155,6 @@ internal fun SettingsSubpage(
 ) {
     val context = LocalContext.current.applicationContext
     val gate = (LocalActivity.current as? MainActivity)?.gate
-    val onBack = { onRouteChange(SettingsRoute.ROOT) }
-    BackHandler(onBack = onBack)
 
     when (route) {
         SettingsRoute.ROOT -> Unit
@@ -215,7 +223,8 @@ internal fun SettingsSubpage(
                     VaultSettings(
                         onOpenSos = actions.onOpenSos,
                         sosEnabled = diagnosticsState.sosEnabled,
-                        onDisguiseModeChanged = actions.onDisguiseModeChanged
+                        onDisguiseModeChanged = actions.onDisguiseModeChanged,
+                        onVoiceprintDeleted = { timelineVm.refresh() }
                     )
                 }
             }
@@ -366,7 +375,7 @@ internal fun SettingsSubpage(
                             }
                         )
                     }
-                    item { VoipHookPanel(context) }
+                    item { VoipScopeStatusCard(diagnosticsState.lsposed) }
                     item {
                         TonalSectionCard(
                             title = "引导与高级工具",
@@ -430,12 +439,14 @@ internal fun SettingsSubpage(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SettingsRootDirectory(
     diagnosticsState: DiagnosticsUiState,
     timelineState: TimelineState,
     appLockEnabled: Boolean,
     summary: SettingsRootSummary,
+    onRefresh: () -> Unit,
     onNavigate: (SettingsRoute) -> Unit
 ) {
     val readinessItems = diagnosticsState.readiness()
@@ -473,10 +484,9 @@ private fun SettingsRootDirectory(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
-            Text(
-                text = stringResource(R.string.settings),
-                style = MaterialTheme.typography.headlineMedium,
-                modifier = Modifier.padding(top = 2.dp, bottom = 4.dp)
+            MagiskLsposedStatusCard(
+                diagnosticsState = diagnosticsState,
+                onRefresh = onRefresh
             )
         }
         item {
@@ -530,6 +540,247 @@ private fun SettingsRootDirectory(
                     subtitle = "v${BuildConfig.VERSION_NAME} · 开源仓库、社区与第三方许可",
                     onClick = { onNavigate(SettingsRoute.ABOUT) }
                 )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MagiskLsposedStatusCard(
+    diagnosticsState: DiagnosticsUiState,
+    onRefresh: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var expanded by remember { mutableStateOf(false) }
+    var exporting by remember { mutableStateOf(false) }
+    var exportMessage by remember { mutableStateOf<Pair<String, BadgeTone>?>(null) }
+
+    val magiskReady = diagnosticsState.privileges.systemInstall &&
+        diagnosticsState.privileges.captureAudioOutputGranted &&
+        diagnosticsState.privileges.privilegedBgFgsGranted
+    val lsposed = diagnosticsState.lsposed
+    val lsposedActive = lsposed.bound || (diagnosticsState.bridgeApiVersion ?: 0) > 0
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f))
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { expanded = !expanded }
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "系统环境与作用域",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        if (lsposed.bound && lsposed.apiVersion > 0) {
+                            Text(
+                                text = "API ${lsposed.apiVersion}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        StatusBadge(
+                            label = if (magiskReady) "Magisk 已就绪" else "Magisk 未刷入",
+                            icon = if (magiskReady) Icons.Outlined.Check else null,
+                            tone = if (magiskReady) BadgeTone.Success else BadgeTone.Warning
+                        )
+                        StatusBadge(
+                            label = when {
+                                lsposed.bound -> "LSPosed 已就绪 · ${lsposed.scopedApps.size} 项"
+                                lsposedActive -> "LSPosed 已激活"
+                                else -> "LSPosed 未连接"
+                            },
+                            icon = if (lsposedActive) Icons.Outlined.Check else null,
+                            tone = if (lsposedActive) BadgeTone.Success else BadgeTone.Warning
+                        )
+                    }
+                }
+                IconButton(onClick = onRefresh) {
+                    Icon(
+                        Icons.Outlined.Refresh,
+                        contentDescription = "刷新环境状态",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Icon(
+                    imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                    contentDescription = if (expanded) "收起详情" else "展开详情",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            AnimatedVisibility(visible = expanded) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .padding(bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    VaultDivider()
+
+                    // 1. Magisk / KernelSU privileged module status
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("Magisk / KernelSU 特权模块", style = MaterialTheme.typography.labelLarge)
+                            Text(
+                                text = if (magiskReady) {
+                                    "已以 priv-app 安装，通话录制与开机直启权限完整"
+                                } else {
+                                    "未刷入模块；导出 ZIP 后在 Magisk/KSU 本地安装并重启"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (!magiskReady) {
+                            Spacer(Modifier.size(8.dp))
+                            FilledTonalButton(
+                                onClick = {
+                                    if (!exporting) {
+                                        exporting = true
+                                        scope.launch {
+                                            val result = MagiskModuleExporter.exportToDownloads(context)
+                                            exporting = false
+                                            exportMessage = result.fold(
+                                                onSuccess = { "已导出到 Downloads/$it" to BadgeTone.Success },
+                                                onFailure = { "导出模块失败：${it.message ?: "请检查存储权限"}" to BadgeTone.Error }
+                                            )
+                                        }
+                                    }
+                                },
+                                enabled = !exporting,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Text(if (exporting) "导出中…" else "下载模块")
+                            }
+                        }
+                    }
+
+                    exportMessage?.let { (msg, tone) ->
+                        InlineStatusBanner(
+                            message = msg,
+                            icon = if (tone == BadgeTone.Success) Icons.Outlined.Check else Icons.Outlined.Info,
+                            tone = tone
+                        )
+                    }
+
+                    VaultDivider()
+
+                    // 2. LSPosed 102 framework & checked scope list
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("LSPosed 框架与已勾选应用", style = MaterialTheme.typography.labelLarge)
+                            if (lsposed.bound) {
+                                Text(
+                                    text = "${lsposed.frameworkName} ${lsposed.frameworkVersion}".trim(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        if (!lsposed.bound) {
+                            Text(
+                                text = if (lsposedActive) {
+                                    "已检测到系统框架心跳，但未绑定 LSPosed 102 服务；请升级至支持 libxposed API 101/102 的 LSPosed 以实时读取勾选列表。"
+                                } else {
+                                    "未检测到 LSPosed 102 服务连接。请在 LSPosed 管理器中启用「回响之石」并勾选系统框架、系统界面及所需通话应用。"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            // Highlight core system scope checks first
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                StatusBadge(
+                                    label = if (lsposed.hasSystemScope) "系统框架 已勾选" else "系统框架 未勾选",
+                                    tone = if (lsposed.hasSystemScope) BadgeTone.Success else BadgeTone.Error
+                                )
+                                StatusBadge(
+                                    label = if (lsposed.hasSystemUiScope) "系统界面 已勾选" else "系统界面 未勾选",
+                                    tone = if (lsposed.hasSystemUiScope) BadgeTone.Success else BadgeTone.Warning
+                                )
+                            }
+
+                            if (lsposed.scopedApps.isEmpty()) {
+                                Text(
+                                    text = "当前尚未在 LSPosed 中勾选任何应用。",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    lsposed.scopedApps.forEach { app ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(Modifier.weight(1f)) {
+                                                Text(
+                                                    text = app.displayName,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = app.packageName,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            StatusBadge(
+                                                label = when {
+                                                    app.running -> "运行中"
+                                                    app.isSystemTarget -> "已勾选"
+                                                    else -> "通话自动接入"
+                                                },
+                                                tone = if (app.running) BadgeTone.Success else BadgeTone.Primary
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

@@ -39,6 +39,35 @@ internal class DigestStore(private val connection: () -> SQLiteDatabase) {
         "SELECT 1 FROM daily_digest WHERE day=? LIMIT 1", arrayOf(day)
     ).use { it.moveToFirst() }
 
+    /**
+     * Returns recent dates (within [lookbackDays], including today and yesterday) that have at least one
+     * non-empty transcript segment, paired with whether a digest already exists for that date.
+     */
+    fun recentDigestStatus(lookbackDays: Int = 7): List<Pair<String, Boolean>> {
+        val today = LocalDate.now()
+        val zone = ZoneId.systemDefault()
+        val result = mutableListOf<Pair<String, Boolean>>()
+        for (offset in 0 until lookbackDays) {
+            val day = today.minusDays(offset.toLong())
+            val startMs = day.atStartOfDay(zone).toInstant().toEpochMilli().toString()
+            val endMs = day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli().toString()
+            val hasTranscript = connection().rawQuery(
+                "SELECT 1 FROM transcript_segments t JOIN audio_segments a USING(segment_uuid) " +
+                    "WHERE (a.flags & 4)=0 AND a.start_epoch_ms + t.start_offset_ms >= ? " +
+                    "AND a.start_epoch_ms + t.start_offset_ms < ? AND length(trim(t.text)) > 0 LIMIT 1",
+                arrayOf(startMs, endMs)
+            ).use { it.moveToFirst() }
+            if (hasTranscript) {
+                val iso = day.toString()
+                result.add(iso to hasDigest(iso))
+            }
+        }
+        return result
+    }
+
+    fun pendingDigestDays(lookbackDays: Int = 7): List<String> =
+        recentDigestStatus(lookbackDays).filterNot { it.second }.map { it.first }
+
     fun matchingSources(question: String): List<Long> = connection().rawQuery(
         "SELECT s.utterance FROM daily_digest d JOIN digest_source s USING(day) " +
             "WHERE instr(lower(d.markdown),lower(?))>0 ORDER BY d.day DESC,s.utterance LIMIT 100",

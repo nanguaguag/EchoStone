@@ -22,6 +22,8 @@ internal class ModelManager(private val storage: StorageTierManager) {
 
     fun installed(asset: ModelAsset) = File(storage.ceModelsDir(), asset.name).isFile
 
+    fun modelPath(asset: ModelAsset): String = File(storage.ceModelsDir(), asset.name).path
+
     fun verified(asset: ModelAsset): File {
         val file = File(storage.ceModelsDir(), asset.name)
         if (file.length() != asset.size) throw IOException("Model unavailable")

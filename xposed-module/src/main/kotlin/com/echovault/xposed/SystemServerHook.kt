@@ -5,17 +5,14 @@ import android.content.pm.ApplicationInfo
 import android.os.IBinder
 import android.view.KeyEvent
 import com.melonhu.echovault.xposed.BuildConfig
-import de.robv.android.xposed.XC_MethodHook
-import de.robv.android.xposed.XposedBridge
-import de.robv.android.xposed.XposedHelpers
-import de.robv.android.xposed.callbacks.XC_LoadPackage.LoadPackageParam
+import io.github.libxposed.api.XposedInterface
 import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * system_server Xposed hooks (ADR-019):
+ * system_server libxposed API 102 hooks (ADR-019):
  * - Boot health heartbeat & async policy cache via IpcBridgeClient
  * - Non-blocking PhoneWindowManager 5x-power SOS review + Vol-Down RAM flashback
  * - Domestic ROM anti-kill protection for `:guardian` (MIUI/HyperOS ProcessManager/ProcessKiller/
@@ -28,7 +25,6 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 internal object SystemServerHook {
     private const val TARGET_PACKAGE = BuildConfig.TARGET_PACKAGE
-    private val GUARDIAN_PROCESS = AntiKillPolicy.guardianProcessName(TARGET_PACKAGE)
 
     private val initialized = AtomicBoolean()
     private val heartbeatQueued = AtomicBoolean()
@@ -36,7 +32,6 @@ internal object SystemServerHook {
     @Volatile private var guardianPid: Int = -1
     @Volatile private var guardianUid: Int = -1
 
-    // Cached reflection fields for ProcessRecord / ProcessStateRecord hot path.
     @Volatile private var prClassCached: Class<*>? = null
     @Volatile private var prProcessNameField: Field? = null
     @Volatile private var prInfoField: Field? = null
@@ -61,99 +56,110 @@ internal object SystemServerHook {
 
     private val identityFieldCache = ConcurrentHashMap<Class<*>, IdentityFields>()
 
-    fun init(lpparam: LoadPackageParam) {
-        if (lpparam.processName != "android" || !initialized.compareAndSet(false, true)) return
-        val cl = lpparam.classLoader
-        installHeartbeatHook(cl)
-        installInputShortcutHook(cl)
-        installOomAdjusterHooks(cl)
-        installMiuiProcessManagerHooks(cl)
-        installAmsKillHooks(cl)
-        installFreezerHooks(cl)
-        installNotificationRefreshHook(cl)
+    fun init(module: XposedInterface, cl: ClassLoader) {
+        if (!initialized.compareAndSet(false, true)) return
+        installHeartbeatHook(module, cl)
+        installInputShortcutHook(module, cl)
+        installOomAdjusterHooks(module, cl)
+        installMiuiProcessManagerHooks(module, cl)
+        installAmsKillHooks(module, cl)
+        installFreezerHooks(module, cl)
+        installNotificationRefreshHook(module, cl)
     }
 
-    private fun installHeartbeatHook(cl: ClassLoader) {
+    private fun installHeartbeatHook(module: XposedInterface, cl: ClassLoader) {
         safeHookInstall("SystemServer.startOtherServices") {
-            val systemServer = XposedHelpers.findClassIfExists("com.android.server.SystemServer", cl)
+            val systemServer = XposedReflect.findClassOrNull("com.android.server.SystemServer", cl)
                 ?: return@safeHookInstall
-            XposedBridge.hookAllMethods(systemServer, "startOtherServices", object : XC_MethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) = guardCallback {
-                    if (!heartbeatQueued.compareAndSet(false, true)) return@guardCallback
-                    val server = param.thisObject
-                    IpcBridgeClient.sendHeartbeatAsync(XposedBridge.getXposedVersion()) {
-                        XposedHelpers.findFieldIfExists(server.javaClass, "mSystemContext")?.get(server) as? Context
+            XposedReflect.hookAllMethods(module, systemServer, "startOtherServices", object : XposedInterface.Hooker {
+                override fun intercept(chain: XposedInterface.Chain): Any? {
+                    val result = chain.proceed()
+                    guardCallback {
+                        if (!heartbeatQueued.compareAndSet(false, true)) return@guardCallback
+                        val server = chain.thisObject ?: return@guardCallback
+                        IpcBridgeClient.sendHeartbeatAsync(module.apiVersion) {
+                            XposedReflect.findFieldOrNull(server.javaClass, "mSystemContext")?.get(server) as? Context
+                        }
                     }
+                    return result
                 }
             })
         }
     }
 
-    private fun installInputShortcutHook(cl: ClassLoader) {
+    private fun installInputShortcutHook(module: XposedInterface, cl: ClassLoader) {
         safeHookInstall("PhoneWindowManager.interceptKeyBeforeQueueing") {
-            val policy = XposedHelpers.findClassIfExists(
-                "com.android.server.policy.PhoneWindowManager", cl
-            ) ?: return@safeHookInstall
+            val policy = XposedReflect.findClassOrNull("com.android.server.policy.PhoneWindowManager", cl)
+                ?: return@safeHookInstall
             val detector = DoubleTapKeyDetector()
             val power = PowerSosDetector()
             IpcBridgeClient.startShortcuts()
-            XposedBridge.hookAllMethods(policy, "interceptKeyBeforeQueueing", object : XC_MethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) = guardCallback {
-                    val key = param.args.firstOrNull() as? KeyEvent ?: return@guardCallback
-                    if (key.keyCode == KeyEvent.KEYCODE_POWER &&
-                        power.observe(key.action == KeyEvent.ACTION_DOWN, key.repeatCount, key.eventTime)
-                    ) IpcBridgeClient.requestSosReview()
-                    if (key.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN && key.action == KeyEvent.ACTION_DOWN &&
-                        detector.down(key.eventTime, key.repeatCount)
-                    ) IpcBridgeClient.requestFreeze()
+            XposedReflect.hookAllMethods(module, policy, "interceptKeyBeforeQueueing", object : XposedInterface.Hooker {
+                override fun intercept(chain: XposedInterface.Chain): Any? {
+                    guardCallback {
+                        val key = chain.args.firstOrNull() as? KeyEvent ?: return@guardCallback
+                        if (key.keyCode == KeyEvent.KEYCODE_POWER &&
+                            power.observe(key.action == KeyEvent.ACTION_DOWN, key.repeatCount, key.eventTime)
+                        ) IpcBridgeClient.requestSosReview()
+                        if (key.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN && key.action == KeyEvent.ACTION_DOWN &&
+                            detector.down(key.eventTime, key.repeatCount)
+                        ) IpcBridgeClient.requestFreeze()
+                    }
+                    return chain.proceed()
                 }
             })
         }
     }
 
-    private fun installOomAdjusterHooks(cl: ClassLoader) {
+    private fun installOomAdjusterHooks(module: XposedInterface, cl: ClassLoader) {
         safeHookInstall("OomAdjuster") {
-            val oomAdjuster = XposedHelpers.findClassIfExists("com.android.server.am.OomAdjuster", cl)
+            val oomAdjuster = XposedReflect.findClassOrNull("com.android.server.am.OomAdjuster", cl)
                 ?: return@safeHookInstall
-            XposedBridge.hookAllMethods(oomAdjuster, "applyOomAdjLSP", object : XC_MethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) = guardCallback {
-                    val app = param.args.firstOrNull() ?: return@guardCallback
-                    protectGuardianOomAdj(app)
+            XposedReflect.hookAllMethods(module, oomAdjuster, "applyOomAdjLSP", object : XposedInterface.Hooker {
+                override fun intercept(chain: XposedInterface.Chain): Any? {
+                    guardCallback {
+                        val app = chain.args.firstOrNull() ?: return@guardCallback
+                        protectGuardianOomAdj(app)
+                    }
+                    return chain.proceed()
                 }
             })
         }
     }
 
-    private fun installMiuiProcessManagerHooks(cl: ClassLoader) {
-        // 1. ProcessPolicy: whitelist ONLY :guardian process (never lock UI card in Recents).
+    private fun installMiuiProcessManagerHooks(module: XposedInterface, cl: ClassLoader) {
         for (policyClassName in arrayOf(
             "com.android.server.am.ProcessPolicy",
             "com.miui.server.process.ProcessPolicy"
         )) {
             safeHookInstall(policyClassName) {
-                val cls = XposedHelpers.findClassIfExists(policyClassName, cl) ?: return@safeHookInstall
+                val cls = XposedReflect.findClassOrNull(policyClassName, cl) ?: return@safeHookInstall
                 for (method in arrayOf("isInProcessStaticWhiteList", "isInSecretlyProtectList")) {
-                    XposedBridge.hookAllMethods(cls, method, object : XC_MethodHook() {
-                        override fun beforeHookedMethod(param: MethodHookParam) = guardCallback {
-                            if (!IpcBridgeClient.isAntiKillProtectedCached()) return@guardCallback
-                            val target = param.args.firstOrNull() as? String ?: return@guardCallback
-                            if (AntiKillPolicy.isGuardianProcess(target, TARGET_PACKAGE)) {
-                                param.result = true
+                    XposedReflect.hookAllMethods(module, cls, method, object : XposedInterface.Hooker {
+                        override fun intercept(chain: XposedInterface.Chain): Any? {
+                            var overrideTrue = false
+                            guardCallback {
+                                if (!IpcBridgeClient.isAntiKillProtectedCached()) return@guardCallback
+                                val target = chain.args.firstOrNull() as? String ?: return@guardCallback
+                                if (AntiKillPolicy.isGuardianProcess(target, TARGET_PACKAGE)) {
+                                    overrideTrue = true
+                                }
                             }
+                            return if (overrideTrue) true else chain.proceed()
                         }
                     })
                 }
             }
         }
 
-        // 2. ProcessKiller: surgical guard allowing UI task/main kill while protecting :guardian.
         for (killerClassName in arrayOf(
             "com.android.server.am.ProcessKiller",
             "com.miui.server.process.ProcessKiller"
         )) {
             safeHookInstall(killerClassName) {
-                val cls = XposedHelpers.findClassIfExists(killerClassName, cl) ?: return@safeHookInstall
+                val cls = XposedReflect.findClassOrNull(killerClassName, cl) ?: return@safeHookInstall
                 hookKillMethods(
+                    module,
                     cls,
                     forceStopMethods = arrayOf("forceStopPackage", "killPackageProcesses"),
                     processKillMethods = arrayOf("killApplication", "killBackgroundApplication", "killProcess")
@@ -161,85 +167,100 @@ internal object SystemServerHook {
             }
         }
 
-        // 3. ProcessManagerService: strip EchoVault from multi-app clean maps & guard kill entrypoints.
         for (pmsClassName in arrayOf(
             "com.android.server.am.ProcessManagerService",
             "com.miui.server.process.ProcessManagerService"
         )) {
             safeHookInstall(pmsClassName) {
-                val cls = XposedHelpers.findClassIfExists(pmsClassName, cl) ?: return@safeHookInstall
+                val cls = XposedReflect.findClassOrNull(pmsClassName, cl) ?: return@safeHookInstall
                 hookKillMethods(
+                    module,
                     cls,
                     forceStopMethods = arrayOf("forceStopPackage", "killBackgroundProcesses"),
                     processKillMethods = arrayOf("killApplication", "killProcess")
                 )
-                XposedBridge.hookAllMethods(cls, "kill", object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) = guardCallback {
-                        val config = param.args.firstOrNull() ?: return@guardCallback
-                        handleMiuiProcessConfig(config)
+                XposedReflect.hookAllMethods(module, cls, "kill", object : XposedInterface.Hooker {
+                    override fun intercept(chain: XposedInterface.Chain): Any? {
+                        guardCallback {
+                            val config = chain.args.firstOrNull() ?: return@guardCallback
+                            handleMiuiProcessConfig(config)
+                        }
+                        return chain.proceed()
                     }
                 })
             }
         }
     }
 
-    private fun installAmsKillHooks(cl: ClassLoader) {
+    private fun installAmsKillHooks(module: XposedInterface, cl: ClassLoader) {
         safeHookInstall("ActivityManagerService") {
-            val ams = XposedHelpers.findClassIfExists("com.android.server.am.ActivityManagerService", cl)
+            val ams = XposedReflect.findClassOrNull("com.android.server.am.ActivityManagerService", cl)
                 ?: return@safeHookInstall
-            XposedBridge.hookAllMethods(ams, "killBackgroundProcesses", object : XC_MethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) = guardCallback {
-                    val pkg = param.args.firstOrNull() as? String ?: return@guardCallback
-                    val decision = AntiKillPolicy.decideProcessKill(
-                        targetPackage = TARGET_PACKAGE,
-                        packageName = pkg,
-                        processName = null,
-                        reason = "background",
-                        isPackageWideForceStop = true,
-                        antiKillProtected = IpcBridgeClient.isAntiKillProtectedCached()
-                    )
-                    if (decision == KillDecision.BLOCK_PACKAGE_FORCE_STOP) {
-                        IpcBridgeClient.refreshSystemPolicyAsync()
-                        skipWithSafeReturn(param)
-                    }
-                }
-            })
-            XposedBridge.hookAllMethods(ams, "appDiedLocked", object : XC_MethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) = guardCallback {
-                    val app = param.args.firstOrNull() ?: return@guardCallback
-                    val (_, procName) = extractTargetIdentity(arrayOf(app))
-                    if (AntiKillPolicy.isGuardianProcess(procName, TARGET_PACKAGE)) {
-                        ensureProcessRecordFields(app.javaClass)
-                        val dyingPid = prPidField?.getInt(app) ?: (param.args.getOrNull(1) as? Int ?: -1)
-                        if (dyingPid <= 0 || dyingPid == guardianPid) {
-                            guardianPid = -1
+            XposedReflect.hookAllMethods(module, ams, "killBackgroundProcesses", object : XposedInterface.Hooker {
+                override fun intercept(chain: XposedInterface.Chain): Any? {
+                    var block = false
+                    guardCallback {
+                        val pkg = chain.args.firstOrNull() as? String ?: return@guardCallback
+                        val decision = AntiKillPolicy.decideProcessKill(
+                            targetPackage = TARGET_PACKAGE,
+                            packageName = pkg,
+                            processName = null,
+                            reason = "background",
+                            isPackageWideForceStop = true,
+                            antiKillProtected = IpcBridgeClient.isAntiKillProtectedCached()
+                        )
+                        if (decision == KillDecision.BLOCK_PACKAGE_FORCE_STOP) {
+                            IpcBridgeClient.refreshSystemPolicyAsync()
+                            block = true
                         }
                     }
+                    return if (block) safeReturnFor(chain) else chain.proceed()
                 }
             })
-            XposedBridge.hookAllMethods(ams, "forceStopPackageLocked", object : XC_MethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) = guardCallback {
-                    val pkg = param.args.firstOrNull() as? String ?: return@guardCallback
-                    if (pkg != TARGET_PACKAGE) return@guardCallback
-                    val reason = extractReason(param.args)
-                    val decision = AntiKillPolicy.decideProcessKill(
-                        targetPackage = TARGET_PACKAGE,
-                        packageName = pkg,
-                        processName = null,
-                        reason = reason,
-                        isPackageWideForceStop = true,
-                        antiKillProtected = IpcBridgeClient.isAntiKillProtectedCached()
-                    )
-                    if (decision == KillDecision.BLOCK_PACKAGE_FORCE_STOP) {
-                        IpcBridgeClient.refreshSystemPolicyAsync()
-                        skipWithSafeReturn(param)
+            XposedReflect.hookAllMethods(module, ams, "appDiedLocked", object : XposedInterface.Hooker {
+                override fun intercept(chain: XposedInterface.Chain): Any? {
+                    val result = chain.proceed()
+                    guardCallback {
+                        val app = chain.args.firstOrNull() ?: return@guardCallback
+                        val (_, procName) = extractTargetIdentity(listOf(app))
+                        if (AntiKillPolicy.isGuardianProcess(procName, TARGET_PACKAGE)) {
+                            ensureProcessRecordFields(app.javaClass)
+                            val dyingPid = prPidField?.getInt(app) ?: (chain.args.getOrNull(1) as? Int ?: -1)
+                            if (dyingPid <= 0 || dyingPid == guardianPid) {
+                                guardianPid = -1
+                            }
+                        }
                     }
+                    return result
+                }
+            })
+            XposedReflect.hookAllMethods(module, ams, "forceStopPackageLocked", object : XposedInterface.Hooker {
+                override fun intercept(chain: XposedInterface.Chain): Any? {
+                    var block = false
+                    guardCallback {
+                        val pkg = chain.args.firstOrNull() as? String ?: return@guardCallback
+                        if (pkg != TARGET_PACKAGE) return@guardCallback
+                        val reason = extractReason(chain.args)
+                        val decision = AntiKillPolicy.decideProcessKill(
+                            targetPackage = TARGET_PACKAGE,
+                            packageName = pkg,
+                            processName = null,
+                            reason = reason,
+                            isPackageWideForceStop = true,
+                            antiKillProtected = IpcBridgeClient.isAntiKillProtectedCached()
+                        )
+                        if (decision == KillDecision.BLOCK_PACKAGE_FORCE_STOP) {
+                            IpcBridgeClient.refreshSystemPolicyAsync()
+                            block = true
+                        }
+                    }
+                    return if (block) safeReturnFor(chain) else chain.proceed()
                 }
             })
         }
     }
 
-    private fun installFreezerHooks(cl: ClassLoader) {
+    private fun installFreezerHooks(module: XposedInterface, cl: ClassLoader) {
         val targets = arrayOf(
             "com.miui.server.greeze.GreezeManagerService" to arrayOf("freezeProcess", "freezePids", "freezeUids", "freezeApp"),
             "com.miui.server.greeze.FreezeUtils" to arrayOf("freezePid", "freezeProcess"),
@@ -254,11 +275,20 @@ internal object SystemServerHook {
         )
         for ((className, methods) in targets) {
             safeHookInstall(className) {
-                val cls = XposedHelpers.findClassIfExists(className, cl) ?: return@safeHookInstall
+                val cls = XposedReflect.findClassOrNull(className, cl) ?: return@safeHookInstall
                 for (methodName in methods) {
-                    XposedBridge.hookAllMethods(cls, methodName, object : XC_MethodHook() {
-                        override fun beforeHookedMethod(param: MethodHookParam) = guardCallback {
-                            handleFreezeInvocation(param, methodName)
+                    XposedReflect.hookAllMethods(module, cls, methodName, object : XposedInterface.Hooker {
+                        override fun intercept(chain: XposedInterface.Chain): Any? {
+                            var block = false
+                            var replacedArgs: Array<Any?>? = null
+                            guardCallback {
+                                val action = decideFreezeAction(chain.args, methodName)
+                                block = action.block
+                                replacedArgs = action.replacedArgs
+                            }
+                            if (block) return safeReturnFor(chain)
+                            val updated = replacedArgs
+                            return if (updated != null) chain.proceed(updated) else chain.proceed()
                         }
                     })
                 }
@@ -266,52 +296,59 @@ internal object SystemServerHook {
         }
     }
 
-    private fun installNotificationRefreshHook(cl: ClassLoader) {
+    private fun installNotificationRefreshHook(module: XposedInterface, cl: ClassLoader) {
         safeHookInstall("NotificationManagerService.refreshPolicy") {
-            val nms = XposedHelpers.findClassIfExists(
+            val nms = XposedReflect.findClassOrNull(
                 "com.android.server.notification.NotificationManagerService", cl
             ) ?: return@safeHookInstall
-            XposedBridge.hookAllMethods(nms, "enqueueNotificationInternal", object : XC_MethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) = guardCallback {
-                    val pkg = param.args.firstOrNull() as? String ?: return@guardCallback
-                    if (pkg == TARGET_PACKAGE) {
-                        IpcBridgeClient.refreshSystemPolicyAsync()
+            XposedReflect.hookAllMethods(module, nms, "enqueueNotificationInternal", object : XposedInterface.Hooker {
+                override fun intercept(chain: XposedInterface.Chain): Any? {
+                    val result = chain.proceed()
+                    guardCallback {
+                        val pkg = chain.args.firstOrNull() as? String ?: return@guardCallback
+                        if (pkg == TARGET_PACKAGE) {
+                            IpcBridgeClient.refreshSystemPolicyAsync()
+                        }
                     }
+                    return result
                 }
             })
         }
     }
 
     private fun hookKillMethods(
+        module: XposedInterface,
         cls: Class<*>,
         forceStopMethods: Array<String>,
         processKillMethods: Array<String>
     ) {
         for (methodName in forceStopMethods) {
-            XposedBridge.hookAllMethods(cls, methodName, object : XC_MethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) = guardCallback {
-                    handleKillInvocation(param, isPackageWideForceStop = true)
+            XposedReflect.hookAllMethods(module, cls, methodName, object : XposedInterface.Hooker {
+                override fun intercept(chain: XposedInterface.Chain): Any? {
+                    var block = false
+                    guardCallback { block = shouldBlockKill(chain.args, isPackageWideForceStop = true) }
+                    return if (block) safeReturnFor(chain) else chain.proceed()
                 }
             })
         }
         for (methodName in processKillMethods) {
-            XposedBridge.hookAllMethods(cls, methodName, object : XC_MethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) = guardCallback {
-                    handleKillInvocation(param, isPackageWideForceStop = false)
+            XposedReflect.hookAllMethods(module, cls, methodName, object : XposedInterface.Hooker {
+                override fun intercept(chain: XposedInterface.Chain): Any? {
+                    var block = false
+                    guardCallback { block = shouldBlockKill(chain.args, isPackageWideForceStop = false) }
+                    return if (block) safeReturnFor(chain) else chain.proceed()
                 }
             })
         }
     }
 
-    private fun handleKillInvocation(param: XC_MethodHook.MethodHookParam, isPackageWideForceStop: Boolean) {
+    private fun shouldBlockKill(args: List<Any?>, isPackageWideForceStop: Boolean): Boolean {
         val protected = IpcBridgeClient.isAntiKillProtectedCached()
-        if (!protected) return
-        val (pkgName, procName) = extractTargetIdentity(param.args)
-        if (!AntiKillPolicy.isTargetPackageProcess(pkgName, procName, TARGET_PACKAGE)) return
+        if (!protected) return false
+        val (pkgName, procName) = extractTargetIdentity(args)
+        if (!AntiKillPolicy.isTargetPackageProcess(pkgName, procName, TARGET_PACKAGE)) return false
 
-        val reason = extractReason(param.args)
-        // Package-wide forceStop without an explicit reason may come from Settings App Info; never block it.
-        // Single-process ProcessKiller calls without reason come from Recents/background cleaners.
+        val reason = extractReason(args)
         val effectiveReason = if (isPackageWideForceStop) reason else (reason ?: "SwipeUpClean")
         val decision = AntiKillPolicy.decideProcessKill(
             targetPackage = TARGET_PACKAGE,
@@ -323,17 +360,16 @@ internal object SystemServerHook {
         )
         if (decision != KillDecision.ALLOW) {
             IpcBridgeClient.refreshSystemPolicyAsync()
-            skipWithSafeReturn(param)
+            return true
         }
+        return false
     }
 
     private fun handleMiuiProcessConfig(config: Any) {
         if (!IpcBridgeClient.isAntiKillProtectedCached()) return
-        val policy = runCatching { XposedHelpers.callMethod(config, "getPolicy") as? Int }.getOrNull() ?: return
+        val policy = XposedReflect.callNoArgMethodOrNull(config, "getPolicy") as? Int ?: return
         if (!AntiKillPolicy.isProtectedProcessConfigPolicy(policy)) return
-        // Strip EchoVault from multi-app cleanup maps (OneKeyClean / LockScreenClean / AutoClean).
-        // Single-app SwipeUpClean still proceeds so Recents removes the UI task while ProcessKiller protects :guardian.
-        val maps = runCatching { XposedHelpers.callMethod(config, "getKillingPackageMaps") }.getOrNull()
+        val maps = XposedReflect.callNoArgMethodOrNull(config, "getKillingPackageMaps")
         if (maps is MutableMap<*, *>) {
             for (value in maps.values) {
                 if (value is MutableCollection<*>) {
@@ -343,49 +379,41 @@ internal object SystemServerHook {
         }
     }
 
-    private fun handleFreezeInvocation(param: XC_MethodHook.MethodHookParam, methodName: String) {
+    private class FreezeAction(val block: Boolean, val replacedArgs: Array<Any?>? = null)
+
+    private fun decideFreezeAction(args: List<Any?>, methodName: String): FreezeAction {
         val protected = IpcBridgeClient.isAntiKillProtectedCached()
-        if (!protected) return
+        if (!protected) return FreezeAction(false)
         val gPid = guardianPid
         val gUid = guardianUid
 
-        for (i in param.args.indices) {
-            val arg = param.args[i] ?: continue
+        for (i in args.indices) {
+            val arg = args[i] ?: continue
             if (arg is IntArray) {
-                if (methodName.contains("Uid", ignoreCase = true)) {
-                    val filtered = AntiKillPolicy.filterFreezeUids(arg, gUid, gPid, protected)
-                    if (filtered != null) {
-                        if (filtered.isEmpty()) {
-                            skipWithSafeReturn(param)
-                        } else {
-                            param.args[i] = filtered
-                        }
-                        return
-                    }
+                val filtered = if (methodName.contains("Uid", ignoreCase = true)) {
+                    AntiKillPolicy.filterFreezeUids(arg, gUid, gPid, protected)
                 } else {
-                    val filtered = AntiKillPolicy.filterFreezePids(arg, gPid, protected)
-                    if (filtered != null) {
-                        if (filtered.isEmpty()) {
-                            skipWithSafeReturn(param)
-                        } else {
-                            param.args[i] = filtered
-                        }
-                        return
-                    }
+                    AntiKillPolicy.filterFreezePids(arg, gPid, protected)
+                }
+                if (filtered != null) {
+                    if (filtered.isEmpty()) return FreezeAction(block = true)
+                    val copy = args.toTypedArray()
+                    copy[i] = filtered
+                    return FreezeAction(block = false, replacedArgs = copy)
                 }
             }
         }
 
-        val (pkgName, procName) = extractTargetIdentity(param.args)
-        val firstInt = param.args.firstOrNull { it is Int } as? Int ?: -1
+        val (pkgName, procName) = extractTargetIdentity(args)
+        val firstInt = args.firstOrNull { it is Int } as? Int ?: -1
         val targetPid = if (methodName.contains("Uid", ignoreCase = true)) {
             if (gUid > 0 && firstInt == gUid) gPid else -1
         } else {
             firstInt
         }
-        if (AntiKillPolicy.shouldBlockFreeze(TARGET_PACKAGE, pkgName, procName, targetPid, gPid, protected)) {
-            skipWithSafeReturn(param)
-        }
+        return FreezeAction(
+            block = AntiKillPolicy.shouldBlockFreeze(TARGET_PACKAGE, pkgName, procName, targetPid, gPid, protected)
+        )
     }
 
     private fun protectGuardianOomAdj(app: Any) {
@@ -452,7 +480,7 @@ internal object SystemServerHook {
     }
 
     private fun findAccessibleField(cls: Class<*>, name: String): Field? =
-        XposedHelpers.findFieldIfExists(cls, name)?.apply { isAccessible = true }
+        XposedReflect.findFieldOrNull(cls, name)
 
     private fun shouldInspectForIdentity(arg: Any): Boolean =
         arg !is Number && arg !is Boolean && arg !is Char && arg !is IBinder &&
@@ -469,7 +497,7 @@ internal object SystemServerHook {
             )
         }
 
-    private fun extractTargetIdentity(args: Array<Any?>): Pair<String?, String?> {
+    private fun extractTargetIdentity(args: List<Any?>): Pair<String?, String?> {
         var pkg: String? = null
         var proc: String? = null
         for (arg in args) {
@@ -493,7 +521,7 @@ internal object SystemServerHook {
         return pkg to proc
     }
 
-    private fun extractReason(args: Array<Any?>): String? {
+    private fun extractReason(args: List<Any?>): String? {
         var fallback: String? = null
         for (i in args.indices) {
             val s = args[i] as? String ?: continue
@@ -511,9 +539,9 @@ internal object SystemServerHook {
         return value.all { it.isLetterOrDigit() || it == '.' || it == '_' }
     }
 
-    private fun skipWithSafeReturn(param: XC_MethodHook.MethodHookParam) {
-        val returnType = (param.method as? Method)?.returnType
-        param.result = when {
+    private fun safeReturnFor(chain: XposedInterface.Chain): Any? {
+        val returnType = (chain.executable as? Method)?.returnType
+        return when {
             returnType == Boolean::class.javaPrimitiveType || returnType == Boolean::class.javaObjectType -> false
             returnType == Int::class.javaPrimitiveType || returnType == Int::class.javaObjectType -> 0
             returnType == Long::class.javaPrimitiveType || returnType == Long::class.javaObjectType -> 0L

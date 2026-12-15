@@ -15,10 +15,7 @@ import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import com.echovault.ipc.IVoipStreamSink
 import com.melonhu.echovault.xposed.BuildConfig
-import de.robv.android.xposed.XC_MethodHook
-import de.robv.android.xposed.XposedBridge
-import de.robv.android.xposed.XposedHelpers
-import de.robv.android.xposed.callbacks.XC_LoadPackage.LoadPackageParam
+import io.github.libxposed.api.XposedInterface
 import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.util.Collections
@@ -191,116 +188,148 @@ internal object VoipAudioHook {
             processName.endsWith(":video")
     }
 
-    fun init(lpparam: LoadPackageParam) {
-        if (!shouldHookProcess(lpparam.packageName, lpparam.processName)) return
+    fun init(module: XposedInterface, packageName: String, processName: String?) {
+        if (!shouldHookProcess(packageName, processName)) return
         if (!initialized.compareAndSet(false, true)) return
-        targetPackage = lpparam.packageName
+        targetPackage = packageName
         startWorker()
         try {
-            XposedBridge.hookAllMethods(Application::class.java, "onCreate", object : XC_MethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) = guardCallback {
-                    val app = param.thisObject as? Context ?: return@guardCallback
-                    appContext = app.applicationContext ?: app
-                    wakeWorker()
+            XposedReflect.hookAllMethods(module, Application::class.java, "onCreate", object : XposedInterface.Hooker {
+                override fun intercept(chain: XposedInterface.Chain): Any? {
+                    val result = chain.proceed()
+                    guardCallback {
+                        val app = chain.thisObject as? Context ?: return@guardCallback
+                        appContext = app.applicationContext ?: app
+                        wakeWorker()
+                    }
+                    return result
                 }
             })
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                XposedHelpers.findAndHookMethod(
+                XposedReflect.hookMethod(
+                    module,
                     AudioAttributes.Builder::class.java,
                     "setAllowedCapturePolicy",
-                    Int::class.javaPrimitiveType,
-                    object : XC_MethodHook() {
-                        override fun beforeHookedMethod(param: MethodHookParam) = guardCallback {
-                            val policy = param.args.firstOrNull() as? Int ?: return@guardCallback
-                            val updated = rewriteCapturePolicy(policy, cachedEnabled)
-                            if (updated != policy) param.args[0] = updated
+                    Int::class.javaPrimitiveType!!,
+                    hooker = object : XposedInterface.Hooker {
+                        override fun intercept(chain: XposedInterface.Chain): Any? {
+                            var replaced: Array<Any?>? = null
+                            guardCallback {
+                                val policy = chain.args.firstOrNull() as? Int ?: return@guardCallback
+                                val updated = rewriteCapturePolicy(policy, cachedEnabled)
+                                if (updated != policy) {
+                                    replaced = arrayOf<Any?>(updated)
+                                }
+                            }
+                            val nextArgs = replaced
+                            return if (nextArgs != null) chain.proceed(nextArgs) else chain.proceed()
                         }
                     }
                 )
             }
 
-            hookAudioTrack()
-            hookAudioRecord()
+            hookAudioTrack(module)
+            hookAudioRecord(module)
         } catch (_: LinkageError) {
-            HookEntry.log("VoipAudioHook linkage unavailable for ${lpparam.packageName}")
+            HookEntry.log("VoipAudioHook linkage unavailable for $packageName")
         } catch (_: NoSuchMethodError) {
-            HookEntry.log("VoipAudioHook method signature unavailable for ${lpparam.packageName}")
+            HookEntry.log("VoipAudioHook method signature unavailable for $packageName")
         } catch (_: RuntimeException) {
-            HookEntry.log("VoipAudioHook init skipped for ${lpparam.packageName}")
+            HookEntry.log("VoipAudioHook init skipped for $packageName")
         }
     }
 
-    private fun hookAudioTrack() {
-        XposedBridge.hookAllMethods(AudioTrack::class.java, "play", object : XC_MethodHook() {
-            override fun afterHookedMethod(param: MethodHookParam) = guardCallback {
-                val track = param.thisObject as? AudioTrack ?: return@guardCallback
-                if (!isVoiceTrack(track)) return@guardCallback
-                updateDownlinkFormat(track.sampleRate, track.channelCount)
-                markActive(isTrack = true, instance = track, isActive = true)
+    private fun hookAudioTrack(module: XposedInterface) {
+        XposedReflect.hookAllMethods(module, AudioTrack::class.java, "play", object : XposedInterface.Hooker {
+            override fun intercept(chain: XposedInterface.Chain): Any? {
+                val result = chain.proceed()
+                guardCallback {
+                    val track = chain.thisObject as? AudioTrack ?: return@guardCallback
+                    if (!isVoiceTrack(track)) return@guardCallback
+                    updateDownlinkFormat(track.sampleRate, track.channelCount)
+                    markActive(isTrack = true, instance = track, isActive = true)
+                }
+                return result
             }
         })
         for (method in listOf("stop", "release")) {
-            XposedBridge.hookAllMethods(AudioTrack::class.java, method, object : XC_MethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) = guardCallback {
-                    val track = param.thisObject as? AudioTrack ?: return@guardCallback
-                    markActive(isTrack = true, instance = track, isActive = false)
+            XposedReflect.hookAllMethods(module, AudioTrack::class.java, method, object : XposedInterface.Hooker {
+                override fun intercept(chain: XposedInterface.Chain): Any? {
+                    val result = chain.proceed()
+                    guardCallback {
+                        val track = chain.thisObject as? AudioTrack ?: return@guardCallback
+                        markActive(isTrack = true, instance = track, isActive = false)
+                    }
+                    return result
                 }
             })
         }
-        XposedBridge.hookAllMethods(AudioTrack::class.java, "write", object : XC_MethodHook() {
-            override fun beforeHookedMethod(param: MethodHookParam) = guardCallback {
-                captureBufferPosition(savedWritePos, param.args)
-            }
-
-            override fun afterHookedMethod(param: MethodHookParam) = guardCallback {
-                val beforePos = consumeBufferPosition(savedWritePos)
-                if (!cachedEnabled) return@guardCallback
-                val track = param.thisObject as? AudioTrack ?: return@guardCallback
-                if (!isVoiceTrack(track)) return@guardCallback
-                if (track.audioFormat != AudioFormat.ENCODING_PCM_16BIT) return@guardCallback
-                val written = (param.result as? Int) ?: return@guardCallback
-                if (written <= 0) return@guardCallback
-                val ch = updateDownlinkFormat(track.sampleRate, track.channelCount)
-                markActive(isTrack = true, instance = track, isActive = true)
-                enqueueArgs(downlinkRing, param.args, written, ch, beforePos)
+        XposedReflect.hookAllMethods(module, AudioTrack::class.java, "write", object : XposedInterface.Hooker {
+            override fun intercept(chain: XposedInterface.Chain): Any? {
+                val args = chain.args
+                guardCallback { captureBufferPosition(savedWritePos, args) }
+                val result = chain.proceed()
+                guardCallback {
+                    val beforePos = consumeBufferPosition(savedWritePos)
+                    if (!cachedEnabled) return@guardCallback
+                    val track = chain.thisObject as? AudioTrack ?: return@guardCallback
+                    if (!isVoiceTrack(track)) return@guardCallback
+                    if (track.audioFormat != AudioFormat.ENCODING_PCM_16BIT) return@guardCallback
+                    val written = (result as? Int) ?: return@guardCallback
+                    if (written <= 0) return@guardCallback
+                    val ch = updateDownlinkFormat(track.sampleRate, track.channelCount)
+                    markActive(isTrack = true, instance = track, isActive = true)
+                    enqueueArgs(downlinkRing, args, written, ch, beforePos)
+                }
+                return result
             }
         })
     }
 
-    private fun hookAudioRecord() {
-        XposedBridge.hookAllMethods(AudioRecord::class.java, "startRecording", object : XC_MethodHook() {
-            override fun afterHookedMethod(param: MethodHookParam) = guardCallback {
-                val record = param.thisObject as? AudioRecord ?: return@guardCallback
-                if (record.audioSource != MediaRecorder.AudioSource.VOICE_COMMUNICATION) return@guardCallback
-                updateUplinkFormat(record.sampleRate, record.channelCount)
-                markActive(isTrack = false, instance = record, isActive = true)
+    private fun hookAudioRecord(module: XposedInterface) {
+        XposedReflect.hookAllMethods(module, AudioRecord::class.java, "startRecording", object : XposedInterface.Hooker {
+            override fun intercept(chain: XposedInterface.Chain): Any? {
+                val result = chain.proceed()
+                guardCallback {
+                    val record = chain.thisObject as? AudioRecord ?: return@guardCallback
+                    if (record.audioSource != MediaRecorder.AudioSource.VOICE_COMMUNICATION) return@guardCallback
+                    updateUplinkFormat(record.sampleRate, record.channelCount)
+                    markActive(isTrack = false, instance = record, isActive = true)
+                }
+                return result
             }
         })
         for (method in listOf("stop", "release")) {
-            XposedBridge.hookAllMethods(AudioRecord::class.java, method, object : XC_MethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) = guardCallback {
-                    val record = param.thisObject as? AudioRecord ?: return@guardCallback
-                    markActive(isTrack = false, instance = record, isActive = false)
+            XposedReflect.hookAllMethods(module, AudioRecord::class.java, method, object : XposedInterface.Hooker {
+                override fun intercept(chain: XposedInterface.Chain): Any? {
+                    val result = chain.proceed()
+                    guardCallback {
+                        val record = chain.thisObject as? AudioRecord ?: return@guardCallback
+                        markActive(isTrack = false, instance = record, isActive = false)
+                    }
+                    return result
                 }
             })
         }
-        XposedBridge.hookAllMethods(AudioRecord::class.java, "read", object : XC_MethodHook() {
-            override fun beforeHookedMethod(param: MethodHookParam) = guardCallback {
-                captureBufferPosition(savedReadPos, param.args)
-            }
-
-            override fun afterHookedMethod(param: MethodHookParam) = guardCallback {
-                val beforePos = consumeBufferPosition(savedReadPos)
-                if (!cachedEnabled) return@guardCallback
-                val record = param.thisObject as? AudioRecord ?: return@guardCallback
-                if (record.audioSource != MediaRecorder.AudioSource.VOICE_COMMUNICATION) return@guardCallback
-                if (record.audioFormat != AudioFormat.ENCODING_PCM_16BIT) return@guardCallback
-                val read = (param.result as? Int) ?: return@guardCallback
-                if (read <= 0) return@guardCallback
-                val ch = updateUplinkFormat(record.sampleRate, record.channelCount)
-                markActive(isTrack = false, instance = record, isActive = true)
-                enqueueArgs(uplinkRing, param.args, read, ch, beforePos)
+        XposedReflect.hookAllMethods(module, AudioRecord::class.java, "read", object : XposedInterface.Hooker {
+            override fun intercept(chain: XposedInterface.Chain): Any? {
+                val args = chain.args
+                guardCallback { captureBufferPosition(savedReadPos, args) }
+                val result = chain.proceed()
+                guardCallback {
+                    val beforePos = consumeBufferPosition(savedReadPos)
+                    if (!cachedEnabled) return@guardCallback
+                    val record = chain.thisObject as? AudioRecord ?: return@guardCallback
+                    if (record.audioSource != MediaRecorder.AudioSource.VOICE_COMMUNICATION) return@guardCallback
+                    if (record.audioFormat != AudioFormat.ENCODING_PCM_16BIT) return@guardCallback
+                    val read = (result as? Int) ?: return@guardCallback
+                    if (read <= 0) return@guardCallback
+                    val ch = updateUplinkFormat(record.sampleRate, record.channelCount)
+                    markActive(isTrack = false, instance = record, isActive = true)
+                    enqueueArgs(uplinkRing, args, read, ch, beforePos)
+                }
+                return result
             }
         })
     }
@@ -339,8 +368,8 @@ internal object VoipAudioHook {
         if (changed) wakeWorker()
     }
 
-    private fun captureBufferPosition(slot: ThreadLocal<IntArray>, args: Array<Any?>?) {
-        val buf = args?.firstOrNull() as? ByteBuffer ?: return
+    private fun captureBufferPosition(slot: ThreadLocal<IntArray>, args: List<Any?>) {
+        val buf = args.firstOrNull() as? ByteBuffer ?: return
         val holder = slot.get() ?: IntArray(1).also { slot.set(it) }
         holder[0] = buf.position()
     }
@@ -365,12 +394,12 @@ internal object VoipAudioHook {
 
     private fun enqueueArgs(
         ring: NonBlockingPcmRing,
-        args: Array<Any?>?,
+        args: List<Any?>,
         count: Int,
         channels: Int,
         beforeBufferPos: Int
     ) {
-        if (args == null || args.isEmpty()) return
+        if (args.isEmpty()) return
         val frameBytes = channels * 2
         when (val first = args[0]) {
             is ByteArray -> {

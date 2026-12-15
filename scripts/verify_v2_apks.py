@@ -48,10 +48,16 @@ def audit(abi, apk, identity=IDENTITY):
     run(TOOLS / "apksigner", "verify", apk)
     callbacks = set()
     libraries = set()
+    xposed_meta = set()
     with tempfile.TemporaryDirectory() as directory, zipfile.ZipFile(apk) as archive:
         for name in archive.namelist():
             require(not name.startswith("assets/models/"), name)
             require(not name.lower().endswith((".mnn", ".onnx", ".gguf", ".wav", ".opus", ".enc", "tokens.txt")), name)
+            if name in ("META-INF/xposed/module.prop", "META-INF/xposed/java_init.list", "META-INF/xposed/scope.list"):
+                xposed_meta.add(name)
+                if name == "META-INF/xposed/module.prop":
+                    prop_text = archive.read(name).decode("utf-8", errors="replace")
+                    require("targetApiVersion=102" in prop_text, "libxposed 102 targetApiVersion missing")
             if name.endswith(".so"):
                 require(name.startswith(f"lib/{abi}/"), "foreign ABI " + name)
                 binary = archive.extract(name, directory)
@@ -88,18 +94,22 @@ def audit(abi, apk, identity=IDENTITY):
                                 callbacks.add("voip")
                             if "Lcom/echovault/xposed/IpcBridgeClient;" in line:
                                 callbacks.add("client")
+                            if "Lio/github/libxposed/service/XposedProvider;" in line:
+                                callbacks.add("service_provider")
                         elif hook and "name " in line:
-                            for method in ("beforeHookedMethod", "afterHookedMethod"):
-                                if f"'{method}'" in line:
-                                    callbacks.add(f"{hook}:{method}")
+                            if "'intercept'" in line:
+                                callbacks.add(f"{hook}:intercept")
                     require(process.wait() == 0, "dexdump")
     require({"libechovault_jni.so", "libc++_shared.so", "libsqlcipher.so", "libsherpa-onnx-jni.so",
              "libonnxruntime.so", "libechovault_llm.so", "libechovault_search.so"} <= libraries, "required libraries missing")
+    require(xposed_meta == {
+        "META-INF/xposed/module.prop",
+        "META-INF/xposed/java_init.list",
+        "META-INF/xposed/scope.list",
+    }, f"libxposed metadata missing: {sorted(xposed_meta)}")
     require(callbacks == {
-        "entry", "server", "systemui", "antikill", "voip", "client",
-        "server:beforeHookedMethod", "server:afterHookedMethod",
-        "systemui:beforeHookedMethod", "systemui:afterHookedMethod",
-        "voip:beforeHookedMethod", "voip:afterHookedMethod",
+        "entry", "server", "systemui", "antikill", "voip", "client", "service_provider",
+        "server:intercept", "systemui:intercept", "voip:intercept",
     }, f"Xposed callback missing: {sorted(callbacks)}")
     print(f"PASS {abi} {size} bytes, {len(libraries)} libraries, signature, identity, ZIP and Xposed")
 

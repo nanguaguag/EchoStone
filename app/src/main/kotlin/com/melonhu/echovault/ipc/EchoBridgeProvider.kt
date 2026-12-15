@@ -180,15 +180,32 @@ class EchoBridgeProvider : ContentProvider() {
             "com.whatsapp"
         )
 
+        private val RESERVED_NON_VOIP_PACKAGES: Set<String> = setOf(
+            "android",
+            "system",
+            "com.android.systemui"
+        )
+
+        private fun isValidVoipPackageName(pkg: String): Boolean {
+            if (pkg.isBlank() || pkg.length > 128 || pkg in RESERVED_NON_VOIP_PACKAGES) return false
+            if (!pkg.contains('.')) return false
+            return pkg.all { it.isLetterOrDigit() || it == '.' || it == '_' }
+        }
+
         fun enabledVoipPackages(context: Context): Set<String> {
+            val ownPkg = context.packageName
             val prefs = context.createDeviceProtectedStorageContext()
                 .getSharedPreferences("voip_hooks", Context.MODE_PRIVATE)
             return (prefs.getStringSet("packages", emptySet()) ?: emptySet())
-                .intersect(SUPPORTED_VOIP_PACKAGES)
+                .filter { isValidVoipPackageName(it) && it != ownPkg }
+                .toSet()
         }
 
         fun setEnabledVoipPackages(context: Context, packages: Set<String>): Boolean {
-            val allowed = packages.intersect(SUPPORTED_VOIP_PACKAGES)
+            val ownPkg = context.packageName
+            val allowed = packages.map { it.trim() }
+                .filter { isValidVoipPackageName(it) && it != ownPkg }
+                .toSet()
             return context.createDeviceProtectedStorageContext()
                 .getSharedPreferences("voip_hooks", Context.MODE_PRIVATE)
                 .edit()
@@ -218,7 +235,7 @@ class EchoBridgeProvider : ContentProvider() {
         ): Boolean {
             if (method != METHOD_ACQUIRE_VOIP_SINK) return false
             if (callingUid < Process.FIRST_APPLICATION_UID) return false
-            if (requestedPackage !in SUPPORTED_VOIP_PACKAGES) return false
+            if (!isValidVoipPackageName(requestedPackage)) return false
             if (requestedPackage !in enabledPackages) return false
             return requestedPackage in callerPackages
         }

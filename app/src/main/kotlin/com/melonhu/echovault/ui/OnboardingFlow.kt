@@ -46,6 +46,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -58,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.melonhu.echovault.boot.MagiskModuleExporter
 import com.melonhu.echovault.core.ai.ModelManager
 import com.melonhu.echovault.ui.components.BadgeTone
 import com.melonhu.echovault.ui.components.InlineStatusBanner
@@ -69,6 +71,7 @@ import com.melonhu.echovault.ui.components.VaultDivider
 import com.melonhu.echovault.ui.theme.VaultDimens
 import com.melonhu.echovault.ui.theme.tabular
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal object OnboardingPrefs {
@@ -153,7 +156,7 @@ internal fun OnboardingFlow(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    repeat(5) { idx ->
+                    repeat(6) { idx ->
                         val active = idx == step
                         val passed = idx < step
                         Box(
@@ -193,7 +196,11 @@ internal fun OnboardingFlow(
                     ) {
                         when (current) {
                             0 -> StepWelcome()
-                            1 -> StepPermissions(
+                            1 -> StepMagiskModule(
+                                diagnostics = diagnostics,
+                                onRefresh = actions.onRefresh
+                            )
+                            2 -> StepPermissions(
                                 diagnostics = diagnostics,
                                 onRequestPermissions = actions.onRequestPermissions,
                                 onOpenBattery = {
@@ -203,7 +210,7 @@ internal fun OnboardingFlow(
                                     }.onFailure { activity?.gate?.clearSuppressedStopLock() }
                                 }
                             )
-                            2 -> StepModeChoice(
+                            3 -> StepModeChoice(
                                 diagnostics = diagnostics,
                                 ramMode = ramModeChoice,
                                 onSelectRamMode = { chosen ->
@@ -212,7 +219,7 @@ internal fun OnboardingFlow(
                                 },
                                 onToggleSpeaker = actions.onToggleSpeakerAntiPollution
                             )
-                            3 -> StepAdvancedAndModel(
+                            4 -> StepAdvancedAndModel(
                                 isPrivilegedUser = isPrivilegedUser,
                                 diagnostics = diagnostics,
                                 timelineState = timelineState,
@@ -262,7 +269,7 @@ internal fun OnboardingFlow(
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("开始 1 分钟配置") }
 
-                    in 1..3 -> Button(
+                    in 1..4 -> Button(
                         onClick = { step++ },
                         modifier = Modifier.weight(if (step > 0) 1.5f else 1f)
                     ) { Text("下一步") }
@@ -285,6 +292,93 @@ internal fun OnboardingFlow(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun StepMagiskModule(
+    diagnostics: DiagnosticsUiState,
+    onRefresh: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var exporting by remember { mutableStateOf(false) }
+    var feedback by remember { mutableStateOf<Pair<String, BadgeTone>?>(null) }
+    val magiskReady = diagnostics.privileges.systemInstall &&
+        diagnostics.privileges.captureAudioOutputGranted &&
+        diagnostics.privileges.privilegedBgFgsGranted
+
+    Text("安装 Magisk / KSU 特权模块", style = MaterialTheme.typography.headlineSmall)
+    Text(
+        "刷入特权模块后，回响之石将作为系统 priv-app 运行，解锁开机直启录制、双路通话录制与后台保活能力。",
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+
+    TonalSectionCard(
+        title = "模块状态",
+        icon = Icons.Outlined.Memory,
+        badge = {
+            StatusBadge(
+                label = if (magiskReady) "已就绪" else "未刷入",
+                icon = if (magiskReady) Icons.Outlined.Check else null,
+                tone = if (magiskReady) BadgeTone.Success else BadgeTone.Warning
+            )
+        }
+    ) {
+        if (magiskReady) {
+            InlineStatusBanner(
+                message = "检测到 Magisk / KernelSU 特权模块已生效，全部系统级采集权限就绪。",
+                icon = Icons.Outlined.Check,
+                tone = BadgeTone.Success
+            )
+        } else {
+            Text(
+                "1. 点击下方按钮将刷机包导出至系统「下载 (Downloads)」目录。\n" +
+                    "2. 打开 Magisk / KernelSU / APatch → 模块 → 从本地安装。\n" +
+                    "3. 选中 EchoStone-magisk-*.zip 刷入并重启手机（如需隐身与网络通话接管，请在 LSPosed 102 勾选系统框架、系统界面及通话应用）。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Button(
+                    onClick = {
+                        if (!exporting) {
+                            exporting = true
+                            scope.launch {
+                                val res = MagiskModuleExporter.exportToDownloads(context)
+                                exporting = false
+                                feedback = res.fold(
+                                    onSuccess = { "已导出到 Downloads/$it，请前往 Magisk/KSU 刷入" to BadgeTone.Success },
+                                    onFailure = { "导出失败：${it.message ?: "请检查存储权限"}" to BadgeTone.Error }
+                                )
+                            }
+                        }
+                    },
+                    enabled = !exporting,
+                    modifier = Modifier.weight(1.4f)
+                ) { Text(if (exporting) "正在打包模块…" else "下载模块到 Downloads") }
+                OutlinedButton(
+                    onClick = onRefresh,
+                    modifier = Modifier.weight(0.9f)
+                ) { Text("刷新状态") }
+            }
+            feedback?.let { (msg, tone) ->
+                InlineStatusBanner(
+                    message = msg,
+                    icon = if (tone == BadgeTone.Success) Icons.Outlined.Check else Icons.Outlined.Info,
+                    tone = tone
+                )
+            }
+            Text(
+                "未刷入模块也可先点击「下一步」体验基础功能，后续随时可在设置顶部卡片导出模块。",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }

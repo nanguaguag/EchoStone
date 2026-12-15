@@ -1,10 +1,10 @@
 package com.melonhu.echovault.ui
 
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -106,6 +107,9 @@ private data class BriefingSnapshot(
 @Composable
 internal fun Briefing(
     vm: TimelineViewModel,
+    activeRoute: BriefingRoute = BriefingRoute.HOME,
+    onOpenSubroute: (BriefingRoute) -> Unit = {},
+    onBack: () -> Unit = {},
     onOpenModels: () -> Unit = {}
 ) {
     val context = LocalContext.current.applicationContext
@@ -124,7 +128,6 @@ internal fun Briefing(
     var message by remember { mutableStateOf<Pair<String, BadgeTone>?>(null) }
 
     var showConditionsSheet by remember { mutableStateOf(false) }
-    var briefingRoute by remember { mutableStateOf(BriefingRoute.HOME) }
 
     val scope = rememberCoroutineScope()
     val lines = remember(digest) { digest.lines().filter { it.isNotBlank() && !sourceLink.matches(it) } }
@@ -205,14 +208,7 @@ internal fun Briefing(
     LaunchedEffect(tlState.status) {
         if (tlState.status == "来源已不可用") message = tlState.status to BadgeTone.Warning
     }
-    LaunchedEffect(Unit) { reload() }
-
-    if (briefingRoute != BriefingRoute.HOME) {
-        BackHandler {
-            if (briefingRoute == BriefingRoute.CLASSROOM) reload()
-            briefingRoute = BriefingRoute.HOME
-        }
-    }
+    LaunchedEffect(activeRoute, tlState.aiPipeline.digestRevision) { reload() }
 
     fun toggleAction(item: ActionItem, checked: Boolean) {
         val prev = actionItems
@@ -269,20 +265,13 @@ internal fun Briefing(
         }
     }
 
-    AnimatedContent(
-        targetState = briefingRoute,
-        transitionSpec = { slideFadeSpec(forward = targetState != BriefingRoute.HOME) },
-        label = "洞察子页切换"
-    ) { activeRoute -> when (activeRoute) {
+    when (activeRoute) {
         BriefingRoute.HEALTH -> HealthAndCoachingSubpage(
             metrics = metrics,
             history = history,
             coachMetrics = coachMetrics,
-            onJump = { uuid, offset ->
-                briefingRoute = BriefingRoute.HOME
-                vm.jump(uuid, offset)
-            },
-            onBack = { briefingRoute = BriefingRoute.HOME }
+            onJump = { uuid, offset -> vm.jump(uuid, offset) },
+            onBack = onBack
         )
 
         BriefingRoute.DIGEST -> DigestDetailSubpage(
@@ -291,10 +280,7 @@ internal fun Briefing(
             actionItems = actionItems,
             message = message,
             onToggleAction = ::toggleAction,
-            onJump = { uuid, offset ->
-                briefingRoute = BriefingRoute.HOME
-                vm.jump(uuid, offset)
-            },
+            onJump = { uuid, offset -> vm.jump(uuid, offset) },
             onExportMd = {
                 gate?.suppressNextStopLock()
                 exportMd.launch("digest-$digestDay.md")
@@ -303,17 +289,16 @@ internal fun Briefing(
                 gate?.suppressNextStopLock()
                 exportIcs.launch("todos-$digestDay.ics")
             },
-            onBack = { briefingRoute = BriefingRoute.HOME }
+            onBack = onBack
         )
 
-        BriefingRoute.CLASSROOM -> Column(Modifier.fillMaxSize()) {
+        BriefingRoute.CLASSROOM -> Column(
+            Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).navigationBarsPadding()
+        ) {
             TopAppBar(
                 title = { Text("课堂实时笔记") },
                 navigationIcon = {
-                    IconButton(onClick = {
-                        reload()
-                        briefingRoute = BriefingRoute.HOME
-                    }) {
+                    IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回洞察")
                     }
                 }
@@ -366,13 +351,13 @@ internal fun Briefing(
             // Block 1: Daily Briefing + Actionable Todos
             item {
                 TonalSectionCard(
-                    title = "昨日简报",
+                    title = "每日简报",
                     subtitle = digestDay,
                     icon = Icons.AutoMirrored.Outlined.Article,
                     action = {
                         if (digest.isNotEmpty()) {
                             TextButton(
-                                onClick = { briefingRoute = BriefingRoute.DIGEST },
+                                onClick = { onOpenSubroute(BriefingRoute.DIGEST) },
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                             ) { Text("展开全文") }
                         } else {
@@ -432,7 +417,7 @@ internal fun Briefing(
                         }
                         if (actionItems.size > 5) {
                             TextButton(
-                                onClick = { briefingRoute = BriefingRoute.DIGEST },
+                                onClick = { onOpenSubroute(BriefingRoute.DIGEST) },
                                 contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
                             ) { Text("查看全部 ${actionItems.size} 条待办 ›") }
                         }
@@ -449,7 +434,7 @@ internal fun Briefing(
                     icon = Icons.Outlined.GraphicEq,
                     action = {
                         FilledTonalButton(
-                            onClick = { briefingRoute = BriefingRoute.CLASSROOM },
+                            onClick = { onOpenSubroute(BriefingRoute.CLASSROOM) },
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
                         ) { Text("开始记录") }
                     }
@@ -521,7 +506,7 @@ internal fun Briefing(
                         }
                     }
                     TextButton(
-                        onClick = { briefingRoute = BriefingRoute.HEALTH },
+                        onClick = { onOpenSubroute(BriefingRoute.HEALTH) },
                         contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
                     ) { Text("查看 7/14 天完整图表与复盘 ›") }
                 }
@@ -529,10 +514,9 @@ internal fun Briefing(
         }
     }
     }
-    }
 }
 
-private enum class BriefingRoute { HOME, DIGEST, CLASSROOM, HEALTH }
+internal enum class BriefingRoute { HOME, DIGEST, CLASSROOM, HEALTH }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -547,7 +531,7 @@ private fun DigestDetailSubpage(
     onExportIcs: () -> Unit,
     onBack: () -> Unit
 ) {
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).navigationBarsPadding()) {
         TopAppBar(
             title = { Text("每日简报") },
             navigationIcon = {
@@ -633,7 +617,7 @@ private fun HealthAndCoachingSubpage(
     onJump: (String, Long) -> Unit,
     onBack: () -> Unit
 ) {
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).navigationBarsPadding()) {
         TopAppBar(
             title = { Text("声学与沟通健康") },
             navigationIcon = {

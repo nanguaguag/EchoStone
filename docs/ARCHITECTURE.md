@@ -355,15 +355,27 @@ IGuardianControl.stopAndWipeForDuress(), closing SQLCipher, wiping CE/DE keys & 
 Keystore aliases) and enters an empty Memo decoy (`decoyOnly = true`). EvidenceAnchorManager
 supports offline TSQ/TSR and explicit user-initiated HTTPS RFC 3161 submission.
 
-### V4 Manual Background AI Pipeline & Module Export
+### V4 Manual & Reactive Offline AI Pipeline, LSPosed 102 & Unified Routing
 
-`ManualAiBatchService` (`foregroundServiceType="dataSync"`, non-exported) executes explicit
-user-initiated offline AI runs (all stages or per-stage: SenseVoice ASR, CAM++ speaker, CED sound
-health, BGE-small-zh embeddings, Qwen2.5-3B daily digest) across background transitions via
-`ManualAiCoordinator`, pausing cleanly on explicit user stop, duress wipe, or thermal/memory guards
-(`unlocked && thermal < SEVERE && !lowMemory`, plus `>= 7.5 GB RAM` for Qwen 3B). `MagiskModuleExporter`
-packages `assets/magisk_template/*` together with the running APK into public `Downloads` as
-`EchoStone-magisk-<versionName>.zip` when the privileged Magisk/KSU module is not yet flashed.
+- **Unified Offline AI Pipeline (`ManualAiCoordinator` + `ManualAiBatchService`)**: Runs all installed
+  stages sequentially (`SPEAKER -> ASR -> HEALTH -> VECTOR -> DIGEST`) in two modes: `AUTO_FOREGROUND`
+  (automatically starts on app resume and reactively re-triggers when new segments arrive while the app
+  stays open; pauses cleanly on background) and `MANUAL_BACKGROUND` (`ManualAiBatchService`
+  `foregroundServiceType="dataSync"`, continues across background transitions). Qwen 3B compiles
+  `llama.cpp` with `-O2`, dynamically selects 2–4 CPU threads, caches verified GGUF `(size, mtime, sha256)`,
+  targets recent un-digested days with transcripts (including today & yesterday), caps chunks to 4
+  representative blocks per day, and surfaces explicit thermal/memory/RAM diagnostics.
+- **Modern `libxposed` API 102 (`io.github.libxposed:api:102.0.0` + `service:102.0.0`)**: `:xposed-module`
+  migrated off legacy `de.robv.android.xposed` (`assets/xposed_init`) to `XposedModule` +
+  `META-INF/xposed/{module.prop,java_init.list,scope.list}` (`minApiVersion=101`, `targetApiVersion=102`)
+  while keeping runtime deps strictly `kotlin-stdlib` + `annotations`. `LsposedServiceBridge` in `:app`
+  binds `XposedServiceHelper`, reads live `getScope()` and `getRunningTargets()`, drives the top
+  collapsible Settings status card, and automatically mirrors scoped user apps into DE `voip_hooks`.
+- **Unified Routing (`AppNavigator`)**: Centralizes all tabs (`MainTab`) and pushed subpages
+  (`AppRoute`) under a single `BackHandler` in `MemoryScreen` and suppresses `AppLockGate` stop-lock
+  around in-app `SosActivity` launches, eliminating conflicting `BackHandler`s and accidental returns to
+  Memo disguise mode. `MagiskModuleExporter` is integrated both in first-launch `OnboardingFlow` (Step 1)
+  and the top Settings status card.
 
 ### V3-04 VoIP bypass & communication backoff
 

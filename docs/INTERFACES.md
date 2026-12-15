@@ -463,13 +463,15 @@ empty Memo decoy (`decoyOnly = true`).
 IVoipStreamSink.aidl exposes isPackageEnabled, onVoipCallStateChanged, and acquireAudioPipe
 (returning a ParcelFileDescriptor pipe write-end, zero Unix sockets). EchoBridgeProvider.call
 ("acquire_voip_sink") verifies caller UID via PackageManager.getPackagesForUid against
-SUPPORTED_VOIP_PACKAGES intersected with user-enabled DE voip_hooks prefs, re-verifying on every
-Binder transaction. VoipAudioHook (:xposed-module, kotlin-stdlib + annotations only) hooks
-AudioAttributes.Builder.setAllowedCapturePolicy, AudioTrack, and AudioRecord inside whitelisted
-packages using NonBlockingPcmRing drained on a background pipe worker. VoipCaptureReceiver in
-:guardian raises VOIP_BYPASS (priority #2, distinct from CommunicationBackoff's
-communicationModeActive -> EXTERNAL_APP_BACKOFF), uses linkToDeath cleanup, and streams PCM into
-NativeCaptureSink("voip").
+DE `voip_hooks` (automatically synced from `XposedService.getScope()` via `LsposedServiceBridge`,
+excluding reserved system packages and own package), re-verifying on every Binder transaction.
+`:xposed-module` targets modern `libxposed` API 102 (`io.github.libxposed:api:102.0.0`, compileOnly,
+packaged with `META-INF/xposed/{module.prop,java_init.list,scope.list}`, runtime deps strictly
+`kotlin-stdlib` + `annotations`). `VoipAudioHook` hooks `AudioAttributes.Builder.setAllowedCapturePolicy`,
+`AudioTrack`, and `AudioRecord` inside scoped user apps using `NonBlockingPcmRing` drained on a
+background pipe worker. `VoipCaptureReceiver` in `:guardian` raises `VOIP_BYPASS` (priority #2, distinct
+from `CommunicationBackoff`'s `communicationModeActive -> EXTERNAL_APP_BACKOFF`), uses `linkToDeath`
+cleanup, and streams PCM into `NativeCaptureSink("voip")`.
 
 ### V3-05 scene rules
 

@@ -8,7 +8,11 @@ import com.melonhu.echovault.core.ai.AiBatchPolicy
 import com.melonhu.echovault.core.ai.ModelManager
 import com.melonhu.echovault.core.ai.SpeechChunker
 import com.melonhu.echovault.ui.AboutLinks
+import com.melonhu.echovault.ui.AppNavigator
+import com.melonhu.echovault.ui.AppRoute
 import com.melonhu.echovault.ui.DiagnosticsUiState
+import com.melonhu.echovault.ui.MainTab
+import com.melonhu.echovault.ui.SearchFilters
 import com.melonhu.echovault.ui.SettingsRoute
 import com.melonhu.echovault.ui.TimelineState
 import com.melonhu.echovault.ui.guardianPillStatus
@@ -137,5 +141,58 @@ class UiDesignSystemTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun transcriptTextMetricsCountsWordsAndCjkExcludingPunctuation() {
+        assertEquals(0, com.melonhu.echovault.storage.TranscriptTextMetrics.count(""))
+        assertEquals(0, com.melonhu.echovault.storage.TranscriptTextMetrics.count("  ...，。！？— "))
+        assertEquals(1, com.melonhu.echovault.storage.TranscriptTextMetrics.count("啊。"))
+        assertEquals(1, com.melonhu.echovault.storage.TranscriptTextMetrics.count("Yeah."))
+        assertEquals(2, com.melonhu.echovault.storage.TranscriptTextMetrics.count("好的！"))
+        assertEquals(2, com.melonhu.echovault.storage.TranscriptTextMetrics.count("Hello, world!"))
+        assertEquals(4, com.melonhu.echovault.storage.TranscriptTextMetrics.count("I'm OK 好的。"))
+        assertEquals(2, SearchFilters().minTokens)
+    }
+
+    @Test
+    fun appNavigatorUnwindsStepByStepWithoutDroppingToMemo() {
+        val nav = AppNavigator()
+        assertFalse(nav.canHandleBack)
+        nav.selectTab(MainTab.SETTINGS)
+        assertTrue(nav.canHandleBack)
+        nav.push(AppRoute.Settings(SettingsRoute.CAPTURE))
+        nav.push(AppRoute.SceneRules(focusSoundMap = false))
+        nav.push(AppRoute.Conversation(42L))
+        nav.push(AppRoute.Evidence(42L))
+        assertEquals(AppRoute.Evidence(42L), nav.current)
+
+        assertEquals(AppRoute.Evidence(42L), nav.pop())
+        assertEquals(AppRoute.Conversation(42L), nav.current)
+        assertEquals(AppRoute.Conversation(42L), nav.pop())
+        assertEquals(AppRoute.SceneRules(focusSoundMap = false), nav.current)
+        assertEquals(AppRoute.SceneRules(focusSoundMap = false), nav.pop())
+        assertEquals(AppRoute.Settings(SettingsRoute.CAPTURE), nav.current)
+        assertEquals(AppRoute.Settings(SettingsRoute.CAPTURE), nav.pop())
+        assertEquals(AppRoute.Root, nav.current)
+        assertEquals(MainTab.SETTINGS, nav.activeTab)
+        // Pressing back on a non-home tab returns to ECHO instead of closing Activity.
+        assertEquals(AppRoute.Root, nav.pop())
+        assertEquals(MainTab.ECHO, nav.activeTab)
+        assertFalse(nav.canHandleBack)
+    }
+
+    @Test
+    fun lsposedSnapshotSeparatesSystemAndVoipScopes() {
+        val snap = com.melonhu.echovault.ipc.LsposedServiceSnapshot(
+            bound = true,
+            frameworkName = "LSPosed",
+            frameworkVersion = "1.10.2",
+            apiVersion = 102,
+            scopePackages = listOf("system", "com.android.systemui", "com.tencent.mm", "com.discord")
+        )
+        assertTrue(snap.hasSystemScope)
+        assertTrue(snap.hasSystemUiScope)
+        assertEquals(listOf("com.tencent.mm", "com.discord"), snap.voipScopedPackages)
     }
 }

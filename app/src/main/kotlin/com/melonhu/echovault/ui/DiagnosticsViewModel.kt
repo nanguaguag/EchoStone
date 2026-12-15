@@ -8,6 +8,8 @@ import android.content.pm.PackageManager
 import android.database.sqlite.SQLiteException
 import com.melonhu.echovault.ipc.GuardianControlClient
 import com.melonhu.echovault.ipc.GuardianSnapshot
+import com.melonhu.echovault.ipc.LsposedServiceBridge
+import com.melonhu.echovault.ipc.LsposedServiceSnapshot
 import android.os.Build
 import android.os.Process
 import android.util.Log
@@ -91,6 +93,7 @@ internal data class DiagnosticsUiState(
     val bridgeApiVersion: Int? = null,
     val systemUiHookConnected: Boolean = false,
     val voipHookConnected: Boolean = false,
+    val lsposed: LsposedServiceSnapshot = LsposedServiceSnapshot(),
     val vault: VaultSummary = VaultSummary(),
     val nativeCheckRunning: Boolean = false,
     val nativeCheckResult: String? = null,
@@ -134,14 +137,15 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
         runtime, privilegeFlow, vaultFlow, checkRunning, checkResult
     ) { state, privileges, vault, checking, result ->
         state.copy(privileges = privileges, vault = vault, nativeCheckRunning = checking, nativeCheckResult = result)
-    }.combine(combine(dozeExempt, bgRestricted, lastExit, ipcError) { d, b, e, err ->
-        arrayOf<Any?>(d, b, e, err)
+    }.combine(combine(dozeExempt, bgRestricted, lastExit, ipcError, LsposedServiceBridge.state) { d, b, e, err, lsp ->
+        arrayOf<Any?>(d, b, e, err, lsp)
     }) { state, keepAlive ->
         state.copy(
             dozeExempt = keepAlive[0] as Boolean,
             backgroundRestricted = keepAlive[1] as Boolean,
             lastExitSummary = keepAlive[2] as String,
-            ipcError = keepAlive[3] as String?
+            ipcError = keepAlive[3] as String?,
+            lsposed = keepAlive[4] as LsposedServiceSnapshot
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(replayExpirationMillis = 0), DiagnosticsUiState())
 
@@ -157,6 +161,7 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
     fun freeze() = runIpcToggle("无法保存内存回溯，请确认守护正在运行") { it.requestRamFreeze(); true }
 
     fun refreshDiagnostics() {
+        LsposedServiceBridge.refresh(getApplication())
         viewModelScope.launch(Dispatchers.IO) {
             val context = getApplication<Application>()
             dozeExempt.value = context.getSystemService(android.os.PowerManager::class.java)

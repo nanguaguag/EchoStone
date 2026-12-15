@@ -150,7 +150,7 @@ internal class GuardianControlService : Service() {
             val saved = EchoBridgeProvider.setEnabledVoipPackages(applicationContext, clean)
             if (saved) {
                 com.melonhu.echovault.audio.VoipCaptureReceiver.stopPackagesNotIn(
-                    clean.intersect(EchoBridgeProvider.SUPPORTED_VOIP_PACKAGES)
+                    EchoBridgeProvider.enabledVoipPackages(applicationContext)
                 )
             }
             return saved

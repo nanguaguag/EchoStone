@@ -67,7 +67,7 @@ import com.melonhu.echovault.core.sync.ColdConfig
 import com.melonhu.echovault.core.sync.Destination
 import com.melonhu.echovault.crypto.ColdKeyCustody
 import com.melonhu.echovault.crypto.DuressWipeManager
-import com.melonhu.echovault.ipc.GuardianControlClient
+import com.melonhu.echovault.ipc.LsposedServiceSnapshot
 import com.melonhu.echovault.storage.SqlcipherSegmentStore
 import com.melonhu.echovault.storage.StorageTierManager
 import com.melonhu.echovault.ui.components.BadgeTone
@@ -138,7 +138,8 @@ private fun OfflineQrPreview(payload: String) {
 internal fun VaultSettings(
     onOpenSos: () -> Unit = {},
     sosEnabled: Boolean = false,
-    onDisguiseModeChanged: (Boolean) -> Unit = {}
+    onDisguiseModeChanged: (Boolean) -> Unit = {},
+    onVoiceprintDeleted: () -> Unit = {}
 ) {
     val context = LocalContext.current.applicationContext
     val gate = (LocalActivity.current as? MainActivity)?.gate
@@ -199,7 +200,7 @@ internal fun VaultSettings(
         SecurityAndDisguisePanel(context, gate, onOpenSos, sosEnabled, onDisguiseModeChanged)
 
         // 2. Voiceprints & Passerby Redaction (CAM++)
-        VoiceSettings(context)
+        VoiceSettings(context, onVoiceprintDeleted = onVoiceprintDeleted)
 
         // 3. Cold Archive Key Custody (BIP-39)
         TonalSectionCard(
@@ -667,100 +668,67 @@ private fun SecurityAndDisguisePanel(
 }
 
 @Composable
-internal fun VoipHookPanel(context: Context) {
-    val scope = rememberCoroutineScope()
-    val labels = mapOf(
-        "com.tencent.mm" to "微信 (WeChat)",
-        "com.tencent.mobileqq" to "QQ",
-        "org.telegram.messenger" to "Telegram",
-        "org.telegram.messenger.web" to "Telegram Web",
-        "com.whatsapp" to "WhatsApp"
-    )
-    val supported = com.melonhu.echovault.ipc.EchoBridgeProvider.SUPPORTED_VOIP_PACKAGES.sorted().map {
-        it to (labels[it] ?: it)
-    }
-    var enabled by remember { mutableStateOf(emptySet<String>()) }
-    var connected by remember { mutableStateOf<Boolean?>(null) }
-    var saving by remember { mutableStateOf(false) }
-    var feedback by remember { mutableStateOf<Pair<String, BadgeTone>?>(null) }
-
-    LaunchedEffect(Unit) {
-        val loaded = withContext(Dispatchers.IO) {
-            runCatching { GuardianControlClient(context).call { it.voipHookPackages.toSet() } }.getOrNull()
-        }
-        connected = loaded != null
-        enabled = loaded.orEmpty()
-    }
-
+internal fun VoipScopeStatusCard(lsposed: LsposedServiceSnapshot) {
+    val voipApps = lsposed.scopedApps.filterNot { it.isSystemTarget }
     TonalSectionCard(
-        title = "网络通话接入白名单",
-        subtitle = "允许的通话应用在语音时自动接管录音（需 LSPosed）。",
+        title = "网络通话接入作用域",
+        subtitle = "自动同步 LSPosed 中已勾选的应用，无需在应用内手动勾选白名单。",
         icon = Icons.Outlined.Settings,
         badge = {
             StatusBadge(
-                label = when (connected) {
-                    true -> "已选 ${enabled.size}/${supported.size}"
-                    false -> "守护未连接"
-                    null -> "连接中…"
+                label = when {
+                    !lsposed.bound -> "LSPosed 未连接"
+                    voipApps.isEmpty() -> "未勾选通话应用"
+                    else -> "已自动同步 ${voipApps.size} 款"
                 },
-                tone = when (connected) {
-                    true -> if (enabled.isNotEmpty()) BadgeTone.Success else BadgeTone.Neutral
-                    false -> BadgeTone.Warning
-                    null -> BadgeTone.Neutral
+                tone = when {
+                    !lsposed.bound -> BadgeTone.Warning
+                    voipApps.isEmpty() -> BadgeTone.Neutral
+                    else -> BadgeTone.Success
                 }
             )
         }
     ) {
-        if (connected == false) {
+        if (!lsposed.bound) {
             InlineStatusBanner(
-                message = "暂未连接到录音守护进程，无法修改白名单。",
+                message = "请在 LSPosed（API 102）中启用本模块并勾选需要接入的通话应用，启用后将自动同步。",
                 icon = Icons.Outlined.Info,
                 tone = BadgeTone.Warning
             )
-        }
-        supported.forEachIndexed { idx, (pkg, label) ->
-            if (idx > 0) VaultDivider()
-            SettingSwitchRow(
-                title = label,
-                subtitle = pkg,
-                checked = pkg in enabled,
-                onCheckedChange = { checked ->
-                    val previous = enabled
-                    val next = if (checked) enabled + pkg else enabled - pkg
-                    enabled = next
-                    saving = true
-                    scope.launch(Dispatchers.IO) {
-                        val ok = runCatching {
-                            GuardianControlClient(context).call { it.setVoipHookPackages(next.toTypedArray()) } == true
-                        }.getOrDefault(false)
-                        withContext(Dispatchers.Main) {
-                            saving = false
-                            connected = ok
-                            if (ok) {
-                                feedback = "已保存白名单（已启用 ${next.size} 款应用）" to BadgeTone.Success
-                            } else {
-                                enabled = previous
-                                feedback = "保存失败，已恢复原状态" to BadgeTone.Error
-                            }
-                        }
-                    }
-                },
-                switchContentDescription = "VoIP 白名单 $label",
-                enabled = connected == true && !saving
-            )
-        }
-        feedback?.let { (msg, tone) ->
+        } else if (voipApps.isEmpty()) {
             InlineStatusBanner(
-                message = msg,
-                icon = if (tone == BadgeTone.Success) Icons.Outlined.Check else Icons.Outlined.Info,
-                tone = tone
+                message = "当前在 LSPosed 中尚未勾选任何通话应用（如微信、QQ、Telegram、WhatsApp 等）。在 LSPosed 勾选后重启目标应用即可生效。",
+                icon = Icons.Outlined.Info,
+                tone = BadgeTone.Neutral
             )
+        } else {
+            voipApps.forEachIndexed { idx, app ->
+                if (idx > 0) VaultDivider()
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(app.displayName, style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            app.packageName,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    StatusBadge(
+                        label = if (app.running) "运行中" else "已勾选",
+                        tone = if (app.running) BadgeTone.Success else BadgeTone.Primary
+                    )
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun VoiceSettings(context: Context) {
+private fun VoiceSettings(context: Context, onVoiceprintDeleted: () -> Unit = {}) {
     val scope = rememberCoroutineScope()
     var redact by remember { mutableStateOf(false) }
     var confirmRedact by remember { mutableStateOf(false) }
@@ -787,6 +755,7 @@ private fun VoiceSettings(context: Context) {
             only = result.first
             labels = result.second
             redact = result.third
+            if (remove != null) onVoiceprintDeleted()
             if (note != null) feedback = note to BadgeTone.Success
         }.onFailure { feedback = "无法更新声纹设置" to BadgeTone.Error }
     }

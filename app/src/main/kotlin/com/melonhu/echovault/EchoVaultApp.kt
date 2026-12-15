@@ -35,6 +35,7 @@ class EchoVaultApp : Application() {
             com.melonhu.echovault.sos.SosCoordinator.attach(this)
             return
         }
+        com.melonhu.echovault.ipc.LsposedServiceBridge.register(this)
         CoroutineScope(Dispatchers.IO).launch {
             val storage = StorageTierManager.create(this@EchoVaultApp)
             if (storage.currentTier() == StorageTier.CE_HOT_VAULT) {

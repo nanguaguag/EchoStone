@@ -22,8 +22,10 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -128,8 +130,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -144,6 +148,7 @@ import com.melonhu.echovault.core.ai.DownloadState
 import com.melonhu.echovault.core.ai.ModelAsset
 import com.melonhu.echovault.core.ai.ModelManager
 import com.melonhu.echovault.storage.SegmentRecord
+import com.melonhu.echovault.storage.Utterance
 import com.melonhu.echovault.ui.components.BadgeTone
 import com.melonhu.echovault.ui.components.EmptyStateCard
 import com.melonhu.echovault.ui.components.HelpInfoButton
@@ -281,16 +286,6 @@ internal fun guardianPillStatus(state: DiagnosticsUiState): String = when {
     else -> "录音未开启"
 }
 
-private sealed class MemoryOverlay(val depth: Int) {
-    data object Root : MemoryOverlay(0)
-    data object ExobrainRag : MemoryOverlay(1)
-    data class SettingsSub(val route: SettingsRoute) : MemoryOverlay(1)
-    data class SceneRules(val focusSoundMap: Boolean) : MemoryOverlay(2)
-    data object DeveloperDiagnostics : MemoryOverlay(2)
-    data class ConversationView(val row: SegmentRecord) : MemoryOverlay(3)
-    data class Evidence(val segmentId: Long) : MemoryOverlay(4)
-}
-
 @Composable
 internal fun MemoryScreen(
     vm: TimelineViewModel,
@@ -298,15 +293,35 @@ internal fun MemoryScreen(
     actions: GuardianActions
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
-    var tab by rememberSaveable { mutableIntStateOf(0) }
-    var settingsRoute by rememberSaveable { mutableStateOf(SettingsRoute.ROOT) }
-    var sceneRulesFocus by rememberSaveable { mutableStateOf<Boolean?>(null) }
-    var showDeveloper by rememberSaveable { mutableStateOf(false) }
-    var showRag by rememberSaveable { mutableStateOf(false) }
-    var evidenceSegmentId by rememberSaveable { mutableStateOf<Long?>(null) }
+    val navigator = rememberAppNavigator()
     var sceneTick by rememberSaveable { mutableIntStateOf(0) }
     var confirmShred by remember { mutableStateOf(false) }
     val row = state.selected
+
+    // Sync vm.open() / vm.jump() segment selection onto the unified back stack.
+    LaunchedEffect(row?.id) {
+        if (row != null) {
+            val top = navigator.current
+            if (top !is AppRoute.Evidence && (top !is AppRoute.Conversation || top.segmentId != row.id)) {
+                navigator.push(AppRoute.Conversation(row.id))
+            }
+        } else {
+            navigator.removeAllConversationsAndEvidence()
+        }
+    }
+
+    fun handleBack() {
+        val popped = navigator.pop()
+        if (popped is AppRoute.Conversation) {
+            vm.back()
+        }
+    }
+
+    // Single centralized BackHandler for the entire Vault — guarantees deterministic step-by-step pop
+    // and prevents accidental Activity finish / Memo re-lock from subpages or non-home tabs.
+    BackHandler(enabled = navigator.canHandleBack) {
+        handleBack()
+    }
 
     if (confirmShred) {
         AlertDialog(
@@ -329,98 +344,89 @@ internal fun MemoryScreen(
         )
     }
 
-    val overlay = when {
-        evidenceSegmentId != null && row != null -> MemoryOverlay.Evidence(row.id)
-        row != null -> MemoryOverlay.ConversationView(row)
-        showDeveloper -> MemoryOverlay.DeveloperDiagnostics
-        sceneRulesFocus != null -> MemoryOverlay.SceneRules(sceneRulesFocus == true)
-        tab == 2 && settingsRoute != SettingsRoute.ROOT -> MemoryOverlay.SettingsSub(settingsRoute)
-        showRag -> MemoryOverlay.ExobrainRag
-        else -> MemoryOverlay.Root
-    }
-
     val navItems = listOf(
-        stringResource(R.string.timeline) to Icons.Outlined.GraphicEq,
-        stringResource(R.string.briefing) to Icons.AutoMirrored.Outlined.Article,
-        stringResource(R.string.settings) to Icons.Outlined.Settings
+        Triple(MainTab.ECHO, stringResource(R.string.timeline), Icons.Outlined.GraphicEq),
+        Triple(MainTab.BRIEFING, stringResource(R.string.briefing), Icons.AutoMirrored.Outlined.Article),
+        Triple(MainTab.SETTINGS, stringResource(R.string.settings), Icons.Outlined.Settings)
     )
     val navDividerColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
 
     AnimatedContent(
-        targetState = overlay,
-        transitionSpec = { slideFadeSpec(forward = targetState.depth >= initialState.depth) },
-        contentKey = { target ->
-            when (target) {
-                is MemoryOverlay.Evidence -> "evidence:${target.segmentId}"
-                is MemoryOverlay.ConversationView -> "conv:${target.row.id}"
-                is MemoryOverlay.SettingsSub -> "settings:${target.route.name}"
-                is MemoryOverlay.SceneRules -> "scene:${target.focusSoundMap}"
-                MemoryOverlay.DeveloperDiagnostics -> "dev"
-                MemoryOverlay.ExobrainRag -> "rag"
-                MemoryOverlay.Root -> "root"
-            }
-        },
+        targetState = navigator.current,
+        transitionSpec = { slideFadeSpec(forward = navigator.lastTransitionForward) },
+        contentKey = { it.key },
         label = "页面栈切换"
     ) { active ->
         when (active) {
-            is MemoryOverlay.Evidence -> EvidenceSubpage(
+            is AppRoute.Evidence -> EvidenceSubpage(
                 id = active.segmentId,
-                onBack = { evidenceSegmentId = null }
+                onBack = ::handleBack
             )
 
-            is MemoryOverlay.ConversationView -> {
-                val displayRow = if (state.selected?.id == active.row.id) state.selected!! else active.row
-                BackHandler {
-                    evidenceSegmentId = null
-                    vm.back()
+            is AppRoute.Conversation -> {
+                val displayRow = state.selected?.takeIf { it.id == active.segmentId } ?: row
+                if (displayRow != null) {
+                    Conversation(
+                        state = state,
+                        row = displayRow,
+                        vm = vm,
+                        onBack = ::handleBack,
+                        onOpenEvidence = { navigator.push(AppRoute.Evidence(displayRow.id)) },
+                        shred = { confirmShred = true }
+                    )
                 }
-                Conversation(
-                    state = state,
-                    row = displayRow,
-                    vm = vm,
-                    onOpenEvidence = { evidenceSegmentId = displayRow.id },
-                    shred = { confirmShred = true }
-                )
             }
 
-            MemoryOverlay.DeveloperDiagnostics -> DeveloperDiagnosticsSubpage(
+            AppRoute.DeveloperDiagnostics -> DeveloperDiagnosticsSubpage(
                 state = diagnosticsState,
                 onRunNativeSmoke = actions.onRunNativeSmoke,
                 onRunRamFreeze = actions.onRunRamFreeze,
                 onRequestPermissions = actions.onRequestPermissions,
                 onOpenUsageAccess = actions.onOpenUsageAccess,
-                onBack = { showDeveloper = false }
+                onBack = ::handleBack
             )
 
-            is MemoryOverlay.SceneRules -> SceneRulesSubpage(
+            is AppRoute.SceneRules -> SceneRulesSubpage(
                 focusSoundMap = active.focusSoundMap,
                 stealthMode = diagnosticsState.stealthMode,
                 onSaved = {
                     sceneTick++
                     vm.refresh()
                 },
-                onBack = { sceneRulesFocus = null }
+                onBack = ::handleBack
             )
 
-            is MemoryOverlay.SettingsSub -> SettingsSubpage(
-                route = active.route,
-                onRouteChange = { settingsRoute = it },
+            is AppRoute.Settings -> SettingsSubpage(
+                route = active.section,
+                onBack = ::handleBack,
+                onRouteChange = { next ->
+                    if (next == SettingsRoute.ROOT) handleBack()
+                    else navigator.replaceTop(AppRoute.Settings(next))
+                },
                 diagnosticsState = diagnosticsState,
                 actions = actions,
                 timelineState = state,
                 timelineVm = vm,
                 onRequestShred = { confirmShred = true },
-                onOpenSceneRules = { sceneRulesFocus = false },
-                onOpenDeveloperDiagnostics = { showDeveloper = true }
+                onOpenSceneRules = { navigator.push(AppRoute.SceneRules(focusSoundMap = false)) },
+                onOpenDeveloperDiagnostics = { navigator.push(AppRoute.DeveloperDiagnostics) }
             )
 
-            MemoryOverlay.ExobrainRag -> ExobrainRagSubpage(
+            is AppRoute.BriefingDetail -> Briefing(
+                vm = vm,
+                activeRoute = active.section,
+                onOpenSubroute = { sub -> navigator.push(AppRoute.BriefingDetail(sub)) },
+                onBack = ::handleBack,
+                onOpenModels = { navigator.push(AppRoute.Settings(SettingsRoute.AI_SYNC)) }
+            )
+
+            AppRoute.ExobrainRag -> ExobrainRagSubpage(
                 filters = state.filters,
                 vm = vm,
-                onBack = { showRag = false }
+                onBack = ::handleBack
             )
 
-            MemoryOverlay.Root -> BoxWithConstraints(Modifier.fillMaxSize()) {
+            AppRoute.Root -> BoxWithConstraints(Modifier.fillMaxSize()) {
                 val wide = maxWidth >= 600.dp
                 Scaffold(
                     containerColor = MaterialTheme.colorScheme.background,
@@ -438,15 +444,12 @@ internal fun MemoryScreen(
                                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                                 tonalElevation = 0.dp
                             ) {
-                                navItems.forEachIndexed { i, item ->
+                                navItems.forEach { (tabItem, label, icon) ->
                                     NavigationBarItem(
-                                        selected = tab == i,
-                                        onClick = {
-                                            if (i == 2 && tab == 2) settingsRoute = SettingsRoute.ROOT
-                                            tab = i
-                                        },
-                                        icon = { Icon(item.second, contentDescription = null) },
-                                        label = { Text(item.first, maxLines = 1, softWrap = false) }
+                                        selected = navigator.activeTab == tabItem,
+                                        onClick = { navigator.selectTab(tabItem) },
+                                        icon = { Icon(icon, contentDescription = null) },
+                                        label = { Text(label, maxLines = 1, softWrap = false) }
                                     )
                                 }
                             }
@@ -457,15 +460,12 @@ internal fun MemoryScreen(
                         if (wide) {
                             NavigationRail(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
                                 Spacer(Modifier.height(12.dp))
-                                navItems.forEachIndexed { i, item ->
+                                navItems.forEach { (tabItem, label, icon) ->
                                     NavigationRailItem(
-                                        selected = tab == i,
-                                        onClick = {
-                                            if (i == 2 && tab == 2) settingsRoute = SettingsRoute.ROOT
-                                            tab = i
-                                        },
-                                        icon = { Icon(item.second, contentDescription = null) },
-                                        label = { Text(item.first, maxLines = 1, softWrap = false) }
+                                        selected = navigator.activeTab == tabItem,
+                                        onClick = { navigator.selectTab(tabItem) },
+                                        icon = { Icon(icon, contentDescription = null) },
+                                        label = { Text(label, maxLines = 1, softWrap = false) }
                                     )
                                 }
                             }
@@ -473,42 +473,40 @@ internal fun MemoryScreen(
                         }
                         Box(Modifier.weight(1f).fillMaxHeight()) {
                             AnimatedContent(
-                                targetState = tab,
-                                transitionSpec = { slideFadeSpec(forward = targetState >= initialState) },
+                                targetState = navigator.activeTab,
+                                transitionSpec = { slideFadeSpec(forward = targetState.ordinal >= initialState.ordinal) },
                                 label = "主导航切换"
                             ) { page ->
                                 when (page) {
-                                    0 -> EchoHome(
+                                    MainTab.ECHO -> EchoHome(
                                         state = state,
                                         vm = vm,
                                         diagnostics = diagnosticsState,
                                         actions = actions,
                                         onRequestShred = { confirmShred = true },
-                                        onOpenRag = { showRag = true },
-                                        onOpenSoundMapSettings = { sceneRulesFocus = true },
-                                        onOpenCaptureSettings = {
-                                            settingsRoute = SettingsRoute.CAPTURE
-                                            tab = 2
-                                        },
-                                        onOpenModelSettings = {
-                                            settingsRoute = SettingsRoute.AI_SYNC
-                                            tab = 2
-                                        }
+                                        onOpenRag = { navigator.push(AppRoute.ExobrainRag) },
+                                        onOpenSoundMapSettings = { navigator.push(AppRoute.SceneRules(focusSoundMap = true)) },
+                                        onOpenCaptureSettings = { navigator.push(AppRoute.Settings(SettingsRoute.CAPTURE)) },
+                                        onOpenModelSettings = { navigator.push(AppRoute.Settings(SettingsRoute.AI_SYNC)) }
                                     )
-                                    1 -> Briefing(
+                                    MainTab.BRIEFING -> Briefing(
                                         vm = vm,
-                                        onOpenModels = {
-                                            settingsRoute = SettingsRoute.AI_SYNC
-                                            tab = 2
-                                        }
+                                        activeRoute = BriefingRoute.HOME,
+                                        onOpenSubroute = { sub -> navigator.push(AppRoute.BriefingDetail(sub)) },
+                                        onBack = ::handleBack,
+                                        onOpenModels = { navigator.push(AppRoute.Settings(SettingsRoute.AI_SYNC)) }
                                     )
-                                    else -> SettingsRootScreen(
+                                    MainTab.SETTINGS -> SettingsRootScreen(
                                         sceneTick = sceneTick,
                                         diagnosticsState = diagnosticsState,
                                         actions = actions,
                                         timelineState = state,
                                         timelineVm = vm,
-                                        onNavigate = { settingsRoute = it }
+                                        onNavigate = { section ->
+                                            if (section != SettingsRoute.ROOT) {
+                                                navigator.push(AppRoute.Settings(section))
+                                            }
+                                        }
                                     )
                                 }
                             }
@@ -541,7 +539,8 @@ private fun EchoHome(
     LaunchedEffect(Unit) { vm.refresh() }
 
     val activeFilterCount = listOfNotNull(f.source, f.emotion, f.speaker, f.anchor, f.cell).size +
-        (if (f.inspirationOnly) 1 else 0) + (if (f.pinnedOnly) 1 else 0) + (if (!f.hybrid) 1 else 0)
+        (if (f.inspirationOnly) 1 else 0) + (if (f.pinnedOnly) 1 else 0) +
+        (if (!f.hybrid) 1 else 0) + (if (f.minTokens != 2) 1 else 0)
 
     if (showFilterSheet) {
         TimelineFilterSheet(
@@ -572,7 +571,6 @@ private fun EchoHome(
     if (showAiPipelineSheet) {
         AiPipelineStatusSheet(
             pipeline = state.aiPipeline,
-            autoAsr = state.foregroundAsr,
             onStartAll = { vm.startManualAi(null) },
             onStartStage = { stage -> vm.startManualAi(stage) },
             onPause = vm::pauseAi,
@@ -607,7 +605,6 @@ private fun EchoHome(
             Spacer(Modifier.width(8.dp))
             AiStatusPill(
                 pipeline = state.aiPipeline,
-                autoAsr = state.foregroundAsr,
                 onClick = {
                     vm.refreshAiPipeline()
                     showAiPipelineSheet = true
@@ -739,20 +736,21 @@ private fun EchoHome(
 @Composable
 private fun AiStatusPill(
     pipeline: AiPipelineState,
-    autoAsr: ForegroundAsrProgress?,
     onClick: () -> Unit
 ) {
-    val autoRunning = autoAsr?.running == true
-    val isRunning = pipeline.running || autoRunning
+    val isRunning = pipeline.running
     val pendingCount = pipeline.totalPendingInstalled
-    val progressFraction = if (autoAsr != null && autoAsr.running && autoAsr.total > 0) {
-        (autoAsr.done.toFloat() / autoAsr.total).coerceIn(0f, 1f)
-    } else {
-        pipeline.overallFraction
-    }
+    val progressFraction = pipeline.overallFraction
     val label = when {
         pipeline.manualBackground && pipeline.running -> "后台处理中"
-        isRunning -> "正在离线转录"
+        isRunning -> when (pipeline.activeStage) {
+            AiTaskStage.ASR -> "正在离线转录"
+            AiTaskStage.SPEAKER -> "正在提取声纹"
+            AiTaskStage.HEALTH -> "正在分析健康"
+            AiTaskStage.VECTOR -> "正在建立索引"
+            AiTaskStage.DIGEST -> "正在生成简报"
+            null -> "正在离线处理"
+        }
         pipeline.paused && pendingCount > 0 -> "离线已暂停"
         pendingCount > 0 -> "待离线处理"
         else -> "离线已完成"
@@ -819,7 +817,6 @@ private fun AiStatusPill(
 @Composable
 private fun AiPipelineStatusSheet(
     pipeline: AiPipelineState,
-    autoAsr: ForegroundAsrProgress?,
     onStartAll: () -> Unit,
     onStartStage: (AiTaskStage) -> Unit,
     onPause: () -> Unit,
@@ -828,7 +825,7 @@ private fun AiPipelineStatusSheet(
     onDismiss: () -> Unit
 ) {
     LaunchedEffect(Unit) { onRefresh() }
-    val isRunning = pipeline.running || autoAsr?.running == true
+    val isRunning = pipeline.running
     val anyInstalled = pipeline.stages.any { it.installed }
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
@@ -904,7 +901,7 @@ private fun AiPipelineStatusSheet(
             TonalSectionCard(contentPadding = 14.dp, contentSpacing = 10.dp) {
                 pipeline.stages.forEachIndexed { idx, item ->
                     if (idx > 0) VaultDivider()
-                    val stageRunning = item.running || (item.stage == AiTaskStage.ASR && autoAsr?.running == true)
+                    val stageRunning = item.running
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -941,6 +938,11 @@ private fun AiPipelineStatusSheet(
                                     enabled = !pipeline.manualBackground,
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                                 ) { Text("开始") }
+                                item.stage == AiTaskStage.DIGEST && item.total > 0 -> TextButton(
+                                    onClick = { onStartStage(item.stage) },
+                                    enabled = !pipeline.manualBackground,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                ) { Text("重新生成") }
                                 else -> StatusBadge("已完成", icon = Icons.Outlined.Check, tone = BadgeTone.Success)
                             }
                         }
@@ -1231,6 +1233,23 @@ private fun TimelineFilterSheet(
                 )
             }
 
+            Text("最少字词数（不含标点）", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                val tokenOptions = listOf(
+                    0 to "全部",
+                    2 to "≥ 2 字/词 (默认)",
+                    4 to "≥ 4 字/词",
+                    8 to "≥ 8 字/词"
+                )
+                for ((threshold, label) in tokenOptions) {
+                    FilterChip(
+                        selected = filters.minTokens == threshold,
+                        onClick = { onUpdate(filters.copy(minTokens = threshold)) },
+                        label = { Text(label) }
+                    )
+                }
+            }
+
             Text("来源", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 for (tag in listOf("amb", "call", "voip", "bt", "sos")) {
@@ -1335,15 +1354,17 @@ private fun WaveformBar(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 private fun Conversation(
     state: TimelineState,
     row: SegmentRecord,
     vm: TimelineViewModel,
+    onBack: () -> Unit,
     onOpenEvidence: () -> Unit,
     shred: () -> Unit
 ) {
+    val haptic = LocalHapticFeedback.current
     var dragging by remember { mutableStateOf<Float?>(null) }
     val position = dragging?.toLong() ?: state.positionMs
     val isPinned = row.flags and SegmentRecord.FLAG_PINNED != 0
@@ -1353,25 +1374,48 @@ private fun Conversation(
     val isRedacted = row.flags and SegmentRecord.FLAG_REDACTED != 0
 
     var showMenu by remember { mutableStateOf(false) }
-    var showEnroll by remember(row.id) { mutableStateOf(false) }
+    var enrollTurn by remember(row.id) { mutableStateOf<Utterance?>(null) }
     var metaExpanded by remember(row.id) { mutableStateOf(false) }
 
-    if (showEnroll) {
-        var name by remember { mutableStateOf("") }
-        var self by remember { mutableStateOf(false) }
-        var selectedWindow by remember(row.id) { mutableStateOf(0L to 4000L) }
+    val activeEnrollTurn = enrollTurn
+    if (activeEnrollTurn != null) {
+        var name by remember(activeEnrollTurn.index) { mutableStateOf("") }
+        var self by remember(activeEnrollTurn.index) { mutableStateOf(false) }
+        val durSec = ((activeEnrollTurn.endMs - activeEnrollTurn.startMs) / 100L) / 10.0
         AlertDialog(
-            onDismissRequest = { showEnroll = false },
-            title = { Text("登记授权声纹") },
+            onDismissRequest = { enrollTurn = null },
+            title = { Text("登记声纹") },
             text = {
                 Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState()),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "${time(activeEnrollTurn.startMs)}–${time(activeEnrollTurn.endMs)} · ${"%.1f".format(durSec)} 秒",
+                                style = MaterialTheme.typography.labelMedium.tabular(),
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = activeEnrollTurn.text,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                     Text(
-                        "请确认已获本人同意，并选择仅含该人清晰发言的片段（至少 1 秒）。模型与电量满足条件时会立即提取并更新本片段说话人。",
+                        text = if (isPinned) "请确认已获本人同意；确认后将立即提取该时段声纹并更新本录音说话人。"
+                        else "请确认已获本人同意；确认后将自动收藏本录音、提取声纹并更新说话人。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1383,50 +1427,6 @@ private fun Conversation(
                         shape = MaterialTheme.shapes.medium,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    if (state.turns.isNotEmpty()) {
-                        Text(
-                            "选择参考人声时段",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        val options = buildList {
-                            add(Triple("片段前 4 秒 (00:00–00:04)", 0L, 4000L))
-                            state.turns.filter { it.endMs - it.startMs >= 1000L }.take(12).forEach { t ->
-                                val spk = t.speaker?.takeIf { it.isNotBlank() } ?: "未识别"
-                                val preview = t.text.take(22)
-                                add(Triple("${time(t.startMs)}–${time(t.endMs)} · $spk · $preview", t.startMs, t.endMs))
-                            }
-                        }
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 180.dp)
-                                .verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            options.forEach { (label, sMs, eMs) ->
-                                val win = sMs to eMs
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { selectedWindow = win }
-                                        .padding(vertical = 2.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    RadioButton(
-                                        selected = selectedWindow == win,
-                                        onClick = { selectedWindow = win }
-                                    )
-                                    Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.bodySmall.tabular(),
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
-                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1444,15 +1444,15 @@ private fun Conversation(
             confirmButton = {
                 Button(
                     onClick = {
-                        vm.enroll(name, self, selectedWindow.first, selectedWindow.second)
-                        showEnroll = false
+                        vm.enroll(name, self, activeEnrollTurn.startMs, activeEnrollTurn.endMs)
+                        enrollTurn = null
                     },
                     enabled = name.isNotBlank()
                 ) {
-                    Text("已获授权，登记")
+                    Text("确认登记")
                 }
             },
-            dismissButton = { TextButton({ showEnroll = false }) { Text("取消") } }
+            dismissButton = { TextButton({ enrollTurn = null }) { Text("取消") } }
         )
     }
 
@@ -1461,7 +1461,7 @@ private fun Conversation(
         topBar = {
             TopAppBar(
                 navigationIcon = {
-                    IconButton(onClick = vm::back) {
+                    IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
                     }
                 },
@@ -1489,11 +1489,6 @@ private fun Conversation(
                             Icon(Icons.Outlined.MoreVert, contentDescription = "更多操作")
                         }
                         DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
-                            DropdownMenuItem(
-                                text = { Text(if (isPinned) "登记授权声纹" else "登记授权声纹（需先收藏）") },
-                                enabled = isPinned,
-                                onClick = { showMenu = false; showEnroll = true }
-                            )
                             DropdownMenuItem(
                                 text = { Text("用最新声纹重新识别说话人") },
                                 enabled = state.turns.isNotEmpty(),
@@ -1668,6 +1663,15 @@ private fun Conversation(
                             subtitle = "你可以直接拖动下方波形或点击播放收听原声。"
                         )
                     }
+                } else {
+                    item {
+                        Text(
+                            text = "长按任意 ≥1 秒的对话气泡可登记声纹",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        )
+                    }
                 }
                 items(state.turns, key = { it.index }) { turn ->
                     val active = position in turn.startMs until turn.endMs
@@ -1683,8 +1687,21 @@ private fun Conversation(
                             Spacer(Modifier.width(8.dp))
                         }
                         Surface(
-                            onClick = { vm.seekTo(turn.startMs) },
-                            modifier = Modifier.fillMaxWidth(.82f),
+                            modifier = Modifier
+                                .fillMaxWidth(.82f)
+                                .clip(MaterialTheme.shapes.large)
+                                .combinedClickable(
+                                    onClick = { vm.seekTo(turn.startMs) },
+                                    onLongClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        val durMs = turn.endMs - turn.startMs
+                                        if (durMs < 1000L) {
+                                            vm.notifyStatus("该时段不足 1 秒，请长按至少 1 秒的清晰人声时段登记声纹")
+                                        } else {
+                                            enrollTurn = turn
+                                        }
+                                    }
+                                ),
                             shape = MaterialTheme.shapes.large,
                             color = when {
                                 active -> MaterialTheme.colorScheme.primaryContainer

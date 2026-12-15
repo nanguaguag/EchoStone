@@ -309,9 +309,11 @@ internal class AiInferenceService : Service() {
                 check(LlmPolicy.manualEligible(this@AiInferenceService))
                 val manager = ModelManager(StorageTierManager.create(this@AiInferenceService))
                 LocalLlmEngine.runManual(this@AiInferenceService, manager, prompt)
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                android.util.Log.w("EchoVaultAi", "generateManual failed: ${e.javaClass.simpleName}")
                 ""
-            } catch (_: LinkageError) {
+            } catch (e: LinkageError) {
+                android.util.Log.w("EchoVaultAi", "generateManual linkage failed: ${e.javaClass.simpleName}")
                 ""
             } finally {
                 if (requestId != 0L) foreground.compareAndSet(requestId, 0L)

@@ -5,7 +5,7 @@ plugins {
 
 android {
     namespace = "com.melonhu.echovault.xposed"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         minSdk = 29
@@ -31,6 +31,6 @@ kotlin {
 }
 
 dependencies {
-    compileOnly(libs.xposed.api)
+    compileOnly(libs.libxposed.api)
     testImplementation(libs.junit)
 }

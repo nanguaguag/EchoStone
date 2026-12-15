@@ -161,22 +161,45 @@ internal class DailyDigestWorker(
     suspend fun summarizeDay(
         dateIso: String,
         manual: Boolean,
-        nextRequestId: () -> Long
+        nextRequestId: () -> Long,
+        onChunkProgress: ((done: Int, total: Int) -> Unit)? = null
     ): Result<String> = withContext(Dispatchers.IO) {
         fun allowed() = if (manual) LlmPolicy.manualEligible(context) else LlmPolicy.eligible(context)
         try {
-            check(allowed())
+            if (!allowed()) {
+                val reason = LlmPolicy.ineligibleReason(context, requireInteractive = false) ?: "当前电源或内存条件不满足"
+                return@withContext Result.failure(IllegalStateException(reason))
+            }
             val day = LocalDate.parse(dateIso)
             // Persist deterministic communication coaching metrics for calls & meetings.
             analyzeCoaching(store, dateIso)
-            val rows = store.sources(day)
-            if (rows.isEmpty()) return@withContext Result.success("")
+            val allRows = store.sources(day)
+            if (allRows.isEmpty()) return@withContext Result.failure(IllegalStateException("$dateIso 暂无可用转写文本"))
+            // Filter out single-word/noise fillers when meaningful sentences exist.
+            val meaningful = allRows.filter { com.melonhu.echovault.storage.TranscriptTextMetrics.count(it.text) >= 2 }
+            val usableRows = if (meaningful.isNotEmpty()) meaningful else allRows
+            val allChunks = DigestFormat.chunks(usableRows)
+            // Bound to at most 4 representative chunks per day so Qwen 3B completes reliably on mobile CPU.
+            val selectedChunks = if (allChunks.size <= 4) {
+                allChunks
+            } else {
+                List(4) { idx ->
+                    val pick = (idx.toLong() * (allChunks.size - 1) / 3L).toInt().coerceIn(0, allChunks.lastIndex)
+                    allChunks[pick]
+                }.distinct()
+            }
             val body = StringBuilder("# $dateIso · 自动摘要（请核对原文）\n")
             val allActions = mutableListOf<ActionItem>()
+            var generatedChunks = 0
+            var failureReason: String? = null
             engine.bound { remote ->
                 try {
-                    for (chunk in DigestFormat.chunks(rows)) {
-                        check(allowed())
+                    for ((chunkIdx, chunk) in selectedChunks.withIndex()) {
+                        if (!allowed()) {
+                            failureReason = LlmPolicy.ineligibleReason(context, requireInteractive = false) ?: "温控或内存受限已暂停"
+                            break
+                        }
+                        onChunkProgress?.invoke(chunkIdx, selectedChunks.size)
                         val reqId = if (manual) nextRequestId() else 0L
                         val request = async(Dispatchers.IO) {
                             if (manual) remote.generateManual(DigestFormat.prompt(chunk), reqId)
@@ -185,13 +208,20 @@ internal class DailyDigestWorker(
                         try {
                             while (!request.isCompleted) {
                                 delay(250)
-                                check(allowed())
+                                if (!allowed()) {
+                                    failureReason = LlmPolicy.ineligibleReason(context, requireInteractive = false) ?: "温控或内存受限已暂停"
+                                    break
+                                }
                             }
+                            if (failureReason != null) break
                             val raw = request.await()
                             if (raw.isNotBlank()) {
                                 val parsed = DigestFormat.parseChunk(dateIso, raw, chunk)
                                 body.append("\n").append(parsed.markdown).append("\n")
                                 allActions.addAll(parsed.actions)
+                                generatedChunks++
+                            } else {
+                                failureReason = "Qwen 3B 推理未返回内容，请检查模型文件或设备内存"
                             }
                         } finally {
                             if (!request.isCompleted) {
@@ -201,6 +231,7 @@ internal class DailyDigestWorker(
                                 }
                             }
                         }
+                        onChunkProgress?.invoke(chunkIdx + 1, selectedChunks.size)
                     }
                 } finally {
                     withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
@@ -208,13 +239,17 @@ internal class DailyDigestWorker(
                     }
                 }
             }
-            check(allowed())
-            store.save(dateIso, body.toString(), rows, allActions)
+            if (generatedChunks == 0) {
+                return@withContext Result.failure(IllegalStateException(failureReason ?: "Qwen 3B 摘要生成失败"))
+            }
+            val usedRows = selectedChunks.flatten()
+            store.save(dateIso, body.toString(), usedRows, allActions)
             Result.success(body.toString())
         } catch (cancel: CancellationException) {
             throw cancel
-        } catch (_: Exception) {
-            Result.failure(IllegalStateException("摘要未完成"))
+        } catch (e: Exception) {
+            val detail = e.message?.take(80)?.takeIf { it.isNotBlank() } ?: "推理服务中断"
+            Result.failure(IllegalStateException("摘要未完成：$detail"))
         }
     }
 }

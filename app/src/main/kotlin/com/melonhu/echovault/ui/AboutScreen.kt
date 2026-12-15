@@ -2,7 +2,6 @@ package com.melonhu.echovault.ui
 
 import android.content.Intent
 import android.net.Uri
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -160,10 +159,10 @@ internal object AboutLinks {
             assetFile = "apache-2.0.txt"
         ),
         ThirdPartyLicenseEntry(
-            name = "Xposed Framework API",
-            version = "82",
+            name = "libxposed API & Service",
+            version = "102.0.0",
             license = "Apache-2.0",
-            url = "https://github.com/rovo89/XposedBridge",
+            url = "https://github.com/libxposed/api",
             assetFile = "apache-2.0.txt"
         ),
         ThirdPartyLicenseEntry(
@@ -190,8 +189,6 @@ internal fun AboutSubpage(onBack: () -> Unit) {
     val gate = (LocalActivity.current as? MainActivity)?.gate
     var viewingLicense by remember { mutableStateOf<Pair<String, String>?>(null) }
     var licenseText by remember { mutableStateOf("") }
-
-    BackHandler(onBack = onBack)
 
     fun openExternal(url: String) {
         gate?.suppressNextStopLock()

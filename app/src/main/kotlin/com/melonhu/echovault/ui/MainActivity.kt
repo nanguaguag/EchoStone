@@ -146,6 +146,7 @@ open class MainActivity : FragmentActivity() {
                             }
                             LaunchedEffect(review) {
                                 if (review && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                                    gate.suppressNextStopLock()
                                     startActivity(Intent(this@MainActivity, SosActivity::class.java))
                                 }
                             }
@@ -167,7 +168,10 @@ open class MainActivity : FragmentActivity() {
                                     onDashcam = viewModel::setDashcam,
                                     onFreeze = viewModel::freeze,
                                     onRefresh = viewModel::refreshDiagnostics,
-                                    onOpenSos = { startActivity(Intent(this@MainActivity, SosActivity::class.java)) },
+                                    onOpenSos = {
+                                        gate.suppressNextStopLock()
+                                        startActivity(Intent(this@MainActivity, SosActivity::class.java))
+                                    },
                                     onReplayOnboarding = { replayOnboarding = true },
                                     onDisguiseModeChanged = { enabled ->
                                         disguiseEnabled = enabled

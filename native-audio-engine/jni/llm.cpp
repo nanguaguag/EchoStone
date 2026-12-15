@@ -1,6 +1,8 @@
+#include <android/log.h>
 #include <jni.h>
 #include <llama.h>
 #include <sys/stat.h>
+#include <algorithm>
 #include <climits>
 #include <cstdint>
 #include <memory>
@@ -8,9 +10,11 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 namespace {
+constexpr const char* kLogTag = "EchoVaultLLM";
 std::mutex g_model_mutex;
 std::string g_model_path;
 int64_t g_model_size = -1;
@@ -105,31 +109,48 @@ size_t utf8_safe_len(std::string_view text, size_t max_bytes) {
 std::optional<std::string> generate(const char* path, const std::string& prompt) {
     std::lock_guard<std::mutex> guard(g_model_mutex);
     llama_model* model = acquire_model_locked(path);
-    if (!model) return std::nullopt;
+    if (!model) {
+        __android_log_print(ANDROID_LOG_WARN, kLogTag, "llama_model_load_from_file failed");
+        return std::nullopt;
+    }
+    const unsigned hw = std::thread::hardware_concurrency();
+    const int n_threads = (hw >= 8) ? 4 : (hw >= 4 ? 3 : 2);
     auto params = llama_context_default_params();
     params.n_ctx = 2048;
     params.n_batch = 1536;
-    params.n_threads = params.n_threads_batch = 2;
+    params.n_ubatch = 512;
+    params.n_threads = n_threads;
+    params.n_threads_batch = n_threads;
     std::unique_ptr<llama_context, decltype(&llama_free)> ctx(
         llama_init_from_model(model, params), llama_free);
-    if (!ctx) return std::nullopt;
+    if (!ctx) {
+        __android_log_print(ANDROID_LOG_WARN, kLogTag, "llama_init_from_model failed");
+        return std::nullopt;
+    }
     const auto* vocab = llama_model_get_vocab(model);
     std::vector<llama_token> tokens;
-    if (!tokenize_prompt(vocab, prompt, tokens) || tokens.empty() || tokens.size() > 1536) return std::nullopt;
+    if (!tokenize_prompt(vocab, prompt, tokens) || tokens.empty() || tokens.size() > 1536) {
+        __android_log_print(ANDROID_LOG_WARN, kLogTag, "tokenize_prompt failed: tokens=%zu", tokens.size());
+        return std::nullopt;
+    }
     if (llama_decode(ctx.get(), llama_batch_get_one(tokens.data(), static_cast<int32_t>(tokens.size())))) {
+        __android_log_print(ANDROID_LOG_WARN, kLogTag, "prompt llama_decode failed: tokens=%zu", tokens.size());
         return std::nullopt;
     }
 
     auto chain_params = llama_sampler_chain_default_params();
     std::unique_ptr<llama_sampler, decltype(&llama_sampler_free)> sampler(
         llama_sampler_chain_init(chain_params), llama_sampler_free);
-    if (!sampler) return std::nullopt;
+    if (!sampler) {
+        __android_log_print(ANDROID_LOG_WARN, kLogTag, "llama_sampler_chain_init failed");
+        return std::nullopt;
+    }
     llama_sampler_chain_add(sampler.get(), llama_sampler_init_penalties(64, 1.1f, 0.0f, 0.0f));
     llama_sampler_chain_add(sampler.get(), llama_sampler_init_greedy());
 
     std::string out;
     std::vector<char> piece(256);
-    for (int i = 0; i < 512; ++i) {
+    for (int i = 0; i < 320; ++i) {
         auto token = llama_sampler_sample(sampler.get(), ctx.get(), -1);
         if (llama_vocab_is_eog(vocab, token)) return out;
         int n = llama_token_to_piece(vocab, token, piece.data(), static_cast<int32_t>(piece.size()), 0, false);
@@ -148,7 +169,10 @@ std::optional<std::string> generate(const char* path, const std::string& prompt)
             break;
         }
         out.append(piece.data(), static_cast<size_t>(n));
-        if (llama_decode(ctx.get(), llama_batch_get_one(&token, 1))) break;
+        if (llama_decode(ctx.get(), llama_batch_get_one(&token, 1))) {
+            __android_log_print(ANDROID_LOG_WARN, kLogTag, "step llama_decode stopped at token=%d", i);
+            break;
+        }
     }
     return out;
 }

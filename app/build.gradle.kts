@@ -10,7 +10,7 @@ plugins {
 
 android {
     namespace = "com.melonhu.echovault"
-    compileSdk = 36
+    compileSdk = 37
     ndkVersion = "28.2.13676358"
 
     defaultConfig {
@@ -168,6 +168,7 @@ dependencies {
     implementation(libs.bc)
     implementation(files(sherpaAar).builtBy(verifySherpa))
     implementation(project(":xposed-module"))
+    implementation(libs.libxposed.service)
     implementation(libs.sqlcipher)
     implementation(libs.androidx.sqlite)
 

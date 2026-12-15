@@ -45,9 +45,13 @@ class VoipArbitrationTest {
         assertFalse(EchoBridgeProvider.allowsVoipCaller(
             "acquire_voip_sink", 10247, setOf("com.tencent.mobileqq"), enabled, "com.tencent.mobileqq"
         ))
-        // Rejected: non-whitelisted package even if passed in enabled set.
+        // Allowed: any LSPosed-scoped user app UID owning its enabled package.
+        assertTrue(EchoBridgeProvider.allowsVoipCaller(
+            "acquire_voip_sink", 10248, setOf("com.discord"), setOf("com.discord"), "com.discord"
+        ))
+        // Rejected: reserved system package cannot impersonate VoIP sink caller even if in enabled set.
         assertFalse(EchoBridgeProvider.allowsVoipCaller(
-            "acquire_voip_sink", 10248, setOf("com.example.other"), setOf("com.example.other"), "com.example.other"
+            "acquire_voip_sink", 10248, setOf("com.android.systemui"), setOf("com.android.systemui"), "com.android.systemui"
         ))
         // Rejected: system UID cannot impersonate VoIP sink caller.
         assertFalse(EchoBridgeProvider.allowsVoipCaller(

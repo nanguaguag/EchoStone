@@ -118,6 +118,12 @@ internal class SpeakerProfileStore(private val connection: () -> SQLiteDatabase)
         return try {
             db.delete("enrollment_queue", "label=?", arrayOf(label))
             val removed = db.delete("speaker_profiles", "label=?", arrayOf(label))
+            // Clear historical transcript attributions for the deleted voiceprint so it disappears from filters.
+            db.execSQL(
+                "UPDATE transcript_segments SET speaker_label=NULL " +
+                    "WHERE speaker_label=? OR speaker_label=? OR speaker_label=?",
+                arrayOf(label, "本人 · $label", "已授权 · $label")
+            )
             db.setTransactionSuccessful()
             removed
         } finally {

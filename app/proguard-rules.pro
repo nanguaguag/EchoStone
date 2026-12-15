@@ -6,8 +6,9 @@
     <init>(java.lang.String, java.lang.String, long, long, long, int, int, int);
 }
 -keep class com.melonhu.echovault.ipc.** { *; }
-# LSPosed supplies the compile-only Xposed API in its hooked processes.
--dontwarn de.robv.android.xposed.**
+# LSPosed API 102 supplies the compile-only libxposed API in hooked processes.
+-dontwarn io.github.libxposed.api.**
+-keep class io.github.libxposed.service.** { *; }
 -keep class com.k2fsa.sherpa.onnx.** { *; }
 # Keep the recovery API available in shrunk builds before the settings UI is connected.
 -keep class com.melonhu.echovault.crypto.ColdKeyCustody { *; }
