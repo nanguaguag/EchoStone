@@ -13,7 +13,7 @@ internal fun trimSilenceForEmbedding(
     samples: FloatArray,
     frameSamples: Int = 320,
     rmsThreshold: Float = 0.015f,
-    minSamples: Int = 16000
+    minSamples: Int = 8000
 ): FloatArray {
     if (samples.size < minSamples || frameSamples <= 0) return samples
     val frameCount = samples.size / frameSamples
@@ -63,6 +63,35 @@ internal class SpeakerClusters(private val profiles: List<Voice>, private val kn
 
     private val unknown = mutableListOf<Cluster>()
 
+    fun matchProfile(unit: FloatArray): Voice? {
+        if (profiles.isEmpty()) return null
+        fun cosine(other: FloatArray): Double {
+            if (unit.size != other.size) return -1.0
+            return unit.indices.sumOf { unit[it].toDouble() * other[it] }
+        }
+        var best: Voice? = null
+        var bestScore = -2.0
+        var secondScore = -2.0
+        for (p in profiles) {
+            val s = cosine(p.embedding)
+            if (s > bestScore) {
+                secondScore = bestScore
+                bestScore = s
+                best = p
+            } else if (s > secondScore) {
+                secondScore = s
+            }
+        }
+        if (best == null || bestScore < PROFILE_MATCH_THRESHOLD) return null
+        if (profiles.size > 1 && bestScore < PROFILE_CONFIDENT_THRESHOLD && (bestScore - secondScore) < PROFILE_MARGIN) {
+            return null
+        }
+        return best
+    }
+
+    fun formatProfile(match: Voice): String =
+        if (match.self) "本人 · ${match.label}" else "已授权 · ${match.label}"
+
     fun assign(sample: FloatArray?): String? {
         if (sample == null) return if (knownOnly) null else "未识别"
         val unit = normalize(sample)
@@ -70,10 +99,8 @@ internal class SpeakerClusters(private val profiles: List<Voice>, private val kn
             if (unit.size != other.size) return -1.0
             return unit.indices.sumOf { unit[it].toDouble() * other[it] }
         }
-        val match = profiles.maxByOrNull { cosine(it.embedding) }
-        if (match != null && cosine(match.embedding) >= PROFILE_MATCH_THRESHOLD) {
-            return if (match.self) "本人 · ${match.label}" else "已授权 · ${match.label}"
-        }
+        val match = matchProfile(unit)
+        if (match != null) return formatProfile(match)
         if (knownOnly) return null
         val nearest = unknown.indices.maxByOrNull { cosine(unknown[it].centroid) }
         val index = if (nearest != null && cosine(unknown[nearest].centroid) >= CLUSTER_MATCH_THRESHOLD) {
@@ -92,9 +119,72 @@ internal class SpeakerClusters(private val profiles: List<Voice>, private val kn
         return "说话人 " + if (index < 26) ('A' + index).toString() else (index + 1).toString()
     }
 
+    /**
+     * Two-pass assignment for full-segment relabeling: clusters all embeddings first,
+     * then reconciles each cluster's averaged centroid against enrolled profiles so noisy
+     * individual turns still inherit the speaker's enrolled identity consistently.
+     */
+    fun assignAll(samples: List<FloatArray?>): List<String> {
+        val units = samples.map { s -> s?.let { runCatching { normalize(it) }.getOrNull() } }
+        val directLabels = MutableList<String?>(units.size) { null }
+        val clusterAssignments = IntArray(units.size) { -1 }
+        val localClusters = mutableListOf<Cluster>()
+
+        fun cosine(a: FloatArray, b: FloatArray): Double {
+            if (a.size != b.size) return -1.0
+            return a.indices.sumOf { a[it].toDouble() * b[it] }
+        }
+
+        for (i in units.indices) {
+            val unit = units[i] ?: continue
+            val direct = matchProfile(unit)
+            if (direct != null) {
+                directLabels[i] = formatProfile(direct)
+                continue
+            }
+            val nearest = localClusters.indices.maxByOrNull { cosine(unit, localClusters[it].centroid) }
+            val idx = if (nearest != null && cosine(unit, localClusters[nearest].centroid) >= CLUSTER_MATCH_THRESHOLD) {
+                val c = localClusters[nearest]
+                val merged = FloatArray(unit.size) { c.centroid[it] * c.count + unit[it] }
+                runCatching { normalize(merged) }.getOrNull()?.let {
+                    c.centroid = it
+                    c.count += 1
+                }
+                nearest
+            } else if (localClusters.size < 32) {
+                localClusters.add(Cluster(unit, 1))
+                localClusters.lastIndex
+            } else {
+                -1
+            }
+            clusterAssignments[i] = idx
+        }
+
+        // Reconcile each cluster centroid against enrolled profiles.
+        val clusterResolved = Array<String?>(localClusters.size) { null }
+        var nextUnknownIdx = 0
+        for (cIdx in localClusters.indices) {
+            val matched = matchProfile(localClusters[cIdx].centroid)
+            clusterResolved[cIdx] = if (matched != null) {
+                formatProfile(matched)
+            } else {
+                val labelIdx = nextUnknownIdx++
+                "说话人 " + if (labelIdx < 26) ('A' + labelIdx).toString() else (labelIdx + 1).toString()
+            }
+        }
+
+        return List(units.size) { i ->
+            directLabels[i]
+                ?: clusterAssignments[i].takeIf { it >= 0 }?.let { clusterResolved[it] }
+                ?: "未识别"
+        }
+    }
+
     companion object {
-        const val PROFILE_MATCH_THRESHOLD = 0.58
-        const val CLUSTER_MATCH_THRESHOLD = 0.50
+        const val PROFILE_MATCH_THRESHOLD = 0.48
+        const val PROFILE_CONFIDENT_THRESHOLD = 0.56
+        const val PROFILE_MARGIN = 0.05
+        const val CLUSTER_MATCH_THRESHOLD = 0.46
     }
 }
 
@@ -159,7 +249,7 @@ internal class SpeakerDiarization(manager: ModelManager, options: Bundle) : Auto
             Range(obj.getInt("index"), start, minOf(rawEnd, start + 160_000L))
         }.sortedBy { it.startSample }
         if (ranges.isEmpty()) return "[]"
-        val out = JSONArray()
+        val extracted = ArrayList<Pair<Int, FloatArray?>>(ranges.size)
         var rangeIdx = 0
         var active = ranges[0]
         var buf = FloatArray((active.endSample - active.startSample).toInt().coerceAtLeast(16))
@@ -169,8 +259,7 @@ internal class SpeakerDiarization(manager: ModelManager, options: Bundle) : Auto
             guard()
             val slice = if (used == buf.size) buf else buf.copyOf(used)
             try {
-                val speaker = identify(slice) ?: "未识别"
-                out.put(JSONObject().put("index", active.index).put("speaker", speaker))
+                extracted.add(active.index to extract(slice))
             } finally {
                 if (slice !== buf) slice.fill(0f)
                 buf.fill(0f)
@@ -209,18 +298,24 @@ internal class SpeakerDiarization(manager: ModelManager, options: Bundle) : Auto
                 samplePos += count
             }
             while (rangeIdx < ranges.size) flushActive()
+            val labels = clusters.assignAll(extracted.map { it.second })
+            val out = JSONArray()
+            for (i in extracted.indices) {
+                out.put(JSONObject().put("index", extracted[i].first).put("speaker", labels[i]))
+            }
             return out.toString()
         } finally {
+            extracted.forEach { it.second?.fill(0f) }
             buf.fill(0f)
         }
     }
 
     fun identify(samples: FloatArray) = clusters.assign(extract(samples))
 
-    fun extract(samples: FloatArray): FloatArray? {
+    fun extract(samples: FloatArray, minSamples: Int = 8000): FloatArray? {
         val engine = extractor ?: return null
-        if (samples.size < 16000) return null
-        val voiced = trimSilenceForEmbedding(samples)
+        if (samples.size < minSamples) return null
+        val voiced = trimSilenceForEmbedding(samples, minSamples = minSamples)
         val stream = engine.createStream()
         return try {
             stream.acceptWaveform(voiced, 16000)

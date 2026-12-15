@@ -432,7 +432,7 @@ internal class AiInferenceService : Service() {
                             checkAllowed()
                             slice = sample.copyOf(used)
                             val vector = SpeakerDiarization(manager, options).use {
-                                checkNotNull(it.extract(slice))
+                                checkNotNull(it.extract(slice, minSamples = 16000))
                             }
                             return JSONArray(vector).toString()
                         } finally {

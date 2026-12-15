@@ -60,6 +60,8 @@ internal object SegmentSidecar {
                 btDeviceName = values.getProperty("bt"),
                 wifiSsid = values.getProperty("wifi"),
                 cellId = values.getProperty("cell"),
+                latE5 = values.getProperty("lat_e5")?.toIntOrNull(),
+                lonE5 = values.getProperty("lon_e5")?.toIntOrNull(),
                 coldArchiveKey = values.getProperty("cold_key"),
                 coldByteOffset = values.getProperty("cold_offset")?.toLong(),
                 coldByteLength = values.getProperty("cold_bytes")?.toLong(),
@@ -91,6 +93,8 @@ internal object SegmentSidecar {
         btDeviceName?.let { setProperty("bt", it) }
         wifiSsid?.let { setProperty("wifi", it) }
         cellId?.let { setProperty("cell", it) }
+        latE5?.let { setProperty("lat_e5", it.toString()) }
+        lonE5?.let { setProperty("lon_e5", it.toString()) }
         coldArchiveKey?.let { setProperty("cold_key", it) }
         coldByteOffset?.let { setProperty("cold_offset", it.toString()) }
         coldByteLength?.let { setProperty("cold_bytes", it.toString()) }

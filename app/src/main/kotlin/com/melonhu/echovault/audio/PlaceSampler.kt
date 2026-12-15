@@ -4,14 +4,22 @@ import android.Manifest.permission.*
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
+import android.location.Location
 import android.location.LocationManager
 import android.net.wifi.WifiManager
+import android.os.Build
 import android.os.SystemClock
 import android.os.UserManager
 import android.telephony.*
 import com.melonhu.echovault.core.sync.sha256
+import kotlin.math.roundToInt
 
-internal class Place(val wifi: String? = null, val cell: String? = null)
+internal class Place(
+    val wifi: String? = null,
+    val cell: String? = null,
+    val latE5: Int? = null,
+    val lonE5: Int? = null
+)
 
 internal fun placeKey(salt: ByteArray, kind: String, raw: String?): String? {
     val name = raw?.trim()?.removeSurrounding("\"")?.trim()
@@ -76,7 +84,40 @@ internal class PlaceSampler(private val context: Context) {
                     }
                 }.minOrNull()
         }.getOrNull()
-        cached = Place(placeKey(salt, "w", wifi), placeKey(salt, "c", cell))
+        val coords = currentLastKnownCoords()
+        cached = Place(placeKey(salt, "w", wifi), placeKey(salt, "c", cell), coords?.first, coords?.second)
         return cached
+    }
+
+    /**
+     * Reads passive / last-known coordinates without waking GPS hardware (zero active battery drain).
+     * Coordinates are kept strictly inside local encrypted SQLCipher storage.
+     */
+    @SuppressLint("MissingPermission")
+    fun currentLastKnownCoords(): Pair<Int, Int>? {
+        val unlocked = context.getSystemService(UserManager::class.java)?.isUserUnlocked == true
+        val fineOrCoarse = granted(ACCESS_FINE_LOCATION) || granted(ACCESS_COARSE_LOCATION)
+        if (!unlocked || !fineOrCoarse) return null
+        val lm = context.getSystemService(LocationManager::class.java) ?: return null
+        if (!lm.isLocationEnabled) return null
+        val providers = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) add(LocationManager.FUSED_PROVIDER)
+            add(LocationManager.GPS_PROVIDER)
+            add(LocationManager.NETWORK_PROVIDER)
+            add(LocationManager.PASSIVE_PROVIDER)
+        }
+        val maxAgeMs = 6L * 3600_000L
+        val nowMs = System.currentTimeMillis()
+        var best: Location? = null
+        for (provider in providers) {
+            val loc = runCatching { lm.getLastKnownLocation(provider) }.getOrNull() ?: continue
+            if (!loc.latitude.isFinite() || !loc.longitude.isFinite()) continue
+            if (loc.latitude !in -85.0..85.0 || loc.longitude !in -180.0..180.0) continue
+            if (loc.latitude == 0.0 && loc.longitude == 0.0) continue
+            if (loc.time > 0L && nowMs - loc.time > maxAgeMs) continue
+            if (best == null || loc.time > best.time) best = loc
+        }
+        val chosen = best ?: return null
+        return (chosen.latitude * 100_000.0).roundToInt() to (chosen.longitude * 100_000.0).roundToInt()
     }
 }

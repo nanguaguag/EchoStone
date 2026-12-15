@@ -195,4 +195,12 @@ class UiDesignSystemTest {
         assertTrue(snap.hasSystemUiScope)
         assertEquals(listOf("com.tencent.mm", "com.discord"), snap.voipScopedPackages)
     }
+
+    @Test
+    fun soundMapWebMercatorRoundTripsAccurately() {
+        val (wx, wy) = com.melonhu.echovault.ui.latLonToWorldPx(31.2304, 121.4737, 14f)
+        val (lat, lon) = com.melonhu.echovault.ui.worldPxToLatLon(wx, wy, 14f)
+        assertEquals(31.2304, lat, 1e-4)
+        assertEquals(121.4737, lon, 1e-4)
+    }
 }

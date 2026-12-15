@@ -555,8 +555,12 @@ and UTF cell keys, then byte count and UTF weekly slots (ISO weekday HH:mm-HH:mm
 The 15 s scene monitor requires unlock, coarse, fine and background location. Map storage
 also requires explicit enablement and stealth off. Segment close accepts CE snapshots under 20 s.
 Keys are w/c plus the first 16 SHA-256 bytes in hex over install salt and kind-prefixed UTF-8
-SSID or MCC-MNC-area-(CID >> 8). SQL filters [from, until), excludes flag 4, newest 100.
-Map ranges are rolling 1, 7 or 30 days. Host tests exercise the predicate in SQLite.
+SSID or MCC-MNC-area-(CID >> 8). Schema v11 adds optional encrypted local `lat_e5`/`lon_e5`
+(passive/last-known coordinates, zero active GPS polling) to `audio_segments` plus `place_coords`
+so the built-in interactive `SoundMapScreen` plots geographic footprints (with offline cartographic
+grid by default and opt-in local-cached OpenStreetMap street tiles). SQL filters `[from, until)`,
+excludes flag 4, newest 100. Map ranges are rolling 1, 7, 30 days or all-time. Host tests exercise
+the predicate in SQLite.
 
 ### V4-02
 

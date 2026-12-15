@@ -79,6 +79,8 @@ internal class SegmentPublisher(
             btDeviceName = anchors.btDeviceName,
             wifiSsid = if (ce) anchors.wifiSsid else null,
             cellId = if (ce) anchors.cellId else null,
+            latE5 = if (ce) anchors.latE5 else null,
+            lonE5 = if (ce) anchors.lonE5 else null,
             flags = event.flags or extraFlags or (if (sleep) SegmentRecord.FLAG_SLEEP else 0)
         )
         return handleStorageFailures {

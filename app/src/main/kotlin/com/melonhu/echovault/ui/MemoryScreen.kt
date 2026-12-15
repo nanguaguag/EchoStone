@@ -8,6 +8,7 @@ import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -16,8 +17,10 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
@@ -62,6 +65,8 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lightbulb
@@ -107,6 +112,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -661,14 +667,6 @@ private fun EchoHome(
             ExobrainRagChip(onClick = onOpenRag)
             SoundMapScreen(state.cells, vm, f, onOpenSoundMapSettings = onOpenSoundMapSettings)
             Spacer(Modifier.weight(1f))
-            if (f.cell != null) {
-                InputChip(
-                    selected = true,
-                    onClick = { vm.filters(f.atPlace(null)) },
-                    label = { Text("清除地点") },
-                    trailingIcon = { Icon(Icons.Outlined.Close, null, Modifier.size(16.dp)) }
-                )
-            }
             FilterChip(
                 selected = activeFilterCount > 0,
                 onClick = { showFilterSheet = true },
@@ -1822,9 +1820,13 @@ internal fun ModelsSection(
     val gate = (LocalActivity.current as? MainActivity)?.gate
     val wifi = state.wifiOnlyDownload
     val busy = state.downloads.values.any { it.running }
-    val presets = listOf("", "小爱同学", "你好问问", "小艺小艺", "小米小米")
+    val presets = listOf("记个想法", "记个灵感")
+    var lastEnabledPhrase by rememberSaveable { mutableStateOf("记个想法") }
+    LaunchedEffect(state.kwsPhrase) {
+        if (state.kwsPhrase.isNotBlank()) lastEnabledPhrase = state.kwsPhrase
+    }
     var customPhrase by remember(state.kwsPhrase) {
-        mutableStateOf(if (state.kwsPhrase in presets) "" else state.kwsPhrase)
+        mutableStateOf(if (state.kwsPhrase in presets || state.kwsPhrase.isBlank()) "" else state.kwsPhrase)
     }
     var expandedGroups by remember { mutableStateOf(setOf("asr")) }
     LaunchedEffect(Unit) { vm.models() }
@@ -1833,6 +1835,7 @@ internal fun ModelsSection(
     val verifiedAssets = ModelManager.assets.count { state.models[it.name] == true }
     val readyGroups = modelCapabilityGroups.count { g -> g.assets.all { state.models[it.name] == true } }
     val kwsReady = ModelManager.kws.all { state.models[it.name] == true }
+    val kwsEnabled = state.kwsPhrase.isNotBlank()
 
     LazyColumn(
         modifier = Modifier
@@ -1841,9 +1844,6 @@ internal fun ModelsSection(
         verticalArrangement = Arrangement.spacedBy(VaultDimens.SectionGap),
         contentPadding = PaddingValues(top = 8.dp, bottom = VaultDimens.BottomNavClearance)
     ) {
-        if (header != null) {
-            item { header() }
-        }
         item {
             TonalSectionCard(
                 title = "离线语音与摘要引擎",
@@ -1853,7 +1853,7 @@ internal fun ModelsSection(
                 action = {
                     HelpInfoButton(
                         title = "离线模型与安全校验",
-                        body = "全部模型文件均来自官方开源仓库，下载与导入时会校验文件大小与 SHA-256 指纹，并隔离保存在本机加密私有目录。本地离线转录策略可在上方自由设置，云端冷归档上传仍保持「充电 + 熄屏 + Wi-Fi」严格约束。"
+                        body = "全部模型文件均来自官方开源仓库，下载与导入时会校验文件大小与 SHA-256 指纹，并隔离保存在本机加密私有目录。本地离线转录策略可在下方自由设置，云端冷归档上传仍保持「充电 + 熄屏 + Wi-Fi」严格约束。"
                     )
                     IconButton(onClick = { vm.models() }, enabled = !busy) {
                         Icon(Icons.Outlined.Refresh, contentDescription = "重新校验全部模型")
@@ -1908,73 +1908,88 @@ internal fun ModelsSection(
             }
         }
 
+        if (header != null) {
+            item { header() }
+        }
+
         item {
             TonalSectionCard(
                 title = "灵感唤醒词",
                 subtitle = "说出唤醒词时自动打标「灵感」并收藏。",
                 icon = Icons.Outlined.Lightbulb,
-                badge = {
-                    StatusBadge(
-                        label = when {
-                            !kwsReady -> "需先下载唤醒包"
-                            state.kwsPhrase.isBlank() -> "未启用"
-                            else -> state.kwsPhrase
-                        },
-                        tone = when {
-                            !kwsReady -> BadgeTone.Warning
-                            state.kwsPhrase.isBlank() -> BadgeTone.Neutral
-                            else -> BadgeTone.Highlight
-                        }
-                    )
-                }
+                badge = if (!kwsReady) {
+                    { StatusBadge(label = "需先下载唤醒包", tone = BadgeTone.Warning) }
+                } else if (kwsEnabled) {
+                    { StatusBadge(label = state.kwsPhrase, tone = BadgeTone.Highlight) }
+                } else null,
+                action = if (kwsReady) {
+                    {
+                        Switch(
+                            checked = kwsEnabled,
+                            onCheckedChange = { enabled ->
+                                if (enabled) vm.keyword(lastEnabledPhrase.ifBlank { "记个想法" })
+                                else vm.keyword("")
+                            },
+                            modifier = Modifier.semantics { contentDescription = "启用灵感唤醒词" }
+                        )
+                    }
+                } else null
             ) {
                 if (!kwsReady) {
                     InlineStatusBanner(
-                        message = "先在下方「灵感语音唤醒词」分组下载 5 件套后即可选择或自定义唤醒短语。",
+                        message = "先在下方「灵感语音唤醒词」分组下载 5 件套后即可开启并选择唤醒短语。",
                         icon = Icons.Outlined.Info,
                         tone = BadgeTone.Warning
                     )
                 } else {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    AnimatedVisibility(
+                        visible = kwsEnabled,
+                        enter = expandVertically(tween(220, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
+                        exit = shrinkVertically(tween(180, easing = FastOutSlowInEasing)) + fadeOut(tween(130))
                     ) {
-                        for (word in presets) {
-                            val selected = state.kwsPhrase == word
-                            FilterChip(
-                                selected = selected,
-                                onClick = { vm.keyword(word) },
-                                label = { Text(word.ifEmpty { "关闭" }) },
-                                leadingIcon = if (selected) {
-                                    { Icon(Icons.Outlined.Check, null, Modifier.size(16.dp)) }
-                                } else null
-                            )
-                        }
-                    }
-                    Row(
-                        verticalAlignment = Alignment.Top,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedTextField(
-                            value = customPhrase,
-                            onValueChange = { customPhrase = it.take(24) },
-                            label = { Text("自定义唤醒词") },
-                            supportingText = {
-                                Text(
-                                    if (state.kwsPhrase.isNotBlank() && state.kwsPhrase !in presets)
-                                        "当前生效：${state.kwsPhrase}"
-                                    else "最多 24 字中文短语"
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                for (word in presets) {
+                                    val selected = state.kwsPhrase == word
+                                    FilterChip(
+                                        selected = selected,
+                                        onClick = { vm.keyword(word) },
+                                        label = { Text(word) },
+                                        leadingIcon = if (selected) {
+                                            { Icon(Icons.Outlined.Check, null, Modifier.size(16.dp)) }
+                                        } else null
+                                    )
+                                }
+                            }
+                            Row(
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = customPhrase,
+                                    onValueChange = { customPhrase = it.take(24) },
+                                    label = { Text("自定义唤醒词") },
+                                    supportingText = {
+                                        Text(
+                                            if (state.kwsPhrase.isNotBlank() && state.kwsPhrase !in presets)
+                                                "当前生效：${state.kwsPhrase}"
+                                            else "最多 24 字中文短语"
+                                        )
+                                    },
+                                    singleLine = true,
+                                    shape = MaterialTheme.shapes.medium,
+                                    modifier = Modifier.weight(1f)
                                 )
-                            },
-                            singleLine = true,
-                            shape = MaterialTheme.shapes.medium,
-                            modifier = Modifier.weight(1f)
-                        )
-                        FilledTonalButton(
-                            onClick = { vm.keyword(customPhrase) },
-                            enabled = customPhrase.isNotBlank() && customPhrase.trim() != state.kwsPhrase,
-                            modifier = Modifier.padding(top = 8.dp)
-                        ) { Text("保存") }
+                                FilledTonalButton(
+                                    onClick = { vm.keyword(customPhrase) },
+                                    enabled = customPhrase.isNotBlank() && customPhrase.trim() != state.kwsPhrase,
+                                    modifier = Modifier.padding(top = 8.dp)
+                                ) { Text("保存") }
+                            }
+                        }
                     }
                 }
             }
@@ -2009,6 +2024,12 @@ internal fun ModelsSection(
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                     ) {
                         Text(if (expanded) "收起" else totalSizeLabel, style = MaterialTheme.typography.labelMedium.tabular())
+                        Spacer(Modifier.width(2.dp))
+                        Icon(
+                            imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                            contentDescription = if (expanded) "收起" else "展开",
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                 }
             ) {
@@ -2017,27 +2038,33 @@ internal fun ModelsSection(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                if (expanded) {
-                    group.assets.forEachIndexed { idx, asset ->
-                        if (idx > 0) VaultDivider()
-                        ModelAssetItem(
-                            asset = asset,
-                            verified = state.models[asset.name] == true,
-                            transfer = state.downloads[asset.name],
-                            busy = busy,
-                            wifiOnly = wifi,
-                            onDownload = { vm.download(asset, wifi) },
-                            onPause = vm::pauseDownload,
-                            onCancel = { vm.cancelDownload(asset) },
-                            onOpenSource = {
-                                runCatching {
-                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(officialModelUrl(asset))))
-                                }
-                            },
-                            onImport = { uri -> vm.models(asset, uri) },
-                            onDelete = { vm.models(asset, delete = true) },
-                            beforePicker = { gate?.suppressNextStopLock() }
-                        )
+                AnimatedVisibility(
+                    visible = expanded,
+                    enter = expandVertically(tween(220, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
+                    exit = shrinkVertically(tween(180, easing = FastOutSlowInEasing)) + fadeOut(tween(130))
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        group.assets.forEachIndexed { idx, asset ->
+                            if (idx > 0) VaultDivider()
+                            ModelAssetItem(
+                                asset = asset,
+                                verified = state.models[asset.name] == true,
+                                transfer = state.downloads[asset.name],
+                                busy = busy,
+                                wifiOnly = wifi,
+                                onDownload = { vm.download(asset, wifi) },
+                                onPause = vm::pauseDownload,
+                                onCancel = { vm.cancelDownload(asset) },
+                                onOpenSource = {
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(officialModelUrl(asset))))
+                                    }
+                                },
+                                onImport = { uri -> vm.models(asset, uri) },
+                                onDelete = { vm.models(asset, delete = true) },
+                                beforePicker = { gate?.suppressNextStopLock() }
+                            )
+                        }
                     }
                 }
             }

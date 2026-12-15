@@ -16,6 +16,8 @@ CREATE TABLE IF NOT EXISTS audio_segments (
     bt_device_name TEXT,                  -- context anchor: active Bluetooth audio/SCO device
     wifi_ssid TEXT,                       -- context anchor: connected Wi-Fi SSID (hashed or user-opted)
     cell_id TEXT,                         -- context anchor: coarse cellular tower ID
+    lat_e5 INTEGER,                       -- V4: local encrypted latitude * 1e5 (Sound Map)
+    lon_e5 INTEGER,                       -- V4: local encrypted longitude * 1e5 (Sound Map)
     cold_archive_key TEXT,                -- V3: remote S3/WebDAV object key
     cold_byte_offset INTEGER,             -- V3: chunk byte offset for HTTP Range playback
     cold_byte_length INTEGER,             -- V3: chunk byte length for HTTP Range playback
@@ -154,4 +156,11 @@ CREATE TABLE IF NOT EXISTS classroom_notes (
     transcript TEXT NOT NULL,
     outline_markdown TEXT NOT NULL DEFAULT '',
     quiz_markdown TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS place_coords (
+    place_key TEXT PRIMARY KEY NOT NULL,
+    lat_e5 INTEGER NOT NULL,
+    lon_e5 INTEGER NOT NULL,
+    updated_epoch_ms INTEGER NOT NULL
 );

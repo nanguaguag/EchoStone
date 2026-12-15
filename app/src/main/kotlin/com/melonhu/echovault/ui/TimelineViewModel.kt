@@ -123,7 +123,20 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
 
     suspend fun places(key: String, days: Int) = withContext(Dispatchers.IO) {
         val until = System.currentTimeMillis() + 1
-        store.soundMap(key, until - days * 86400000L, until)
+        val from = if (days <= 0) 0L else until - days * 86400000L
+        store.soundMap(key, from, until)
+    }
+
+    suspend fun soundMapPoints(days: Int): List<SqlcipherSegmentStore.SoundMapPoint> = withContext(Dispatchers.IO) {
+        val until = System.currentTimeMillis() + 1
+        val from = if (days <= 0) 0L else until - days * 86400000L
+        store.soundMapPoints(from, until)
+    }
+
+    suspend fun anchorPlaceToCurrentLocation(placeKey: String): Pair<Double, Double>? = withContext(Dispatchers.IO) {
+        val coords = com.melonhu.echovault.audio.PlaceSampler(app).currentLastKnownCoords() ?: return@withContext null
+        store.savePlaceCoord(placeKey, coords.first, coords.second)
+        (coords.first / 100_000.0) to (coords.second / 100_000.0)
     }
 
     private suspend fun load(filter: SearchFilters) {

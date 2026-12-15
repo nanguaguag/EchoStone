@@ -19,6 +19,8 @@ internal data class SegmentRecord(
     val btDeviceName: String? = null,
     val wifiSsid: String? = null,
     val cellId: String? = null,
+    val latE5: Int? = null,
+    val lonE5: Int? = null,
     val coldArchiveKey: String? = null,
     val coldByteOffset: Long? = null,
     val coldByteLength: Long? = null,

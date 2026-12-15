@@ -29,6 +29,66 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
     val vectors by lazy { VectorSearchStore(::readable) }
     val digests by lazy { DigestStore(::readable) }
 
+    data class SoundMapPoint(
+        val key: String,
+        val isWifi: Boolean,
+        val count: Int,
+        val latestEpochMs: Long,
+        val lat: Double?,
+        val lon: Double?
+    )
+
+    fun savePlaceCoord(placeKey: String, latE5: Int, lonE5: Int) {
+        writable().execSQL(
+            "INSERT OR REPLACE INTO place_coords(place_key,lat_e5,lon_e5,updated_epoch_ms) VALUES(?,?,?,?)",
+            arrayOf<Any>(placeKey, latE5, lonE5, System.currentTimeMillis())
+        )
+    }
+
+    fun soundMapPoints(fromMs: Long, untilMs: Long): List<SoundMapPoint> {
+        val db = readable()
+        val savedCoords = db.rawQuery(
+            "SELECT place_key,lat_e5,lon_e5 FROM place_coords",
+            emptyArray<String>()
+        ).use { c ->
+            buildMap {
+                while (c.moveToNext()) {
+                    put(c.getString(0), (c.getInt(1) / 100_000.0) to (c.getInt(2) / 100_000.0))
+                }
+            }
+        }
+        val args = arrayOf(fromMs.toString(), untilMs.toString())
+        fun aggregate(column: String, isWifi: Boolean): List<SoundMapPoint> = db.rawQuery(
+            "SELECT $column AS k, count(*) AS cnt, max(start_epoch_ms) AS latest, " +
+                "avg(lat_e5) AS avg_lat, avg(lon_e5) AS avg_lon " +
+                "FROM $TABLE WHERE $column IS NOT NULL AND (flags & 4)=0 " +
+                "AND start_epoch_ms >= ? AND start_epoch_ms < ? " +
+                "GROUP BY $column ORDER BY latest DESC LIMIT 48",
+            args
+        ).use { c ->
+            buildList {
+                while (c.moveToNext()) {
+                    val key = c.getString(0)
+                    val segLat = if (c.isNull(3)) null else c.getDouble(3) / 100_000.0
+                    val segLon = if (c.isNull(4)) null else c.getDouble(4) / 100_000.0
+                    val fallback = savedCoords[key]
+                    add(
+                        SoundMapPoint(
+                            key = key,
+                            isWifi = isWifi,
+                            count = c.getInt(1),
+                            latestEpochMs = c.getLong(2),
+                            lat = segLat ?: fallback?.first,
+                            lon = segLon ?: fallback?.second
+                        )
+                    )
+                }
+            }
+        }
+        return (aggregate("cell_id", false) + aggregate("wifi_ssid", true))
+            .sortedByDescending { it.latestEpochMs }
+    }
+
     fun soundMap(cell: String, fromMs: Long, untilMs: Long) = query(
         soundMapWhere(cell.startsWith("w")),
         arrayOf(cell, fromMs.toString(), untilMs.toString()), "start_epoch_ms DESC", "100"
@@ -85,6 +145,27 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
     override fun insert(record: SegmentRecord): Long {
         val database = writable()
         val row = database.insertWithOnConflict(TABLE, null, record.toValues(), SQLiteDatabase.CONFLICT_IGNORE)
+        val lat = record.latE5
+        val lon = record.lonE5
+        if (lat != null && lon != null) {
+            val now = System.currentTimeMillis()
+            record.cellId?.let {
+                runCatching {
+                    database.execSQL(
+                        "INSERT OR REPLACE INTO place_coords(place_key,lat_e5,lon_e5,updated_epoch_ms) VALUES(?,?,?,?)",
+                        arrayOf<Any>(it, lat, lon, now)
+                    )
+                }
+            }
+            record.wifiSsid?.let {
+                runCatching {
+                    database.execSQL(
+                        "INSERT OR REPLACE INTO place_coords(place_key,lat_e5,lon_e5,updated_epoch_ms) VALUES(?,?,?,?)",
+                        arrayOf<Any>(it, lat, lon, now)
+                    )
+                }
+            }
+        }
         if (row != -1L) return row
         return database.query(
             TABLE, arrayOf("id"), "segment_uuid = ?", arrayOf(record.segmentUuid), null, null, null
@@ -603,7 +684,7 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
                         val schema = context.assets.open("segment_schema.sql").bufferedReader().use { it.readText() }
                         schemaStatements(schema).forEach { db.execSQL(it) }
                         if (legacy.exists()) importRows(legacy, db)
-                        db.version = 10
+                        db.version = 11
                         db.setTransactionSuccessful()
                     } finally {
                         db.endTransaction()
@@ -614,20 +695,27 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
             }
             val db = connect(target, key)
             try {
-                if (db.version in 2..9) {
+                if (db.version in 2..10) {
                     db.beginTransaction()
                     try {
                         val schema = context.assets.open("segment_schema.sql").bufferedReader().use { it.readText() }
                         schemaStatements(schema).forEach { db.execSQL(it) }
-                        val hasBruxism = db.rawQuery("PRAGMA table_info(health_events)", emptyArray<String>()).use { c ->
-                            var found = false
-                            while (c.moveToNext()) {
-                                if (c.getString(1) == "bruxism") found = true
+                        fun hasColumn(table: String, col: String): Boolean =
+                            db.rawQuery("PRAGMA table_info($table)", emptyArray<String>()).use { c ->
+                                var found = false
+                                while (c.moveToNext()) {
+                                    if (c.getString(1) == col) found = true
+                                }
+                                found
                             }
-                            found
-                        }
-                        if (!hasBruxism) {
+                        if (!hasColumn("health_events", "bruxism")) {
                             db.execSQL("ALTER TABLE health_events ADD COLUMN bruxism INTEGER NOT NULL DEFAULT 0")
+                        }
+                        if (!hasColumn("audio_segments", "lat_e5")) {
+                            db.execSQL("ALTER TABLE audio_segments ADD COLUMN lat_e5 INTEGER")
+                        }
+                        if (!hasColumn("audio_segments", "lon_e5")) {
+                            db.execSQL("ALTER TABLE audio_segments ADD COLUMN lon_e5 INTEGER")
                         }
                         db.execSQL("DROP VIEW IF EXISTS daily_health_metrics")
                         db.execSQL(
@@ -635,15 +723,15 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
                                 "SELECT substr(relative_path,1,10) AS day, sum(snore) AS snore, sum(cough) AS cough, " +
                                 "sum(sneeze) AS sneeze, sum(gaps) AS gaps, sum(bruxism) AS bruxism, " +
                                 "coalesce(sum(exposure_ms), 0) AS exposure_ms " +
-                                "FROM health_events JOIN audio_segments USING(segment_uuid) GROUP BY day"
+                                "FROM health_events JOIN audio_segments USING(segment_uuid) WHERE (flags & 4)=0 GROUP BY day"
                         )
-                        db.version = 10
+                        db.version = 11
                         db.setTransactionSuccessful()
                     } finally {
                         db.endTransaction()
                     }
                 }
-                if (db.version != 10) throw IOException("Unsupported encrypted schema")
+                if (db.version != 11) throw IOException("Unsupported encrypted schema")
                 if (legacy.exists() && !LegacyDatabase.deleteDatabase(legacy)) {
                     throw IOException("Legacy database cleanup failed")
                 }
@@ -731,6 +819,8 @@ private fun SegmentRecord.toValues() = ContentValues().apply {
     put("bt_device_name", btDeviceName)
     put("wifi_ssid", wifiSsid)
     put("cell_id", cellId)
+    put("lat_e5", latE5)
+    put("lon_e5", lonE5)
     put("cold_archive_key", coldArchiveKey)
     put("cold_byte_offset", coldByteOffset)
     put("cold_byte_length", coldByteLength)
@@ -766,6 +856,8 @@ private fun Cursor.toRecord(): SegmentRecord {
         btDeviceName = text("bt_device_name"),
         wifiSsid = text("wifi_ssid"),
         cellId = text("cell_id"),
+        latE5 = optionalNumber("lat_e5")?.toInt(),
+        lonE5 = optionalNumber("lon_e5")?.toInt(),
         coldArchiveKey = text("cold_archive_key"),
         coldByteOffset = optionalNumber("cold_byte_offset"),
         coldByteLength = optionalNumber("cold_byte_length"),

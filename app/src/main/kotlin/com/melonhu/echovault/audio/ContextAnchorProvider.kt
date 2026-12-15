@@ -12,7 +12,9 @@ internal data class CaptureContext(
     val foregroundAppPkg: String? = null,
     val btDeviceName: String? = null,
     val wifiSsid: String? = null,
-    val cellId: String? = null
+    val cellId: String? = null,
+    val latE5: Int? = null,
+    val lonE5: Int? = null
 ) {
     override fun toString() = "CaptureContext(redacted)"
 }
@@ -45,7 +47,12 @@ internal class ContextAnchorProvider(
         val use = tier == StorageTier.CE_HOT_VAULT && SystemClock.elapsedRealtime() - time < 20000 &&
             sampler.allowed() && !RecordingStartPolicy.isStealthModeInDePrefs(context)
         return CaptureContext(
-            foregroundPackage(), bluetooth, if (use) place.wifi else null, if (use) place.cell else null
+            foregroundPackage(),
+            bluetooth,
+            if (use) place.wifi else null,
+            if (use) place.cell else null,
+            if (use) place.latE5 else null,
+            if (use) place.lonE5 else null
         )
     }
 }

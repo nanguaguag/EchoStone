@@ -4,6 +4,35 @@
 
 ## Current Status
 
+### Voiceprint Accuracy Tuning, Settings/Models Polish, Built-in Interactive Sound Map & Device Install · 2026-12-15
+
+1. **Voiceprint Recognition Tuning (`SpeakerDiarization.kt`, `AiInferenceService.kt`, `SpeakerDiarizationTest.kt`)**:
+   - Tuned CAM++ matching for real-world ambient/phone-mic/BT/Opus audio: lowered `PROFILE_MATCH_THRESHOLD` (`0.58 → 0.48` with `0.05` multi-profile separation margin below `0.56`) and `CLUSTER_MATCH_THRESHOLD` (`0.50 → 0.46`), lowered inference extraction minimum to `8000` samples (`0.5 s`, keeping enrollment `>= 1.0 s`), and upgraded `relabelRanges` to two-pass `assignAll()` cluster-centroid-to-profile reconciliation.
+2. **Settings & AI Models UI Polish (`SettingsHub.kt`, `MemoryScreen.kt`)**:
+   - Removed package-name sub-lines from the top Settings `MagiskLsposedStatusCard` scoped app list.
+   - Reordered `Settings → AI 模型与同步` (`ModelsSection`) to place `"离线语音与摘要引擎"` and the `"校验完成"` status banner at the very top above `"转录与运行策略"`.
+   - Replaced KWS presets with strictly 2 tags (`"记个想法"`, `"记个灵感"`) and integrated the enable/disable `Switch` directly into the `"灵感唤醒词"` card header with `AnimatedVisibility`.
+   - Added smooth `AnimatedVisibility` (`expandVertically + fadeIn` / `shrinkVertically + fadeOut`) and chevron indicators to all model capability cards.
+3. **Built-in Interactive Sound Map & Zero-Flicker Sheet (`PlaceSampler.kt`, `ContextAnchorProvider.kt`, `SegmentRecord.kt`, `SegmentSidecar.kt`, `SegmentPublisher.kt`, `segment_schema.sql`, `SqlcipherSegmentStore.kt`, `TimelineViewModel.kt`, `SoundMapScreen.kt`, `MemoryScreen.kt`)**:
+   - Added SQLCipher Schema v11 (`lat_e5`, `lon_e5` on `audio_segments` + `place_coords`) populated from passive/last-known `LocationManager` fixes (zero active GPS battery drain, encrypted at rest).
+   - Built an interactive Compose Canvas Web Mercator map (`BuiltInSoundMapCanvas`) with time-range filtering (`近 1 天` / `近 7 天` / `近 30 天` / `全部`), pan/pinch-zoom, tap-to-select pins, chronological dashed path, dynamic scale bar, current-location anchoring, and opt-in local-cached OpenStreetMap street tiles (offline cartographic/spatial view by default).
+   - Fixed Sound Map bottom-sheet flicker by preserving `rows` across place/time transitions inside a steady-height container with a non-collapsing 2 dp progress bar.
+   - Shortened CTA copy to `"筛选此地点"` / `"取消地点筛选"`, removed the separate `"清除地点"` chip, and integrated a trailing `×` clear button directly inside `"地点 · 已选"`.
+4. **Verification (`bash scripts/verify_v4_device.sh`, `task-677`)**:
+   ```text
+   1/1 Test #1: echovault_dsp_host_tests ......... Passed 0.08 sec (ECHOVAULT_HAS_OPUS=1)
+   app [117, 0, 0, 0]
+   xposed-module [17, 0, 0, 0]
+   PASS Xposed runtime
+   PASS arm64-v8a 21213904 bytes, 8 libraries, signature, identity, ZIP and Xposed (EchoDebug)
+   PASS x86_64 23103516 bytes, 8 libraries, signature, identity, ZIP and Xposed (EchoDebug)
+   PASS arm64-v8a 21213684 bytes, 8 libraries, signature, identity, ZIP and Xposed (com.melonhu.echovault)
+   PASS module 20887160 bytes
+   PENDING_DEVICE no device accessed during host checks
+   ```
+
+Next focus — install the verified `com.melonhu.echovault` `arm64-v8a` APK onto connected device `192.168.31.180:5554`.
+
 ### Qwen 3B Digest Fix, Reactive Sequential AI Pipeline, LSPosed 102 Migration, Unified AppNavigator & UI Polish · 2026-12-15
 
 1. **Qwen 3B Daily Digest Root-Cause Fix (`native-audio-engine/CMakeLists.txt`, `jni/llm.cpp`, `LocalLlmEngine.kt`, `DigestStore.kt`, `DailyDigestWorker.kt`, `AiInferenceService.kt`, `ManualAiBatchService.kt`, `Briefing.kt`)**:

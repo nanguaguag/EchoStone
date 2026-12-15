@@ -30,10 +30,21 @@ class SpeakerDiarizationTest {
 
     @Test
     fun campThresholdsAndCentroidMergePreventOverSplitting() {
-        // Enrolled voice matches at cosine ~0.62 (below legacy 0.72, above 0.58).
-        val enrolledX = 0.62f
+        // Enrolled voice matches at real-world phone-mic cosine ~0.52 (above 0.48).
+        val enrolledX = 0.52f
         val enrolledY = sqrt(1f - enrolledX * enrolledX)
         assertEquals("本人 · 测试", SpeakerClusters(profiles, false).assign(floatArrayOf(enrolledX, enrolledY)))
+
+        // Two-pass assignAll promotes an entire cluster whose averaged centroid matches a profile
+        // even when individual noisy turns sit slightly below the single-turn threshold (0.46 < 0.48).
+        val profiles3d = listOf(Voice("测试", true, normalize(floatArrayOf(1f, 0f, 0f))))
+        val twoPass = SpeakerClusters(profiles3d, false).assignAll(
+            listOf(
+                floatArrayOf(0.46f, 0.75f, 0.47f),
+                floatArrayOf(0.46f, 0.75f, -0.47f)
+            )
+        )
+        assertEquals(listOf("本人 · 测试", "本人 · 测试"), twoPass)
 
         // Same unknown speaker with moderate prosody drift (~0.56 cosine) merges into A
         // and shifts the cluster centroid so a third nearby sample also stays in A.
