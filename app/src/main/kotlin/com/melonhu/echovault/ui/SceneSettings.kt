@@ -207,7 +207,7 @@ internal fun SceneRulesSubpage(
             }
 
             Text(
-                "所有规则保存在设备加密区，仅保存网络与基站加盐摘要，不采集 GPS 坐标。",
+                "所有规则与位置坐标均保存在本地加密区；开启声音地图后仅在非隐身状态下复用系统被动位置用于地图展示，隐私基站区与课表规则按加密摘要离线匹配。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -224,7 +224,7 @@ internal fun SceneRulesSubpage(
                 if (focusSoundMap) {
                     TonalSectionCard(
                         title = "声音地图与位置授权",
-                        subtitle = "开启后按脱敏 Wi-Fi 与粗略基站记录地点足迹，隐身模式开启时会暂停记录。",
+                        subtitle = "开启后按地点与被动位置坐标记录足迹，隐身模式开启时会暂停记录。",
                         icon = Icons.Outlined.LocationOn,
                         tone = VaultSurfaceTone.Primary,
                         badge = {
@@ -236,7 +236,7 @@ internal fun SceneRulesSubpage(
                     ) {
                         SettingSwitchRow(
                             title = "声音地图（隐身时停用）",
-                            subtitle = "记录脱敏后的 Wi-Fi 与粗略基站分组以便按地点回溯",
+                            subtitle = "记录地点分组与本地加密坐标以便在声音地图中按时间回溯",
                             checked = current.mapEnabled,
                             onCheckedChange = { rules = current.copy(mapEnabled = it) },
                             switchContentDescription = "声音地图"
@@ -316,7 +316,7 @@ internal fun SceneRulesSubpage(
                         VaultDivider()
                         SettingSwitchRow(
                             title = "声音地图（隐身时停用）",
-                            subtitle = "记录脱敏后的 Wi-Fi 与粗略基站分组以便按地点回溯",
+                            subtitle = "记录地点分组与本地加密坐标以便在声音地图中按时间回溯",
                             checked = current.mapEnabled,
                             onCheckedChange = { rules = current.copy(mapEnabled = it) },
                             switchContentDescription = "声音地图"

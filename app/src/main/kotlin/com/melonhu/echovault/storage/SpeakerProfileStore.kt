@@ -112,6 +112,66 @@ internal class SpeakerProfileStore(private val connection: () -> SQLiteDatabase)
         }
     }
 
+    /**
+     * Marks [label] as "self" (demoting any previous "self" profile) or back to "other",
+     * keeping historical transcript_segments attributions and pending enrollment_queue rows consistent.
+     */
+    fun setSelf(label: String, isSelf: Boolean): Boolean {
+        val db = connection()
+        db.beginTransaction()
+        return try {
+            val exists = db.rawQuery(
+                "SELECT 1 FROM speaker_profiles WHERE label=?",
+                arrayOf(label)
+            ).use { it.moveToFirst() }
+            if (!exists) return false
+            val now = System.currentTimeMillis()
+            if (isSelf) {
+                val previousSelf = db.rawQuery(
+                    "SELECT label FROM speaker_profiles WHERE role='self' AND label!=?",
+                    arrayOf(label)
+                ).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
+                for (oldLabel in previousSelf) {
+                    db.execSQL(
+                        "UPDATE speaker_profiles SET role='other', updated_epoch_ms=? WHERE label=?",
+                        arrayOf<Any>(now, oldLabel)
+                    )
+                    db.execSQL(
+                        "UPDATE transcript_segments SET speaker_label=? WHERE speaker_label=?",
+                        arrayOf("已授权 · $oldLabel", "本人 · $oldLabel")
+                    )
+                    db.execSQL(
+                        "UPDATE enrollment_queue SET self=0 WHERE label=?",
+                        arrayOf(oldLabel)
+                    )
+                }
+                db.execSQL(
+                    "UPDATE speaker_profiles SET role='self', updated_epoch_ms=? WHERE label=?",
+                    arrayOf<Any>(now, label)
+                )
+                db.execSQL(
+                    "UPDATE transcript_segments SET speaker_label=? WHERE speaker_label=? OR speaker_label=?",
+                    arrayOf("本人 · $label", "已授权 · $label", label)
+                )
+                db.execSQL("UPDATE enrollment_queue SET self=1 WHERE label=?", arrayOf(label))
+            } else {
+                db.execSQL(
+                    "UPDATE speaker_profiles SET role='other', updated_epoch_ms=? WHERE label=?",
+                    arrayOf<Any>(now, label)
+                )
+                db.execSQL(
+                    "UPDATE transcript_segments SET speaker_label=? WHERE speaker_label=?",
+                    arrayOf("已授权 · $label", "本人 · $label")
+                )
+                db.execSQL("UPDATE enrollment_queue SET self=0 WHERE label=?", arrayOf(label))
+            }
+            db.setTransactionSuccessful()
+            true
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     fun remove(label: String): Int {
         val db = connection()
         db.beginTransaction()

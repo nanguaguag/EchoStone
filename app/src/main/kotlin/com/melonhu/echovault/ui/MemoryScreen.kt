@@ -20,6 +20,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
@@ -242,7 +244,7 @@ private val speakerDarkFg = longArrayOf(
 )
 
 @Composable
-private fun SpeakerAvatar(speaker: String?, isSelf: Boolean) {
+internal fun SpeakerAvatar(speaker: String?, isSelf: Boolean) {
     val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val unknown = speaker.isNullOrBlank() || speaker == "未识别"
     val idx = speakerColorIndex(speaker)
@@ -359,7 +361,23 @@ internal fun MemoryScreen(
 
     AnimatedContent(
         targetState = navigator.current,
-        transitionSpec = { slideFadeSpec(forward = navigator.lastTransitionForward) },
+        transitionSpec = {
+            if (targetState is AppRoute.SoundMapFullScreen || initialState is AppRoute.SoundMapFullScreen) {
+                ContentTransform(
+                    targetContentEnter = scaleIn(
+                        animationSpec = tween(240, easing = FastOutSlowInEasing),
+                        initialScale = if (targetState is AppRoute.SoundMapFullScreen) 0.94f else 1.03f
+                    ) + fadeIn(tween(200)),
+                    initialContentExit = scaleOut(
+                        animationSpec = tween(200, easing = FastOutSlowInEasing),
+                        targetScale = if (targetState is AppRoute.SoundMapFullScreen) 0.96f else 0.94f
+                    ) + fadeOut(tween(150)),
+                    sizeTransform = SizeTransform(clip = true)
+                )
+            } else {
+                slideFadeSpec(forward = navigator.lastTransitionForward)
+            }
+        },
         contentKey = { it.key },
         label = "页面栈切换"
     ) { active ->
@@ -402,6 +420,22 @@ internal fun MemoryScreen(
                 onBack = ::handleBack
             )
 
+            AppRoute.VoiceprintManager -> VoiceprintManagerSubpage(
+                vm = vm,
+                onBack = ::handleBack,
+                onChanged = { vm.refresh() }
+            )
+
+            is AppRoute.SoundMapFullScreen -> FullScreenSoundMapSubpage(
+                initialKey = active.initialKey,
+                initialDays = active.initialDays,
+                initialStreetTiles = active.initialStreetTiles,
+                keys = state.cells,
+                filters = state.filters,
+                vm = vm,
+                onBack = ::handleBack
+            )
+
             is AppRoute.Settings -> SettingsSubpage(
                 route = active.section,
                 onBack = ::handleBack,
@@ -415,6 +449,7 @@ internal fun MemoryScreen(
                 timelineVm = vm,
                 onRequestShred = { confirmShred = true },
                 onOpenSceneRules = { navigator.push(AppRoute.SceneRules(focusSoundMap = false)) },
+                onOpenVoiceprintManager = { navigator.push(AppRoute.VoiceprintManager) },
                 onOpenDeveloperDiagnostics = { navigator.push(AppRoute.DeveloperDiagnostics) }
             )
 
@@ -492,6 +527,9 @@ internal fun MemoryScreen(
                                         onRequestShred = { confirmShred = true },
                                         onOpenRag = { navigator.push(AppRoute.ExobrainRag) },
                                         onOpenSoundMapSettings = { navigator.push(AppRoute.SceneRules(focusSoundMap = true)) },
+                                        onOpenFullScreenMap = { selectedKey, days, streetTiles ->
+                                            navigator.push(AppRoute.SoundMapFullScreen(selectedKey, days, streetTiles))
+                                        },
                                         onOpenCaptureSettings = { navigator.push(AppRoute.Settings(SettingsRoute.CAPTURE)) },
                                         onOpenModelSettings = { navigator.push(AppRoute.Settings(SettingsRoute.AI_SYNC)) }
                                     )
@@ -534,6 +572,7 @@ private fun EchoHome(
     onRequestShred: () -> Unit,
     onOpenRag: () -> Unit,
     onOpenSoundMapSettings: () -> Unit,
+    onOpenFullScreenMap: (selectedKey: String?, days: Int, streetTiles: Boolean) -> Unit,
     onOpenCaptureSettings: () -> Unit,
     onOpenModelSettings: () -> Unit
 ) {
@@ -665,7 +704,13 @@ private fun EchoHome(
             verticalAlignment = Alignment.CenterVertically
         ) {
             ExobrainRagChip(onClick = onOpenRag)
-            SoundMapScreen(state.cells, vm, f, onOpenSoundMapSettings = onOpenSoundMapSettings)
+            SoundMapScreen(
+                keys = state.cells,
+                vm = vm,
+                filters = f,
+                onOpenSoundMapSettings = onOpenSoundMapSettings,
+                onOpenFullScreenMap = onOpenFullScreenMap
+            )
             Spacer(Modifier.weight(1f))
             FilterChip(
                 selected = activeFilterCount > 0,
@@ -1299,7 +1344,7 @@ private fun TimelineFilterSheet(
                 }
             }
 
-            Button(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text("查看结果") }
+            // Button(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text("查看结果") }
         }
     }
 }

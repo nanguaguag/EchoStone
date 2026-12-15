@@ -4,6 +4,50 @@
 
 ## Current Status
 
+### Real-Geo Fullscreen Sound Map, Voiceprint Manager & Session Memory Snapshot · 2026-12-15
+
+1. **Real-Geo Sound Map Only & Scene Privacy Copy Sync (`SoundMapScreen.kt`, `SceneSettings.kt`, `docs/ARCHITECTURE.md`, `docs/INTERFACES.md`)**:
+   - Removed legacy un-geolocated hashed cell/Wi-Fi markers and fake concentric radar placement from `BuiltInSoundMapCanvas`; the map now plots strictly real geo-tagged footprints (`lat != null && lon != null`) while legacy places remain filterable in the chips below.
+   - Removed outdated `"仅保存网络与基站加盐摘要，不采集 GPS 坐标"` copy from `SceneSettings.kt` and synchronized `docs/ARCHITECTURE.md` & `docs/INTERFACES.md` (`V3-05`, `V4-01`, `V3-06`, `V4-07`).
+2. **Default Street Tiles + 74 m Scale & Smooth Fullscreen Map (`SoundMapScreen.kt`, `AppNavigator.kt`, `MemoryScreen.kt`)**:
+   - Enabled OpenStreetMap street tiles by default (`DEFAULT_SOUND_MAP_STREET_TILES = true`) with default zoom `17f` (`DEFAULT_SOUND_MAP_ZOOM = 17f`, scale bar `~74 m` at ~31° lat) and preserved default zoom without auto-zooming out on load.
+   - Added a bottom-right fullscreen icon button (`Icons.Outlined.Fullscreen` / `Icons.Outlined.FullscreenExit`) transitioning smoothly via scale+fade into `FullScreenSoundMapSubpage` (`AppRoute.SoundMapFullScreen`) with time-range chips, full-bleed pan/zoom map, anchor/zoom controls, `"筛选此地点"`, and expandable tap-to-play recordings.
+3. **Voiceprint Manager Subpage (`VoiceprintManagerScreen.kt`, `SpeakerProfileStore.kt`, `SqlcipherSegmentStore.kt`, `VaultSettings.kt`, `SettingsHub.kt`, `AppNavigator.kt`, `MemoryScreen.kt`)**:
+   - Replaced the inline voiceprint list inside `设置 → 安全与隐私 → 声纹与路人脱敏` with a compact `"管理声纹"` entry row (`AppRoute.VoiceprintManager`) showing profile count and current `"本人"` name.
+   - Added `SpeakerProfileStore.setSelf(label, isSelf)` (atomically updates `speaker_profiles.role`, demotes previous `"self"` profile, and rewrites historical `transcript_segments.speaker_label` `"本人 · X"` ↔ `"已授权 · X"` plus `enrollment_queue`), and `SqlcipherSegmentStore.boundSegmentCountsBySpeaker()` / `segmentsForSpeaker(label)` / `unbindSpeakerFromSegment(segmentUuid, label)`.
+   - Built `VoiceprintManagerSubpage`: inspect all enrolled voiceprints, toggle `"我"` (`self`), expand bound audio recordings with tap-to-play, unbind individual recordings without deleting the voiceprint, or delete voiceprints with confirmation.
+4. **Verification (`bash scripts/verify_v4_device.sh`, `task-750`) & Device Install**:
+   ```text
+   1/1 Test #1: echovault_dsp_host_tests ......... Passed 0.08 sec (ECHOVAULT_HAS_OPUS=1)
+   app [120, 0, 0, 0]
+   xposed-module [17, 0, 0, 0]
+   PASS Xposed runtime
+   PASS arm64-v8a 21283908 bytes, 8 libraries, signature, identity, ZIP and Xposed (EchoDebug)
+   PASS x86_64 23173520 bytes, 8 libraries, signature, identity, ZIP and Xposed (EchoDebug)
+   PASS arm64-v8a 21283784 bytes, 8 libraries, signature, identity, ZIP and Xposed (com.melonhu.echovault)
+   PASS module 20955798 bytes
+   PENDING_DEVICE no device accessed during host checks
+   ```
+   - Verified `aapt2 dump badging` = `com.melonhu.echovault` (`0.4.0-v4`, `versionCode=4`, `compileSdkVersion=37`) and installed onto connected device `192.168.31.180:5554` (`adb install -r` → `Success`).
+
+#### Session Engineering Memory & Handoff Snapshot (2026-12-14 – 2026-12-15)
+
+- **Commit Trail on `main`**:
+  - `3ce0a2c`: APK cap 20 MB → 30 MB, fixed Settings subpage pop upward-jump/flicker, icon Play/Pause + hollow unpinned star, speaker clustering & enrollment fixes, `pinnedOnly` filter, LSPosed readiness self-check, Sound Map onboarding + 6 heavy bottom sheets promoted to full-screen push subpages.
+  - `7d59c3f`: Refreshed all app/notification icons, replaced `"系统诊断"` disguise with full MD3 Expressive Memo app (`MemoDisguiseScreen.kt`, long-press `+` FAB enters vault), added `"关于应用"` + Apache-2.0 `LICENSE` + 14 third-party licenses, Magisk ZIP export to `Downloads` (`MagiskModuleExporter`), persistent circular-progress AI status pill + `ManualAiBatchService` (`dataSync`).
+  - `eb33abb`: Fixed Qwen 3B daily digest (`-O2`, 2–4 threads, cached GGUF hash, `recentDigestStatus`/`pendingDigestDays`, 4-chunk cap), unified sequential reactive AI pipeline (`SPEAKER -> ASR -> HEALTH -> VECTOR -> DIGEST`), migrated `:xposed-module` to modern **LSPosed 102** (`io.github.libxposed:api:102.0.0` + `service:102.0.0`, `compileSdk = 37`, auto-synced VoIP scopes), added collapsible top `MagiskLsposedStatusCard`, unified all routing into `AppNavigator` + single centralized `BackHandler`, redesigned Memo search, switched enrollment to long-press utterance bubble (`>= 1 s`), added `TranscriptTextMetrics` (`minTokens = 2`), added Magisk step to `OnboardingFlow`.
+  - `427f275`: Tuned CAM++ matching (`0.48` profile / `0.05` margin / `0.46` cluster / `0.5 s` min / two-pass `assignAll()`), removed package names from top LSPosed card, reordered AI Models page, updated KWS presets (`记个想法` / `记个灵感`) + integrated `Switch`, animated model cards, added SQLCipher Schema v11 (`lat_e5`/`lon_e5` + `place_coords`) and built-in interactive `SoundMapScreen` with flicker-free sheet.
+  - *Current commit*: Real-geo-only map pins, removed outdated `"不采集 GPS 坐标"` copy & synced docs, default street tiles ON + 74 m scale (`zoom = 17f`), smooth fullscreen map (`AppRoute.SoundMapFullScreen`), and `"管理声纹"` subpage (`AppRoute.VoiceprintManager`).
+- **Key Build, Test & Environment Notes for Future Sessions**:
+  - **JDK & SDK**: Run Gradle with `JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10` and `ANDROID_HOME=/Users/huzongyao/Library/Android/sdk`. `compileSdk = 37` (with `android.suppressUnsupportedCompileSdk=37` and `org.gradle.jvmargs=-Xmx3072m` in `gradle.properties`) is required by `io.github.libxposed:service:102.0.0`.
+  - **APK Identity Gotcha**: Plain `./gradlew :app:assembleDebug` outputs `com.melonhu.echodebug`; `bash scripts/verify_v4_device.sh` ends with `./gradlew -PechoInstallId=com.melonhu.echovault :app:packageMagiskModule`, leaving `app/build/outputs/apk/debug/app-arm64-v8a-debug.apk` built as production `com.melonhu.echovault`. Always check `aapt2 dump badging` before `adb install -r`.
+  - **Untracked local file**: `.java-version` in repo root is local developer config — never stage or commit it.
+  - **UI & Test Guardrails**: Never add raw emojis (`🔥`, `💡`, `●`) in `ui/` or `sos/` (enforced by `UiDesignSystemTest.uiSourcesContainNoRawEmojiBadges`), keep all in-app routes inside `AppNavigator` without duplicate `BackHandler`s, and keep `:xposed-module` runtime classpath strictly `kotlin-stdlib` + `annotations`.
+
+Next focus — perform on-device UX verification of fullscreen Sound Map (street tiles, 74 m default scale, real-geo pins) and `"管理声纹"` (self-role toggle, bound audio playback/unbinding) on `192.168.31.180:5554`.
+
+---
+
 ### Voiceprint Accuracy Tuning, Settings/Models Polish, Built-in Interactive Sound Map & Device Install · 2026-12-15
 
 1. **Voiceprint Recognition Tuning (`SpeakerDiarization.kt`, `AiInferenceService.kt`, `SpeakerDiarizationTest.kt`)**:

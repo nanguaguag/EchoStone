@@ -7,6 +7,7 @@ import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -139,7 +140,7 @@ internal fun VaultSettings(
     onOpenSos: () -> Unit = {},
     sosEnabled: Boolean = false,
     onDisguiseModeChanged: (Boolean) -> Unit = {},
-    onVoiceprintDeleted: () -> Unit = {}
+    onOpenVoiceprintManager: () -> Unit = {}
 ) {
     val context = LocalContext.current.applicationContext
     val gate = (LocalActivity.current as? MainActivity)?.gate
@@ -200,7 +201,7 @@ internal fun VaultSettings(
         SecurityAndDisguisePanel(context, gate, onOpenSos, sosEnabled, onDisguiseModeChanged)
 
         // 2. Voiceprints & Passerby Redaction (CAM++)
-        VoiceSettings(context, onVoiceprintDeleted = onVoiceprintDeleted)
+        VoiceSettings(context, onOpenVoiceprintManager = onOpenVoiceprintManager)
 
         // 3. Cold Archive Key Custody (BIP-39)
         TonalSectionCard(
@@ -728,55 +729,61 @@ internal fun VoipScopeStatusCard(lsposed: LsposedServiceSnapshot) {
 }
 
 @Composable
-private fun VoiceSettings(context: Context, onVoiceprintDeleted: () -> Unit = {}) {
+private fun VoiceSettings(context: Context, onOpenVoiceprintManager: () -> Unit = {}) {
     val scope = rememberCoroutineScope()
     var redact by remember { mutableStateOf(false) }
     var confirmRedact by remember { mutableStateOf(false) }
     var only by remember { mutableStateOf(false) }
-    var labels by remember { mutableStateOf(emptyList<String>()) }
+    var profileCount by remember { mutableStateOf(0) }
+    var selfName by remember { mutableStateOf<String?>(null) }
     var feedback by remember { mutableStateOf<Pair<String, BadgeTone>?>(null) }
 
-    suspend fun update(remove: String? = null, known: Boolean? = null, scrub: Boolean? = null, note: String? = null) {
+    suspend fun update(known: Boolean? = null, scrub: Boolean? = null, note: String? = null) {
         runCatching {
             val result = withContext(Dispatchers.IO) {
                 val storage = StorageTierManager.create(context)
                 storage.requireCeAvailable()
                 val prefs = context.getSharedPreferences("speaker", 0)
                 SqlcipherSegmentStore(context, storage).use { db ->
-                    if (remove != null) db.speakers.remove(remove)
                     if (known != null) check(prefs.edit().putBoolean("knownOnly", known).commit())
-                    val names = db.speakers.list().map { it.label }
-                    if (scrub != null || names.isEmpty()) {
-                        check(prefs.edit().putBoolean("redactUnenrolledAudio", scrub == true && names.isNotEmpty()).commit())
+                    val profiles = db.speakers.list()
+                    if (scrub != null || profiles.isEmpty()) {
+                        check(prefs.edit().putBoolean("redactUnenrolledAudio", scrub == true && profiles.isNotEmpty()).commit())
                     }
-                    Triple(prefs.getBoolean("knownOnly", false), names, prefs.getBoolean("redactUnenrolledAudio", false))
+                    arrayOf<Any?>(
+                        prefs.getBoolean("knownOnly", false),
+                        profiles.size,
+                        profiles.firstOrNull { it.self }?.label,
+                        prefs.getBoolean("redactUnenrolledAudio", false)
+                    )
                 }
             }
-            only = result.first
-            labels = result.second
-            redact = result.third
-            if (remove != null) onVoiceprintDeleted()
+            only = result[0] as Boolean
+            profileCount = result[1] as Int
+            selfName = result[2] as String?
+            redact = result[3] as Boolean
             if (note != null) feedback = note to BadgeTone.Success
         }.onFailure { feedback = "无法更新声纹设置" to BadgeTone.Error }
     }
 
     LaunchedEffect(Unit) { update() }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { scope.launch { update() } }
 
     TonalSectionCard(
         title = "声纹与路人脱敏",
-        subtitle = "在收藏录音详情页登记授权声纹，区分说话人。",
+        subtitle = "在收藏录音详情页长按时段登记授权声纹，区分说话人。",
         icon = Icons.Outlined.GraphicEq,
         badge = {
             StatusBadge(
-                label = "${labels.size} 个声纹",
-                tone = if (labels.isNotEmpty()) BadgeTone.Primary else BadgeTone.Neutral
+                label = "$profileCount 个声纹",
+                tone = if (profileCount > 0) BadgeTone.Primary else BadgeTone.Neutral
             )
         }
     ) {
         SettingSwitchRow(
             title = "仅转写已登记声音",
             subtitle = "跳过未登记说话人的新转写",
-            blockerReason = if (labels.isEmpty() && !only) "需先在收藏录音中登记至少 1 个声纹" else null,
+            blockerReason = if (profileCount == 0 && !only) "需先在收藏录音中登记至少 1 个声纹" else null,
             checked = only,
             onCheckedChange = { target ->
                 scope.launch {
@@ -787,20 +794,20 @@ private fun VoiceSettings(context: Context, onVoiceprintDeleted: () -> Unit = {}
                 }
             },
             switchContentDescription = "仅转写已登记声音",
-            enabled = only || labels.isNotEmpty()
+            enabled = only || profileCount > 0
         )
         VaultDivider()
         SettingSwitchRow(
             title = "夜间自动抹除路人原声",
             subtitle = "不可恢复，收藏、存证与已归档片段豁免",
-            blockerReason = if (labels.isEmpty()) "需先登记至少 1 个授权声纹" else null,
+            blockerReason = if (profileCount == 0) "需先登记至少 1 个授权声纹" else null,
             checked = redact,
             onCheckedChange = {
                 if (it) confirmRedact = true
                 else scope.launch { update(scrub = false, note = "已关闭路人原声抹除") }
             },
             switchContentDescription = "夜间自动抹除未登记路人原声",
-            enabled = labels.isNotEmpty()
+            enabled = profileCount > 0
         )
         if (confirmRedact) {
             AlertDialog(
@@ -823,42 +830,33 @@ private fun VoiceSettings(context: Context, onVoiceprintDeleted: () -> Unit = {}
                 dismissButton = { TextButton({ confirmRedact = false }) { Text("取消") } }
             )
         }
-        if (labels.isNotEmpty()) {
-            VaultDivider()
-            labels.forEach { label ->
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(30.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.secondaryContainer),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            label.firstOrNull()?.uppercaseChar()?.toString() ?: "?",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer
-                        )
-                    }
-                    Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                    TextButton(
-                        onClick = {
-                            scope.launch {
-                                update(
-                                    remove = label,
-                                    known = if (labels.size == 1) false else null,
-                                    note = "已删除声纹「$label」"
-                                )
-                            }
-                        },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                    ) { Text("删除", color = MaterialTheme.colorScheme.error) }
-                }
+        VaultDivider()
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(MaterialTheme.shapes.medium)
+                .clickable(onClick = onOpenVoiceprintManager)
+                .padding(vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("管理声纹", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    text = when {
+                        profileCount == 0 -> "查看声纹管理、绑定录音与本人身份设置"
+                        selfName != null -> "已登记 $profileCount 个声纹 · 本人：$selfName"
+                        else -> "已登记 $profileCount 个声纹 · 尚未指定「我」"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
+            Text(
+                text = "›",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
         feedback?.let { (msg, tone) ->
             InlineStatusBanner(

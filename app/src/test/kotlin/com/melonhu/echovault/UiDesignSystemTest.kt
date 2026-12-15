@@ -203,4 +203,41 @@ class UiDesignSystemTest {
         assertEquals(31.2304, lat, 1e-4)
         assertEquals(121.4737, lon, 1e-4)
     }
+
+    @Test
+    fun soundMapDefaultsStreetTilesAnd74mScale() {
+        assertTrue(com.melonhu.echovault.ui.DEFAULT_SOUND_MAP_STREET_TILES)
+        assertEquals(17f, com.melonhu.echovault.ui.DEFAULT_SOUND_MAP_ZOOM, 0.001f)
+        val scaleMeters = com.melonhu.echovault.ui.soundMapMetersPerPixel(
+            31.2304,
+            com.melonhu.echovault.ui.DEFAULT_SOUND_MAP_ZOOM
+        ) * 72.0
+        assertEquals("74 m", com.melonhu.echovault.ui.formatSoundMapScale(scaleMeters))
+    }
+
+    @Test
+    fun appNavigatorHandlesFullscreenMapAndVoiceprintManager() {
+        val nav = AppNavigator()
+        nav.push(AppRoute.SoundMapFullScreen(initialKey = "c1", initialDays = 7, initialStreetTiles = true))
+        nav.push(AppRoute.Conversation(99L))
+        assertEquals(AppRoute.Conversation(99L), nav.pop())
+        assertTrue(nav.current is AppRoute.SoundMapFullScreen)
+        assertTrue(nav.pop() is AppRoute.SoundMapFullScreen)
+        assertEquals(AppRoute.Root, nav.current)
+
+        nav.selectTab(MainTab.SETTINGS)
+        nav.push(AppRoute.Settings(SettingsRoute.SECURITY))
+        nav.push(AppRoute.VoiceprintManager)
+        nav.push(AppRoute.Conversation(77L))
+        assertEquals(AppRoute.Conversation(77L), nav.pop())
+        assertEquals(AppRoute.VoiceprintManager, nav.current)
+        assertEquals(AppRoute.VoiceprintManager, nav.pop())
+        assertEquals(AppRoute.Settings(SettingsRoute.SECURITY), nav.current)
+    }
+
+    @Test
+    fun sceneSettingsDropsOutdatedNoGpsClaim() {
+        val text = File("src/main/kotlin/com/melonhu/echovault/ui/SceneSettings.kt").readText()
+        assertFalse("Outdated '不采集 GPS 坐标' claim must be removed", "不采集 GPS 坐标" in text)
+    }
 }

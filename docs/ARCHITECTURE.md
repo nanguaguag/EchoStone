@@ -446,9 +446,15 @@ health/emotion charts (`V4-05`), real decoded Opus RMS waveforms + verified in-a
 
 ### V4-01
 
-Opt-in Sound Map groups CE segments by salted network or coarse cell and opens recent recordings.
-The scene worker samples passively. Private cell rules fail closed on missing identity.
-Weekly local classes select 32 kbps after privacy checks. No calendar or GPS access added.
+Opt-in Sound Map groups CE segments by network/coarse cell and optional passive encrypted local
+coordinates (`lat_e5`/`lon_e5`, `place_coords`, Schema v11 — zero active GPS polling, encrypted at
+rest). Legacy hashed cell/Wi-Fi entries without real coordinates are omitted from map pins. The
+built-in interactive `SoundMapScreen` enables local-cached OpenStreetMap street tiles by default at
+zoom 17 (~74 m scale) and transitions smoothly into `FullScreenSoundMapSubpage` (`AppRoute.SoundMapFullScreen`).
+The scene worker samples passively. Private cell rules fail closed on missing identity. Weekly local
+classes select 32 kbps after privacy checks. Security settings (`VaultSettings`) route voiceprint
+management to `VoiceprintManagerSubpage` (`AppRoute.VoiceprintManager`) to view bound audio, switch
+the `"我"` (`self`) identity, unbind recordings, or delete profiles.
 
 ### V4-02
 

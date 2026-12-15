@@ -478,7 +478,8 @@ cleanup, and streams PCM into `NativeCaptureSink("voip")`.
 DE config/scenes is atomically replaced by the UI. It contains a 32-byte random salt,
 three booleans (Bluetooth preference, automatic presets, economy), followed by optional
 private SSID, classroom SSID and accessory SHA-256(salt || trimmed UTF-8 name), each
-with a presence boolean. No location coordinates are collected. Existing usage access
+with a presence boolean. Scene rule files store only salted network/device hashes; opt-in Sound Map
+passive coordinates live separately in encrypted SQLCipher Schema v11 (see V4-01). Existing usage access
 provides the meeting allowlist. Missing SSID with configured privacy rule mutes ambient.
 Privacy precedes meeting 32000, charging screen-off 22:00–07:00 sleep (-48 dBFS,
 flag 16), economy 16000 and default 24000. BT labels require a confirmed input route.
@@ -496,12 +497,16 @@ sets enroll=true and returns one bounded vector. ASR returns speaker in each JSO
 With [CAM++](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models)
 3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx (28281165 bytes, SHA-256
 53cab20ba8f2eb2f6e2d89ecc18e88ef3222169b61b4419cbc13666744a4574b) use 4–10 s valley-split windows,
-energy-trimmed embeddings, minimum 1 s for attribution, cosine 0.58 for enrolled and 0.50 for
-segment-local running-centroid clusters. Enrollment supports optional `[startMs, endMs]` turn windows
-(defaulting to the first 4 s) and foreground extraction when `AiBatchPolicy.foregroundAsrEligible`
-holds, plus in-place `relabel=true` speaker re-attribution for existing utterances without re-running ASR.
-Only positive self matches (`本人 · ...`) appear on the right; authorized third-party voices
-(`已授权 · ...`) remain left-aligned. Overlap, short turns and similar voices can lead to errors.
+energy-trimmed embeddings, minimum 0.5 s for inference attribution (`>= 1.0 s` for enrollment),
+cosine 0.48 for enrolled (with 0.05 separation margin below 0.56) and 0.46 for segment-local
+running-centroid clusters with two-pass `assignAll()` cluster-to-profile reconciliation. Enrollment
+supports long-press `[startMs, endMs]` turn windows (`>= 1 s`) and foreground extraction when
+`AiBatchPolicy.foregroundAsrEligible` holds, plus in-place `relabel=true` speaker re-attribution
+without re-running ASR. `SpeakerProfileStore.setSelf(label, isSelf)` atomically switches the `"我"`
+(`self`) role and rewrites historical `"本人 · ..."` / `"已授权 · ..."` labels; `SqlcipherSegmentStore`
+exposes `boundSegmentCountsBySpeaker()`, `segmentsForSpeaker(label)`, and
+`unbindSpeakerFromSegment(uuid, label)` for `VoiceprintManagerSubpage`. Only positive self matches
+(`本人 · ...`) appear on the right; authorized third-party voices (`已授权 · ...`) remain left-aligned. Overlap, short turns and similar voices can lead to errors.
 The optional known-only filter drops unmatched windows before ASR. It cannot guarantee removal of
 overlapping voices or hot audio.
 
@@ -557,10 +562,12 @@ also requires explicit enablement and stealth off. Segment close accepts CE snap
 Keys are w/c plus the first 16 SHA-256 bytes in hex over install salt and kind-prefixed UTF-8
 SSID or MCC-MNC-area-(CID >> 8). Schema v11 adds optional encrypted local `lat_e5`/`lon_e5`
 (passive/last-known coordinates, zero active GPS polling) to `audio_segments` plus `place_coords`
-so the built-in interactive `SoundMapScreen` plots geographic footprints (with offline cartographic
-grid by default and opt-in local-cached OpenStreetMap street tiles). SQL filters `[from, until)`,
-excludes flag 4, newest 100. Map ranges are rolling 1, 7, 30 days or all-time. Host tests exercise
-the predicate in SQLite.
+so the built-in interactive `SoundMapScreen` plots only real geo-tagged footprints (legacy hashed
+cell/Wi-Fi entries without coordinates are omitted from map markers), with local-cached OpenStreetMap
+street tiles enabled by default (`DEFAULT_SOUND_MAP_STREET_TILES = true`), default zoom `17f` (~74 m
+scale), and smooth transition to `FullScreenSoundMapSubpage` (`AppRoute.SoundMapFullScreen`). SQL
+filters `[from, until)`, excludes flag 4, newest 100. Map ranges are rolling 1, 7, 30 days or
+all-time. Host tests exercise the predicate in SQLite.
 
 ### V4-02
 
@@ -622,5 +629,5 @@ System framework heartbeat does not establish System UI or VoIP readiness. Separ
 signals from kernel-verified `com.android.systemui` (`query_stealth_state`) and whitelisted VoIP
 callers (`acquire_voip_sink`) report `systemUiHook` and `voipHook` independently. The map selection
 key remains a local opaque filter for RAG and timeline queries. Heavy workflows (`SceneRules`,
-`Evidence`, `DeveloperDiagnostics`, `ExobrainRag`, `DigestDetail`, `Classroom`) use full-screen
-push subpages rather than long bottom sheets.
+`Evidence`, `DeveloperDiagnostics`, `ExobrainRag`, `DigestDetail`, `Classroom`, `SoundMapFullScreen`,
+`VoiceprintManager`) use full-screen push subpages rather than long bottom sheets.

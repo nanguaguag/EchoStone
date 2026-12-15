@@ -23,6 +23,15 @@ internal sealed interface AppRoute {
         override val depth: Int = 1
     }
 
+    data class SoundMapFullScreen(
+        val initialKey: String? = null,
+        val initialDays: Int = 7,
+        val initialStreetTiles: Boolean = true
+    ) : AppRoute {
+        override val key: String = "soundmap_full"
+        override val depth: Int = 1
+    }
+
     data class Settings(val section: SettingsRoute) : AppRoute {
         override val key: String = "settings:${section.name}"
         override val depth: Int = 1
@@ -35,6 +44,11 @@ internal sealed interface AppRoute {
 
     data class SceneRules(val focusSoundMap: Boolean = false) : AppRoute {
         override val key: String = "scene:$focusSoundMap"
+        override val depth: Int = 2
+    }
+
+    data object VoiceprintManager : AppRoute {
+        override val key: String = "voiceprints"
         override val depth: Int = 2
     }
 

@@ -135,6 +135,87 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
 
     val speakers by lazy { SpeakerProfileStore(::readable) }
 
+    data class BoundSpeakerSegment(
+        val record: SegmentRecord,
+        val excerpt: String,
+        val utteranceCount: Int,
+        val firstOffsetMs: Long
+    )
+
+    fun boundSegmentCountsBySpeaker(): Map<String, Int> {
+        val grouped = HashMap<String, HashSet<String>>()
+        readable().rawQuery(
+            "SELECT DISTINCT t.speaker_label, t.segment_uuid FROM transcript_segments t " +
+                "JOIN audio_segments a USING(segment_uuid) " +
+                "WHERE (a.flags & 4)=0 AND t.speaker_label IS NOT NULL AND length(trim(t.speaker_label)) > 0",
+            emptyArray<String>()
+        ).use { c ->
+            while (c.moveToNext()) {
+                val raw = c.getString(0)
+                val uuid = c.getString(1)
+                val key = when {
+                    raw.startsWith("本人 · ") -> raw.removePrefix("本人 · ")
+                    raw.startsWith("已授权 · ") -> raw.removePrefix("已授权 · ")
+                    else -> raw
+                }
+                grouped.getOrPut(key) { HashSet() }.add(uuid)
+            }
+        }
+        return grouped.mapValues { it.value.size }
+    }
+
+    fun segmentsForSpeaker(label: String): List<BoundSpeakerSegment> {
+        val selfLabel = "本人 · $label"
+        val authLabel = "已授权 · $label"
+        val sql = "SELECT a.*, min(t.start_offset_ms) AS first_offset, count(t.id) AS utt_count, " +
+            "(SELECT ts.text FROM transcript_segments ts " +
+            "WHERE ts.segment_uuid=a.segment_uuid AND ts.speaker_label IN (?,?,?) " +
+            "ORDER BY ts.start_offset_ms ASC LIMIT 1) AS excerpt " +
+            "FROM $TABLE a JOIN transcript_segments t ON t.segment_uuid=a.segment_uuid " +
+            "WHERE (a.flags & 4)=0 AND t.speaker_label IN (?,?,?) " +
+            "GROUP BY a.segment_uuid ORDER BY a.start_epoch_ms DESC LIMIT 100"
+        val args = arrayOf(label, selfLabel, authLabel, label, selfLabel, authLabel)
+        return readable().rawQuery(sql, args).use { c ->
+            val offsetIdx = c.getColumnIndexOrThrow("first_offset")
+            val countIdx = c.getColumnIndexOrThrow("utt_count")
+            val excerptIdx = c.getColumnIndexOrThrow("excerpt")
+            buildList {
+                while (c.moveToNext()) {
+                    add(
+                        BoundSpeakerSegment(
+                            record = c.toRecord(),
+                            excerpt = c.getString(excerptIdx).orEmpty(),
+                            utteranceCount = c.getInt(countIdx),
+                            firstOffsetMs = c.getLong(offsetIdx)
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun unbindSpeakerFromSegment(segmentUuid: String, label: String): Int {
+        val db = writable()
+        db.beginTransaction()
+        return try {
+            val changed = db.compileStatement(
+                "UPDATE transcript_segments SET speaker_label=NULL " +
+                    "WHERE segment_uuid=? AND (speaker_label=? OR speaker_label=? OR speaker_label=?)"
+            ).use { stmt ->
+                stmt.bindString(1, segmentUuid)
+                stmt.bindString(2, label)
+                stmt.bindString(3, "本人 · $label")
+                stmt.bindString(4, "已授权 · $label")
+                stmt.executeUpdateDelete()
+            }
+            db.delete("enrollment_queue", "segment_uuid=? AND label=?", arrayOf(segmentUuid, label))
+            db.setTransactionSuccessful()
+            changed
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     private fun readable(): SQLiteDatabase {
         storage.requireCeAvailable()
         return connection.value

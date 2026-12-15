@@ -3,6 +3,11 @@ package com.melonhu.echovault.ui
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
@@ -18,6 +23,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -25,8 +32,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Fullscreen
+import androidx.compose.material.icons.outlined.FullscreenExit
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.MyLocation
@@ -36,14 +48,18 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -64,6 +80,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
@@ -73,6 +90,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.melonhu.echovault.audio.PlaceSampler
 import com.melonhu.echovault.storage.SegmentRecord
 import com.melonhu.echovault.storage.SqlcipherSegmentStore
 import com.melonhu.echovault.ui.components.BadgeTone
@@ -91,8 +109,6 @@ import java.net.URL
 import java.text.DateFormat
 import java.util.Date
 import kotlin.math.PI
-import kotlin.math.abs
-import kotlin.math.asinh
 import kotlin.math.atan
 import kotlin.math.cos
 import kotlin.math.floor
@@ -104,9 +120,12 @@ import kotlin.math.sinh
 import kotlin.math.tan
 
 private const val TILE_SIZE_PX = 256.0
+internal const val DEFAULT_SOUND_MAP_ZOOM = 17f
+internal const val DEFAULT_SOUND_MAP_STREET_TILES = true
+private val SOUND_MAP_RANGES = listOf(1 to "近 1 天", 7 to "近 7 天", 30 to "近 30 天", 0 to "全部")
 
 private object SlippyTileCache {
-    private val memory = object : android.util.LruCache<String, ImageBitmap>(48) {}
+    private val memory = object : android.util.LruCache<String, ImageBitmap>(64) {}
 
     fun getCached(z: Int, x: Int, y: Int): ImageBitmap? = memory.get("$z/$x/$y")
 
@@ -158,13 +177,23 @@ internal fun worldPxToLatLon(wx: Double, wy: Double, zoom: Float): Pair<Double, 
     return lat.coerceIn(-85.0511, 85.0511) to lon.coerceIn(-180.0, 180.0)
 }
 
-private fun metersPerPixel(lat: Double, zoom: Float): Double =
+internal fun soundMapMetersPerPixel(lat: Double, zoom: Float): Double =
     156543.03392 * cos(lat * PI / 180.0) / 2.0.pow(zoom.toDouble())
 
-private fun formatScaleLabel(meters: Double): String = when {
+internal fun formatSoundMapScale(meters: Double): String = when {
     meters >= 1000.0 -> "${"%.1f".format(meters / 1000.0).removeSuffix(".0")} km"
     meters >= 100.0 -> "${(meters / 50.0).roundToInt() * 50} m"
     else -> "${meters.roundToInt().coerceAtLeast(10)} m"
+}
+
+private fun buildPlaceLabels(
+    keys: List<String>,
+    points: List<SqlcipherSegmentStore.SoundMapPoint>
+): Map<String, String> {
+    val ordered = (points.filter { it.lat != null && it.lon != null }.map { it.key } + keys + points.map { it.key }).distinct()
+    return ordered.mapIndexed { idx, k ->
+        k to ((if (k.startsWith("w")) "隐私网络 " else "地点足迹 ") + (idx + 1))
+    }.toMap()
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -173,7 +202,8 @@ internal fun SoundMapScreen(
     keys: List<String>,
     vm: TimelineViewModel,
     filters: SearchFilters,
-    onOpenSoundMapSettings: () -> Unit = {}
+    onOpenSoundMapSettings: () -> Unit = {},
+    onOpenFullScreenMap: (selectedKey: String?, days: Int, streetTiles: Boolean) -> Unit = { _, _, _ -> }
 ) {
     var show by remember { mutableStateOf(false) }
 
@@ -220,14 +250,20 @@ internal fun SoundMapScreen(
     var loading by remember { mutableStateOf(true) }
     var failed by remember { mutableStateOf(false) }
     var mapHint by remember { mutableStateOf<String?>(null) }
-    var useStreetTiles by remember { mutableStateOf(false) }
+    var useStreetTiles by remember { mutableStateOf(DEFAULT_SOUND_MAP_STREET_TILES) }
     var anchorTick by remember { mutableIntStateOf(0) }
+
+    val geoPoints = remember(points) { points.filter { it.lat != null && it.lon != null } }
 
     LaunchedEffect(days, anchorTick) {
         val loadedPoints = runCatching { vm.soundMapPoints(days) }.getOrDefault(emptyList())
         points = loadedPoints
+        val loadedGeo = loadedPoints.filter { it.lat != null && it.lon != null }
         if (key == null || (key !in keys && loadedPoints.none { it.key == key })) {
-            key = loadedPoints.firstOrNull()?.key ?: keys.firstOrNull()
+            key = loadedGeo.firstOrNull()?.key ?: loadedPoints.firstOrNull()?.key ?: keys.firstOrNull()
+        } else if (filters.cell == null && loadedGeo.isNotEmpty() && loadedGeo.none { it.key == key }) {
+            // Prefer focusing a geo-tagged footprint when no explicit place filter is active.
+            key = loadedGeo.first().key
         }
     }
 
@@ -270,15 +306,15 @@ internal fun SoundMapScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text("声音地图", style = MaterialTheme.typography.headlineSmall)
-                if (keys.isNotEmpty()) {
+                if (keys.isNotEmpty() || geoPoints.isNotEmpty()) {
                     StatusBadge(
-                        label = "${points.size.coerceAtLeast(keys.size)} 处足迹",
-                        tone = BadgeTone.Primary
+                        label = if (geoPoints.isNotEmpty()) "${geoPoints.size} 处地图足迹" else "暂无坐标足迹",
+                        tone = if (geoPoints.isNotEmpty()) BadgeTone.Primary else BadgeTone.Neutral
                     )
                 }
             }
 
-            if (keys.isEmpty()) {
+            if (keys.isEmpty() && points.isEmpty()) {
                 EmptyStateCard(
                     icon = Icons.Outlined.LocationOn,
                     title = "还没有地点足迹",
@@ -298,8 +334,7 @@ internal fun SoundMapScreen(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                val ranges = listOf(1 to "近 1 天", 7 to "近 7 天", 30 to "近 30 天", 0 to "全部")
-                for ((n, label) in ranges) {
+                for ((n, label) in SOUND_MAP_RANGES) {
                     FilterChip(
                         selected = days == n,
                         onClick = { days = n },
@@ -308,32 +343,15 @@ internal fun SoundMapScreen(
                 }
             }
 
-            // Built-in interactive Sound Map canvas (fixed height prevents sheet jumping)
-            val displayPoints = remember(points, keys) {
-                if (points.isNotEmpty()) points
-                else keys.map { k ->
-                    SqlcipherSegmentStore.SoundMapPoint(
-                        key = k,
-                        isWifi = k.startsWith("w"),
-                        count = 0,
-                        latestEpochMs = 0L,
-                        lat = null,
-                        lon = null
-                    )
-                }
-            }
-            val labelByKey = remember(keys, displayPoints) {
-                val ordered = (keys + displayPoints.map { it.key }).distinct()
-                ordered.mapIndexed { idx, k ->
-                    k to ((if (k.startsWith("w")) "隐私网络 " else "基站区域 ") + (idx + 1))
-                }.toMap()
-            }
+            val labelByKey = remember(keys, points) { buildPlaceLabels(keys, points) }
 
+            // Built-in interactive Sound Map canvas (only plots real geo-tagged points; never legacy hashed cells)
             BuiltInSoundMapCanvas(
-                points = displayPoints,
+                geoPoints = geoPoints,
                 selectedKey = key,
                 labelByKey = labelByKey,
                 useStreetTiles = useStreetTiles,
+                isFullscreen = false,
                 onToggleStreetTiles = { useStreetTiles = !useStreetTiles },
                 onSelectPoint = { selectedKey -> key = selectedKey },
                 onAnchorCurrent = {
@@ -347,7 +365,14 @@ internal fun SoundMapScreen(
                             mapHint = "暂未获取到当前位置，请确认已开启定位权限与系统定位"
                         }
                     }
-                }
+                },
+                onToggleFullscreen = {
+                    show = false
+                    onOpenFullScreenMap(key, days, useStreetTiles)
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(220.dp)
             )
 
             mapHint?.let { hint ->
@@ -358,13 +383,17 @@ internal fun SoundMapScreen(
                 )
             }
 
-            // Place selector chips
+            // Geo-tagged places first; legacy cell/Wi-Fi places remain filterable below without fake map pins.
+            val chipKeys = remember(geoPoints, keys) {
+                (geoPoints.map { it.key } + keys).distinct()
+            }
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                keys.forEach { place ->
-                    val count = points.firstOrNull { it.key == place }?.count
+                chipKeys.forEach { place ->
+                    val pt = points.firstOrNull { it.key == place }
+                    val count = pt?.count
                     val baseLabel = labelByKey[place] ?: place
                     FilterChip(
                         selected = place == key,
@@ -473,48 +502,300 @@ internal fun SoundMapScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun FullScreenSoundMapSubpage(
+    initialKey: String?,
+    initialDays: Int,
+    initialStreetTiles: Boolean,
+    keys: List<String>,
+    filters: SearchFilters,
+    vm: TimelineViewModel,
+    onBack: () -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var key by remember(initialKey) { mutableStateOf(initialKey ?: filters.cell ?: keys.firstOrNull()) }
+    var days by remember(initialDays) { mutableIntStateOf(initialDays) }
+    var useStreetTiles by remember(initialStreetTiles) { mutableStateOf(initialStreetTiles) }
+    var points by remember { mutableStateOf<List<SqlcipherSegmentStore.SoundMapPoint>>(emptyList()) }
+    var rows by remember { mutableStateOf<List<SegmentRecord>>(emptyList()) }
+    var loadingRows by remember { mutableStateOf(false) }
+    var expandList by remember { mutableStateOf(false) }
+    var mapHint by remember { mutableStateOf<String?>(null) }
+    var anchorTick by remember { mutableIntStateOf(0) }
+
+    val geoPoints = remember(points) { points.filter { it.lat != null && it.lon != null } }
+    val labelByKey = remember(keys, points) { buildPlaceLabels(keys, points) }
+
+    LaunchedEffect(days, anchorTick) {
+        val loaded = runCatching { vm.soundMapPoints(days) }.getOrDefault(emptyList())
+        points = loaded
+        val loadedGeo = loaded.filter { it.lat != null && it.lon != null }
+        if (key == null || (key !in keys && loaded.none { it.key == key })) {
+            key = loadedGeo.firstOrNull()?.key ?: loaded.firstOrNull()?.key ?: keys.firstOrNull()
+        }
+    }
+
+    LaunchedEffect(key, days) {
+        val selected = key
+        if (selected == null) {
+            rows = emptyList()
+            loadingRows = false
+            return@LaunchedEffect
+        }
+        loadingRows = true
+        rows = runCatching { vm.places(selected, days) }.getOrDefault(emptyList())
+        loadingRows = false
+    }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            TopAppBar(
+                title = { Text("声音地图") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
+                    }
+                },
+                actions = {
+                    StatusBadge(
+                        label = if (geoPoints.isNotEmpty()) "${geoPoints.size} 处足迹" else "无坐标足迹",
+                        tone = if (geoPoints.isNotEmpty()) BadgeTone.Primary else BadgeTone.Neutral
+                    )
+                    Spacer(Modifier.size(12.dp))
+                }
+            )
+        }
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .navigationBarsPadding()
+        ) {
+            // Compact time range strip above the full-bleed map
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = VaultDimens.ScreenHorizontal, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                for ((n, label) in SOUND_MAP_RANGES) {
+                    FilterChip(
+                        selected = days == n,
+                        onClick = { days = n },
+                        label = { Text(label) },
+                        colors = FilterChipDefaults.filterChipColors()
+                    )
+                }
+            }
+
+            // Full-bleed map area filling all remaining screen height
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            ) {
+                BuiltInSoundMapCanvas(
+                    geoPoints = geoPoints,
+                    selectedKey = key,
+                    labelByKey = labelByKey,
+                    useStreetTiles = useStreetTiles,
+                    isFullscreen = true,
+                    onToggleStreetTiles = { useStreetTiles = !useStreetTiles },
+                    onSelectPoint = { selectedKey -> key = selectedKey },
+                    onAnchorCurrent = {
+                        val target = key ?: return@BuiltInSoundMapCanvas
+                        scope.launch {
+                            val anchored = vm.anchorPlaceToCurrentLocation(target)
+                            if (anchored != null) {
+                                mapHint = "已将「${labelByKey[target] ?: "此地点"}」锚定到当前位置"
+                                anchorTick++
+                            } else {
+                                mapHint = "暂未获取到当前位置，请确认已开启定位权限与系统定位"
+                            }
+                        }
+                    },
+                    onToggleFullscreen = onBack,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            // Clean bottom summary & action bar for the active place
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = VaultDimens.ScreenHorizontal, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    mapHint?.let { hint ->
+                        Text(
+                            text = hint,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable(enabled = rows.isNotEmpty()) { expandList = !expandList },
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = key?.let { labelByKey[it] } ?: "未选择足迹",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (rows.isNotEmpty()) {
+                                    Icon(
+                                        imageVector = if (expandList) Icons.Outlined.ExpandMore else Icons.Outlined.ExpandLess,
+                                        contentDescription = if (expandList) "收起录音列表" else "展开录音列表",
+                                        modifier = Modifier.size(18.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Text(
+                                text = when {
+                                    loadingRows -> "正在加载该地点录音…"
+                                    rows.isEmpty() -> "所选时间范围内暂无录音"
+                                    else -> "共 ${rows.size} 条录音 · 点击展开回听"
+                                },
+                                style = MaterialTheme.typography.bodySmall.tabular(),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        val isApplied = key != null && key == filters.cell
+                        if (isApplied) {
+                            OutlinedButton(onClick = {
+                                vm.filters(filters.atPlace(null))
+                                onBack()
+                            }) { Text("取消筛选") }
+                        } else {
+                            Button(
+                                onClick = {
+                                    vm.filters(filters.atPlace(key))
+                                    onBack()
+                                },
+                                enabled = key != null
+                            ) { Text("筛选此地点") }
+                        }
+                    }
+
+                    AnimatedVisibility(
+                        visible = expandList && rows.isNotEmpty(),
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
+                    ) {
+                        val format = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 200.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            items(rows, key = { it.segmentUuid }) { row ->
+                                Surface(
+                                    onClick = { vm.open(row, 0L) },
+                                    shape = MaterialTheme.shapes.medium,
+                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            format.format(Date(row.startEpochMs)),
+                                            style = MaterialTheme.typography.bodySmall.tabular(),
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        StatusBadge(sourceDisplayLabel(row.sourceType), tone = BadgeTone.Secondary)
+                                        Icon(
+                                            Icons.Outlined.PlayCircle,
+                                            contentDescription = "播放",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun BuiltInSoundMapCanvas(
-    points: List<SqlcipherSegmentStore.SoundMapPoint>,
+    geoPoints: List<SqlcipherSegmentStore.SoundMapPoint>,
     selectedKey: String?,
     labelByKey: Map<String, String>,
     useStreetTiles: Boolean,
+    isFullscreen: Boolean,
     onToggleStreetTiles: () -> Unit,
     onSelectPoint: (String) -> Unit,
-    onAnchorCurrent: () -> Unit
+    onAnchorCurrent: () -> Unit,
+    onToggleFullscreen: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current.applicationContext
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    val geoPoints = remember(points) { points.filter { it.lat != null && it.lon != null } }
     val hasGeo = geoPoints.isNotEmpty()
 
     var canvasSize by remember { mutableStateOf(IntSize(1, 1)) }
-    var zoom by remember { mutableFloatStateOf(14f) }
+    var zoom by remember { mutableFloatStateOf(DEFAULT_SOUND_MAP_ZOOM) }
     var centerLat by remember { mutableStateOf(31.2304) }
     var centerLon by remember { mutableStateOf(121.4737) }
-    var panOffset by remember { mutableStateOf(Offset.Zero) }
-    var spatialScale by remember { mutableFloatStateOf(1f) }
 
-    // Center map automatically whenever selected geo point or initial geo set changes.
+    // If no geo points exist yet, try centering the street map on last-known device location off-main.
+    LaunchedEffect(hasGeo) {
+        if (!hasGeo) {
+            val coords = withContext(Dispatchers.IO) {
+                runCatching { PlaceSampler(context).currentLastKnownCoords() }.getOrNull()
+            }
+            if (coords != null) {
+                centerLat = coords.first / 100_000.0
+                centerLon = coords.second / 100_000.0
+            }
+        }
+    }
+
+    // Center map onto the selected geo-tagged footprint while preserving the 74 m (zoom 17) default scale.
     LaunchedEffect(geoPoints, selectedKey) {
         val target = geoPoints.firstOrNull { it.key == selectedKey } ?: geoPoints.firstOrNull()
         if (target?.lat != null && target.lon != null) {
             centerLat = target.lat
             centerLon = target.lon
-            if (geoPoints.size > 1 && selectedKey == null) {
-                val latSpan = (geoPoints.maxOf { it.lat!! } - geoPoints.minOf { it.lat!! }).coerceAtLeast(0.002)
-                val lonSpan = (geoPoints.maxOf { it.lon!! } - geoPoints.minOf { it.lon!! }).coerceAtLeast(0.002)
-                val maxSpan = maxOf(latSpan, lonSpan)
-                zoom = (ln(360.0 / maxSpan) / ln(2.0)).toFloat().coerceIn(5f, 15.5f)
-            }
         }
     }
 
-    // Opt-in local-cached OpenStreetMap tiles (loaded off-main on Dispatchers.IO).
+    // Local-cached OpenStreetMap street tiles (loaded off-main on Dispatchers.IO).
     val loadedTiles = remember { mutableStateMapOf<String, ImageBitmap>() }
     val intZoom = zoom.roundToInt().coerceIn(3, 18)
-    LaunchedEffect(useStreetTiles, hasGeo, centerLat, centerLon, intZoom, canvasSize) {
-        if (!useStreetTiles || !hasGeo || canvasSize.width <= 1) return@LaunchedEffect
+    LaunchedEffect(useStreetTiles, centerLat, centerLon, intZoom, canvasSize) {
+        if (!useStreetTiles || canvasSize.width <= 1) return@LaunchedEffect
         val (cx, cy) = latLonToWorldPx(centerLat, centerLon, intZoom.toFloat())
         val minTx = floor((cx - canvasSize.width / 2.0) / TILE_SIZE_PX).toInt()
         val maxTx = floor((cx + canvasSize.width / 2.0) / TILE_SIZE_PX).toInt()
@@ -558,63 +839,51 @@ private fun BuiltInSoundMapCanvas(
         )
     }
 
-    fun screenPosFor(point: SqlcipherSegmentStore.SoundMapPoint, index: Int, w: Float, h: Float): Offset {
-        if (hasGeo && point.lat != null && point.lon != null) {
-            val (cx, cy) = latLonToWorldPx(centerLat, centerLon, zoom)
-            val (px, py) = latLonToWorldPx(point.lat, point.lon, zoom)
-            return Offset(
-                x = w / 2f + (px - cx).toFloat(),
-                y = h / 2f + (py - cy).toFloat()
-            )
-        }
-        // Deterministic offline spatial placement for places without GPS coordinates yet.
-        val hash = point.key.hashCode()
-        val angle = ((index * 137.508 + (hash and 0xFF)) % 360.0) * PI / 180.0
-        val radius = (0.18f + (index % 4) * 0.14f) * minOf(w, h) * 0.5f * spatialScale
+    fun screenPosFor(point: SqlcipherSegmentStore.SoundMapPoint, w: Float, h: Float): Offset? {
+        val lat = point.lat ?: return null
+        val lon = point.lon ?: return null
+        val (cx, cy) = latLonToWorldPx(centerLat, centerLon, zoom)
+        val (px, py) = latLonToWorldPx(lat, lon, zoom)
         return Offset(
-            x = w / 2f + panOffset.x + (cos(angle) * radius).toFloat(),
-            y = h / 2f + panOffset.y + (kotlin.math.sin(angle) * radius).toFloat()
+            x = w / 2f + (px - cx).toFloat(),
+            y = h / 2f + (py - cy).toFloat()
         )
     }
 
+    val shape = if (isFullscreen) RectangleShape else MaterialTheme.shapes.large
+    val border = if (isFullscreen) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
     Surface(
-        shape = MaterialTheme.shapes.large,
+        shape = shape,
         color = bgColor,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(210.dp)
-            .clip(MaterialTheme.shapes.large)
+        border = border,
+        modifier = modifier.clip(shape)
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .onSizeChanged { canvasSize = it }
-                .pointerInput(hasGeo, points, zoom, centerLat, centerLon, panOffset, spatialScale) {
+                .pointerInput(geoPoints, zoom, centerLat, centerLon) {
                     detectTapGestures { tap ->
+                        if (geoPoints.isEmpty()) return@detectTapGestures
                         val w = size.width.toFloat()
                         val h = size.height.toFloat()
-                        val hit = points.mapIndexed { idx, p ->
-                            p to screenPosFor(p, idx, w, h)
+                        val hit = geoPoints.mapNotNull { p ->
+                            screenPosFor(p, w, h)?.let { pos -> p to pos }
                         }.minByOrNull { (_, pos) -> hypot(pos.x - tap.x, pos.y - tap.y) }
                         if (hit != null && hypot(hit.second.x - tap.x, hit.second.y - tap.y) <= 56f) {
                             onSelectPoint(hit.first.key)
                         }
                     }
                 }
-                .pointerInput(hasGeo) {
+                .pointerInput(Unit) {
                     detectTransformGestures { _, pan, gestureZoom, _ ->
-                        if (hasGeo) {
-                            val newZoom = (zoom + (ln(gestureZoom.toDouble()) / ln(2.0)).toFloat()).coerceIn(3f, 18f)
-                            val (cx, cy) = latLonToWorldPx(centerLat, centerLon, newZoom)
-                            val (nLat, nLon) = worldPxToLatLon(cx - pan.x, cy - pan.y, newZoom)
-                            zoom = newZoom
-                            centerLat = nLat
-                            centerLon = nLon
-                        } else {
-                            spatialScale = (spatialScale * gestureZoom).coerceIn(0.6f, 2.2f)
-                            panOffset += pan
-                        }
+                        val newZoom = (zoom + (ln(gestureZoom.toDouble()) / ln(2.0)).toFloat()).coerceIn(3f, 18f)
+                        val (cx, cy) = latLonToWorldPx(centerLat, centerLon, newZoom)
+                        val (nLat, nLon) = worldPxToLatLon(cx - pan.x, cy - pan.y, newZoom)
+                        zoom = newZoom
+                        centerLat = nLat
+                        centerLon = nLon
                     }
                 }
         ) {
@@ -622,8 +891,21 @@ private fun BuiltInSoundMapCanvas(
                 val w = size.width
                 val h = size.height
 
-                // 1. Optional OSM street tile layer
-                if (useStreetTiles && hasGeo) {
+                // 1. Offline cartographic grid fallback (always visible under tiles while loading)
+                val step = 44.dp.toPx()
+                var gx = (w / 2f) % step
+                while (gx < w) {
+                    drawLine(gridColor, Offset(gx, 0f), Offset(gx, h), strokeWidth = 1f)
+                    gx += step
+                }
+                var gy = (h / 2f) % step
+                while (gy < h) {
+                    drawLine(gridColor, Offset(0f, gy), Offset(w, gy), strokeWidth = 1f)
+                    gy += step
+                }
+
+                // 2. OpenStreetMap street tile layer (ON by default)
+                if (useStreetTiles) {
                     val (cx, cy) = latLonToWorldPx(centerLat, centerLon, intZoom.toFloat())
                     val minTx = floor((cx - w / 2.0) / TILE_SIZE_PX).toInt()
                     val maxTx = floor((cx + w / 2.0) / TILE_SIZE_PX).toInt()
@@ -648,35 +930,11 @@ private fun BuiltInSoundMapCanvas(
                             )
                         }
                     }
-                } else {
-                    // Offline cartographic graticule
-                    val step = 44.dp.toPx()
-                    var x = (w / 2f) % step
-                    while (x < w) {
-                        drawLine(gridColor, Offset(x, 0f), Offset(x, h), strokeWidth = 1f)
-                        x += step
-                    }
-                    var y = (h / 2f) % step
-                    while (y < h) {
-                        drawLine(gridColor, Offset(0f, y), Offset(w, y), strokeWidth = 1f)
-                        y += step
-                    }
-                    if (!hasGeo) {
-                        val center = Offset(w / 2f + panOffset.x, h / 2f + panOffset.y)
-                        val maxR = minOf(w, h) * 0.45f * spatialScale
-                        for (ring in 1..3) {
-                            drawCircle(
-                                color = gridColor,
-                                radius = maxR * ring / 3f,
-                                center = center,
-                                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.2f)
-                            )
-                        }
-                    }
                 }
 
-                // 2. Chronological dashed path connecting active points
-                val screenPoints = points.mapIndexed { idx, p -> p to screenPosFor(p, idx, w, h) }
+                // 3. Real geo-tagged footprint markers & chronological dashed trajectory ONLY
+                // (Legacy encrypted cell/Wi-Fi hashes without real coordinates are intentionally omitted.)
+                val screenPoints = geoPoints.mapNotNull { p -> screenPosFor(p, w, h)?.let { pos -> p to pos } }
                 if (screenPoints.size >= 2) {
                     val ordered = screenPoints.sortedBy { it.first.latestEpochMs }
                     for (i in 0 until ordered.lastIndex) {
@@ -690,7 +948,6 @@ private fun BuiltInSoundMapCanvas(
                     }
                 }
 
-                // 3. Footprint markers
                 for ((p, pos) in screenPoints) {
                     val selected = p.key == selectedKey
                     val baseR = (8.dp.toPx() + (p.count.coerceAtMost(12) * 0.6f).dp.toPx())
@@ -705,22 +962,23 @@ private fun BuiltInSoundMapCanvas(
                 }
             }
 
-            // Top-left active place label + coordinate/mode hint
+            // Top-left active geo footprint badge (or clear empty hint when only legacy non-geo hashes exist)
+            val selectedGeo = geoPoints.firstOrNull { it.key == selectedKey }
             val selectedLabel = selectedKey?.let { labelByKey[it] } ?: "未选择地点"
-            val selectedPoint = points.firstOrNull { it.key == selectedKey }
             Surface(
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .padding(10.dp)
             ) {
                 Text(
-                    text = if (selectedPoint?.lat != null && selectedPoint.lon != null) {
-                        "$selectedLabel · ${"%.3f".format(selectedPoint.lat)}, ${"%.3f".format(selectedPoint.lon)}"
-                    } else {
-                        "$selectedLabel · 离线空间视图"
+                    text = when {
+                        selectedGeo?.lat != null && selectedGeo.lon != null ->
+                            "$selectedLabel · ${"%.4f".format(selectedGeo.lat)}, ${"%.4f".format(selectedGeo.lon)}"
+                        hasGeo -> "点选地图足迹查看坐标"
+                        else -> "暂无带坐标的录音足迹"
                     },
                     style = MaterialTheme.typography.labelSmall.tabular(),
                     color = MaterialTheme.colorScheme.onSurface,
@@ -730,100 +988,77 @@ private fun BuiltInSoundMapCanvas(
                 )
             }
 
-            // Top-right opt-in street tile switch (only when geo coords exist)
-            if (hasGeo) {
-                Surface(
-                    onClick = onToggleStreetTiles,
-                    shape = CircleShape,
-                    color = if (useStreetTiles) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.94f)
-                    else MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(10.dp)
-                ) {
-                    Text(
-                        text = if (useStreetTiles) "街道底图 · 开" else "街道底图",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (useStreetTiles) MaterialTheme.colorScheme.onPrimaryContainer
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                    )
-                }
+            // Top-right street tile toggle (ON by default)
+            Surface(
+                onClick = onToggleStreetTiles,
+                shape = CircleShape,
+                color = if (useStreetTiles) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.94f)
+                else MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(10.dp)
+            ) {
+                Text(
+                    text = if (useStreetTiles) "街道底图 · 开" else "街道底图 · 关",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (useStreetTiles) MaterialTheme.colorScheme.onPrimaryContainer
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                )
             }
 
-            // Bottom-left scale bar (geo mode) or anchor hint (non-geo mode)
-            if (hasGeo) {
-                val scaleMeters = metersPerPixel(centerLat, zoom) * 72.0
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.84f),
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(10.dp)
-                ) {
-                    Text(
-                        text = "比例尺 ${formatScaleLabel(scaleMeters)}",
-                        style = MaterialTheme.typography.labelSmall.tabular(),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                    )
-                }
-            } else {
-                Surface(
-                    onClick = onAnchorCurrent,
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f),
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            Icons.Outlined.MyLocation,
-                            contentDescription = null,
-                            modifier = Modifier.size(14.dp),
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                        Text(
-                            text = "关联当前位置坐标",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                    }
-                }
+            // Bottom-left scale bar (default ~74 m at zoom 17)
+            val scaleMeters = soundMapMetersPerPixel(centerLat, zoom) * 72.0
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(10.dp)
+            ) {
+                Text(
+                    text = "比例尺 ${formatSoundMapScale(scaleMeters)}",
+                    style = MaterialTheme.typography.labelSmall.tabular(),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                )
             }
 
-            // Bottom-right map controls (Zoom + / - & Anchor/Locate)
+            // Bottom-right map controls: Anchor/Locate, Zoom - / +, and Fullscreen toggle at bottom-rightmost
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(10.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                if (hasGeo) {
-                    MapControlButton(icon = Icons.Outlined.MyLocation, desc = "定位当前坐标", onClick = onAnchorCurrent)
+                if (selectedKey != null) {
+                    MapControlButton(
+                        icon = Icons.Outlined.MyLocation,
+                        desc = "关联当前位置坐标",
+                        onClick = onAnchorCurrent
+                    )
                 }
                 MapControlButton(
                     icon = Icons.Outlined.Remove,
                     desc = "缩小地图",
-                    onClick = {
-                        if (hasGeo) zoom = (zoom - 1f).coerceAtLeast(3f)
-                        else spatialScale = (spatialScale * 0.82f).coerceAtLeast(0.6f)
-                    }
+                    onClick = { zoom = (zoom - 1f).coerceAtLeast(3f) }
                 )
                 MapControlButton(
                     icon = Icons.Outlined.Add,
                     desc = "放大地图",
-                    onClick = {
-                        if (hasGeo) zoom = (zoom + 1f).coerceAtMost(18f)
-                        else spatialScale = (spatialScale * 1.22f).coerceAtMost(2.2f)
-                    }
+                    onClick = { zoom = (zoom + 1f).coerceAtMost(18f) }
                 )
+                if (onToggleFullscreen != null) {
+                    MapControlButton(
+                        icon = if (isFullscreen) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,
+                        desc = if (isFullscreen) "退出全屏地图" else "全屏查看地图",
+                        highlighted = !isFullscreen,
+                        onClick = onToggleFullscreen
+                    )
+                }
             }
         }
     }
@@ -833,17 +1068,25 @@ private fun BuiltInSoundMapCanvas(
 private fun MapControlButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     desc: String,
+    highlighted: Boolean = false,
     onClick: () -> Unit
 ) {
     Surface(
         onClick = onClick,
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
+        color = if (highlighted) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.95f)
+        else MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-        modifier = Modifier.size(32.dp)
+        modifier = Modifier.size(34.dp)
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription = desc, modifier = Modifier.size(16.dp))
+            Icon(
+                imageVector = icon,
+                contentDescription = desc,
+                tint = if (highlighted) MaterialTheme.colorScheme.onPrimaryContainer
+                else MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(18.dp)
+            )
         }
     }
 }

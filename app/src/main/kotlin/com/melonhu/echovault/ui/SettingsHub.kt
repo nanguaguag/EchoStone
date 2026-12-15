@@ -151,6 +151,7 @@ internal fun SettingsSubpage(
     timelineVm: TimelineViewModel,
     onRequestShred: () -> Unit,
     onOpenSceneRules: () -> Unit,
+    onOpenVoiceprintManager: () -> Unit,
     onOpenDeveloperDiagnostics: () -> Unit
 ) {
     val context = LocalContext.current.applicationContext
@@ -224,7 +225,7 @@ internal fun SettingsSubpage(
                         onOpenSos = actions.onOpenSos,
                         sosEnabled = diagnosticsState.sosEnabled,
                         onDisguiseModeChanged = actions.onDisguiseModeChanged,
-                        onVoiceprintDeleted = { timelineVm.refresh() }
+                        onOpenVoiceprintManager = onOpenVoiceprintManager
                     )
                 }
             }
