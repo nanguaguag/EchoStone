@@ -420,7 +420,7 @@ fusion over SQLCipher + sqlite-vec. libonnxruntime.so is loaded once with RTLD_N
 
 ### V3-09 local LLM, coaching & classroom
 
-Unattended daily digests run in `:ai` under `charging + screen-off + unlocked + thermal < SEVERE + >= 7.5 GB RAM + !lowMemory` (no Wi-Fi required per ADR-024; see also ADR-025 for foreground auto-pipeline and manual `dataSync` runs) with a session-cached `llama.cpp` model and repetition penalty, persisting `digest_action_items` (with `.ics`/`.md` export) and deterministic `CommunicationCoach` metrics. Foreground Classroom mode yields `:guardian` via `IGuardianControl.acquireClassroomMic`/`releaseClassroomMic`, captures live SenseVoice captions, persists `classroom_notes`, and generates post-class outlines/quizzes via explicit user-triggered `generateForeground()`.
+Unattended daily digests run in `:ai` under `charging + screen-off + unlocked + thermal < SEVERE + >= 7.5 GB RAM + !lowMemory` (no Wi-Fi required per ADR-024; see also ADR-025 for foreground auto-pipeline and manual `dataSync` runs) with a session-cached `llama.cpp` model and repetition penalty, persisting `digest_action_items` (with `.ics`/`.md` export) and deterministic `CommunicationCoach` metrics. Foreground Classroom mode yields `:guardian` via `IGuardianControl.acquireClassroomMic`/`releaseClassroomMic`, pre-warms SenseVoice via `prepareCaptions()`, splits continuous speech at energy valleys with tail padding (`SpeechChunker`), persists `classroom_notes` (including plain-text-only notes), and generates multi-chunk full-lecture outlines/quizzes via explicit user-triggered `generateForegroundStreaming()` (`IAiStreamCallback`).
 
 ### V3-10 application surface
 

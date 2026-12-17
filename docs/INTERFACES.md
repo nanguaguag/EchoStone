@@ -333,7 +333,9 @@ valid for five minutes. No plaintext playback or share files are created.
 
 ### V2-09 search and playback
 
-The timeline shows the first 100 ranked matches or latest CE segments, with SQL-bound
+The home timeline pages chronologically in batches of 50 visible hits via `timelinePage()`
+(advancing raw SQL offsets across `minTokens`-filtered batches for infinite scroll), while
+`timeline()` retains its 100-match cap for bounded callers, with SQL-bound
 source, emotion and app/Bluetooth filters. Starts use millisecond offsets. Player seek
 scans authenticated pages, skips complete 20 ms packets before an 80 ms warm-up, then
 discards samples at 16 per ms. The mono float AudioTrack streams without plaintext files.
@@ -535,10 +537,14 @@ Schema v10 adds digest_action_items (persistent todos with cascade delete),
 communication_coach_metrics (filler count, speech rate CPM, interruptions, coaching note), and
 classroom_notes (persisted transcript, outline, quiz). IAiInference.generate (unattended: charging
 + screen-off + unlocked + >=7.5 GB RAM + !lowMemory), IAiInference.generateManual (explicit
-user-started background digest: unlocked + thermal < SEVERE + >=7.5 GB RAM + !lowMemory), and
+user-started background digest: unlocked + thermal < SEVERE + >=7.5 GB RAM + !lowMemory),
 generateForeground (explicit user classroom outline/quiz: interactive + non-severe thermal +
->=7.5 GB RAM) share a session-cached llama.cpp model with repetition penalty, freed by
-finishGenerate()/onDestroy().
+>=7.5 GB RAM), and generateForegroundStreaming (plus IAiStreamCallback token streaming) share a
+session-cached llama.cpp model with repetition penalty, freed by finishGenerate()/onDestroy().
+IAiInference.prepareCaptions() pre-warms the session-cached SenseVoice recognizer for classroom
+live captions (`caption()` accepts 1600..160000 PCM samples and tail-pads short endings).
+ModelManager.verified() caches head+tail 64 KiB sample fingerprints in `.verified.cache` for fast
+runtime verification while keeping full SHA-256 verification on import and explicit Models checks.
 Classroom mode yields `:guardian` mic via `IGuardianControl.acquireClassroomMic(owner)` / `releaseClassroomMic(owner)`.
 `IAiInference.transcribe` additionally accepts `manual = true` in its options `Bundle` for explicit
 background runs managed by `ManualAiBatchService`. `MagiskModuleExporter.exportToDownloads(context)`

@@ -4,6 +4,60 @@
 
 ## Current Status
 
+### UI Copy Conciseness, Home Infinite Scroll & User README · 2026-12-18
+
+1. **App-Wide UI Copy Simplification (`ui/` & `sos/`)**:
+   - Condensed verbose explanatory subtitles, parenthetical instructions, help dialogs, and status banners across `Classroom.kt`, `Briefing.kt`, `BriefingSync.kt`, `MemoryScreen.kt`, `DebugConsoleScreen.kt`, `SettingsHub.kt`, `VaultSettings.kt`, `SceneSettings.kt`, `VoiceprintManagerScreen.kt`, `ReadinessChecklist.kt`, `OnboardingFlow.kt`, `SoundMapScreen.kt`, `EvidenceActions.kt`, `HealthAnalyticsCharts.kt`, `DeveloperDiagnosticsSheet.kt`, and `SosActivity.kt` while keeping all safety/action semantics and `UiDesignSystemTest` / `V4UiStateTest` contracts intact.
+2. **Home Timeline Infinite Scroll (`SqlcipherSegmentStore.kt`, `TimelineViewModel.kt`, `MemoryScreen.kt`, `UiDesignSystemTest.kt`)**:
+   - Extracted `buildTimelineSql()` and added `SqlcipherSegmentStore.timelinePage(..., rawOffset, pageSize = 50)` advancing raw cursor offsets across `minTokens`-filtered batches and returning `TimelinePage(items, nextRawOffset, hasMore)`.
+   - Added `hasMore`, `loadingMore`, `HOME_PAGE_SIZE = 50`, and deduplicating `loadMore()` to `TimelineViewModel` while preserving loaded scroll depth across live refreshes.
+   - Wired `rememberLazyListState()` + near-bottom `snapshotFlow` auto-loading and loading/end-of-list footer in `MemoryScreen.kt`.
+3. **User-Facing `README.md`**:
+   - Added root [README.md](../README.md) introducing EchoStone features, installation/usage steps, privacy/encryption guarantees, and power/thermal safeguards for end users.
+4. **Verification (`bash scripts/verify_v4_device.sh`, `task-603`, + on-device `23078RKD5C` / `192.168.31.180:5554`)**:
+   ```text
+   1/1 Test #1: echovault_dsp_host_tests ......... Passed 0.09 sec (ECHOVAULT_HAS_OPUS=1)
+   :xposed-module:testDebugUnitTest + :app:testDebugUnitTest PASS
+   PASS Xposed runtime
+   PASS arm64-v8a 21505728 bytes / 21517280 bytes (-PechoInstallId=com.melonhu.echovault), 8 libraries, signature, identity, ZIP and Xposed
+   PASS x86_64 23394816 bytes, 8 libraries, signature, identity, ZIP and Xposed
+   PASS module 34228824 bytes (+8 pre-extracted libs in system/priv-app/EchoVault/lib/arm64/)
+   --inspect 192.168.31.180:5554:
+   PASS installed APK matches audited module
+   On-device verification (23078RKD5C):
+   - Home infinite scroll traversed past 100 items cleanly (`12 月 18 日 00:08` -> `12 月 16 日 12:49`) with 0 AndroidRuntime errors
+   - Classroom UI shows concise copy (`实时字幕与全堂课提炼`, `已加密保存 2 份`)
+   ```
+
+### Post-Audit Fixes & Classroom M3 Redesign · 2026-12-17
+
+1. **Verified Audit Batch 1–6 Completion & Root-Caused ASR Skip / Slowdown (`ManualAiBatchService.kt`, `AiInferenceService.kt`, `SenseVoiceAsrEngine.kt`, `ModelManager.kt`, `SpeakerDiarization.kt`, `AudioHealthTagger.kt`, `NightlyAiBatchWorker.kt`, `TimelineViewModel.kt`)**:
+   - Confirmed prior commits `c046e85` (Batch 1) through `22d5e2f` (Batch 6) and `pruneMissingLocalSegments()` lock safety.
+   - **ASR Early Skip, `coerceIn` Crash & False Completion**: Fixed `ManualAiBatchService.kt` where 3 consecutive failures broke out of `ASR` straight into `HEALTH` without marking `asrInterrupted`, falsely reporting `"离线处理已完成"` and causing re-entry auto-retry. Also fixed the real-device root cause behind the 206 stuck segments in `AiInferenceService.recognize()`: CTC timestamps (`first`/`lastTokenEnd`) could exceed `chunkEnd` (especially with tail padding), causing `.coerceIn(min, max)` to throw `IllegalArgumentException` (`"transcribe failed: IllegalArgumentException"`); clamped `chunkStartMs`/`chunkEnd`/`first`/`begin`/`end` monotonically, logged `className:lineNumber` on failures, removed `stopSelf()` from `AiInferenceService.transcribe()` `finally`, and restricted `onTrimMemory()` inference abort to `TRIM_MEMORY_RUNNING_CRITICAL`, `>= TRIM_MEMORY_COMPLETE`, or `isSystemLowMemory()`.
+   - **Throughput & Model Startup Optimization**: Added persistent fast fingerprint caching (`.verified.cache`: inode + size + mtime + head/tail 64 KiB SHA-256 + expected SHA-256) in `ModelManager.verified(asset, forceFull = false)` (full SHA-256 preserved on import/delete and manual Models checks via `forceFull = true`); cached `OfflineRecognizer` (`live` with ITN), `SpeakerEmbeddingExtractor`, `AudioTagging`, and `KeywordSpotter` per `:ai` session instead of recreating per segment; bumped ONNX thread heuristic via `ModelManager.optimalOnnxThreads()` (`<= 4` threads); added `SenseVoiceAsrEngine.withBatchSession` to hold one bound `IAiInference` session across `ManualAiBatchService` / `NightlyAiBatchWorker` runs; added real-time `frames/s` (`50 * audioMs / wallMs`) and `RTF` telemetry to `ASR` and `HEALTH` stage notes.
+2. **Classroom Live Notes Fixes, Streaming Qwen 3B & M3 Expressive UI Redesign (`IAiStreamCallback.aidl`, `IAiInference.aidl`, `llm.cpp`, `proguard-rules.pro`, `LocalLlmEngine.kt`, `DailyDigestWorker.kt`, `DigestStore.kt`, `Briefing.kt`, `Classroom.kt`, unit tests)**:
+   - **Dark Theme Fix**: Replaced bare `Column(Modifier.background(...))` with Material 3 `Surface(color = background, contentColor = onBackground)` on `BriefingRoute.CLASSROOM`, `DigestDetailSubpage`, and `HealthAndCoachingSubpage` in `Briefing.kt`.
+   - **Continuous Captions & Full-Lecture Memory**: Added `prepareCaptions()`, valley-aware silence splitting (`2.5s–6.0s`, `180ms` quiet run + `SpeechChunker.findSplit`) with tail zero-padding (`SpeechChunker.padTail` in `AiInferenceService.caption()`), capacity-16 `Channel` + drop banner + live RMS meter in `Classroom.kt`, and multi-chunk lecture summarization (`DigestFormat.splitClassroomTranscript` + `classroomChunkSummaryPrompt`, up to 4 chunks across the full lecture instead of 1,500-char prefix truncation).
+   - **Streaming Qwen 3B Output**: Added `IAiStreamCallback.aidl`, `IAiInference.generateForegroundStreaming()`, UTF-8-safe incremental token callback in `jni/llm.cpp` (`generateBytesStreaming`), `LocalLlmEngine.StreamListener` + `proguard-rules.pro` keep rule, and `streamLlmForeground()` in `Classroom.kt`.
+   - **Note Deletion, Plain-Text Visibility & UI Redesign**: Transactional `DigestStore.deleteClassroomNote()`, `withResilientStore` delete + confirmation + `deletingIds` busy guard in `ClassroomScreen`, segmented viewer (`提纲` / `自测` / `字幕原文`) with one-tap copy, Markdown `.md` SAF export, supplemental 3B generation, and full Material 3 Expressive redesign (`ClassroomScreen` + backwards-compatible `Classroom()`).
+3. **Verification (`bash scripts/verify_v4_device.sh`, `task-460`, + real device `23078RKD5C` / `192.168.31.180:5554` Android 13 SDK 33 `arm64-v8a`)**:
+   ```text
+   1/1 Test #1: echovault_dsp_host_tests ......... Passed 0.09 sec (ECHOVAULT_HAS_OPUS=1)
+   :xposed-module:testDebugUnitTest + :app:testDebugUnitTest PASS
+   PASS Xposed runtime
+   PASS arm64-v8a 21500528 bytes / 21505648 bytes (-PechoInstallId=com.melonhu.echovault), 8 libraries, signature, identity, ZIP and Xposed
+   PASS x86_64 23389620 bytes, 8 libraries, signature, identity, ZIP and Xposed
+   PASS module 34217033 bytes (+8 pre-extracted libs in system/priv-app/EchoVault/lib/arm64/)
+   --inspect 192.168.31.180:5554:
+   PASS installed APK matches audited module
+   Observed system package / Observed guardian process / Observed Doze exemption
+   Observed RUN_IN_BACKGROUND allow / Observed RUN_ANY_IN_BACKGROUND allow
+   On-device runtime (23078RKD5C, Night mode: yes):
+   - ASR recovered past all stuck segments: 2010/2216 -> 2187/2216 (still running, 0 IllegalArgumentException)
+   - Measured live ASR throughput on device UI: 173-231 帧/秒 (3.5x-4.6x)
+   - Classroom Dark Mode UI: 2633-char transcript tab verified, live caption start/stop + save plain note + delete confirmation + return to 1 saved note verified
+   ```
+
 ### Batch 6: Native C++20 DSP / JNI Hardening, Edge Leaks & Dead-Code Cleanup · 2026-12-17
 
 1. **C++20 DSP & JNI Hardening (`audio_pipeline.hpp`, `audio_pipeline.cpp`, `energy_gate.hpp`, `segment_file.hpp`, `segment_file.cpp`, `jni_bridge.cpp`, `llm.cpp`, `vec_distance.c`, `NativeAudioEngine.kt`, `NativeCaptureSink.kt`, `LocalLlmEngine.kt`, `OpusStream.kt`, `SenseVoiceAsrEngine.kt`, `AiInferenceService.kt`)**:

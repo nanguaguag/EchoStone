@@ -51,6 +51,13 @@ while preserving 100% real backend wiring and full capability visibility.
   elevation tokens (`surfaceContainerLowest` -> `surfaceContainerLow` -> `surfaceContainer` ->
   `surfaceContainerHigh` -> `surfaceContainerHighest`), using `primaryContainer` / `errorContainer`
   sparingly for Hero states and destructive confirmations.
+- **Root `Surface` Content Color**: Wrap full-screen pushed subpages and standalone routes in Material 3
+  `Surface(color = MaterialTheme.colorScheme.background, contentColor = MaterialTheme.colorScheme.onBackground)`
+  instead of bare `Column(Modifier.background(...))`, so `LocalContentColor` never falls back to
+  default black in Dark Mode.
+- **Concise UI Copy**: Keep labels, subtitles, help text, and status banners terse and direct; avoid
+  parenthetical mini-tutorials or multi-clause filler while keeping critical destructive/safety
+  warnings intact.
 - **Typography & Tabular Numerals**: Complete `VaultTypography` across display/headline/title/
   body/label roles. Apply `fontFeatureSettings = "tnum"` on all timestamps, audio durations,
   segment counters, byte transfers, and acoustic dose bars so digits never jitter during playback
@@ -70,7 +77,7 @@ while preserving 100% real backend wiring and full capability visibility.
 ## 3. Hard Technical & Test Guardrails
 
 1. **Strict APK Size Ceiling (`< 30,000,000` bytes)**:
-   - `app-x86_64-debug.apk` must stay under the `30,000,000`-byte cap (`19,957,902` bytes currently).
+   - `app-arm64-v8a-debug.apk` and `app-x86_64-debug.apk` must stay under the `30,000,000`-byte cap.
    - **DO NOT** add heavy UI libraries (Lottie, Coil, large font files, PNG/WebP hero illustrations,
      third-party chart kits) or broaden `resourceConfigurations` beyond `listOf("zh", "en")`.
    - Use Compose `Canvas`, `androidx.compose.material3`, and `material-icons-extended` (trimmed by
@@ -117,9 +124,9 @@ Execute screens **one atomic work package at a time** (per `docs/UI_REDESIGN_PLA
    Confirm `0` unit test failures, `0` lint errors, and both `arm64-v8a` & `x86_64` APKs pass
    `< 30,000,000` bytes.
 5. **Real-Device Visual Critique (Light + Dark Mode)**:
-   Install `app-arm64-v8a-debug.apk` on the connected ADB device (`adb -s <SERIAL> install -r`),
-   navigate to the refactored screen, capture screenshots in both Light and Dark themes (`adb
-   exec-out screencap -p > ...png`, storing temporary screenshots under
-   `<appDataDir>/brain/<conversation-id>/scratch/`, never inside the git repo), inspect both
-   screenshots via `read_file`, list at least 3 concrete visual refinements (alignment, spacing,
-   contrast, clipping, hierarchy), polish, and re-verify before moving to the next ticket.
+   Pass `-PechoInstallId=com.melonhu.echovault` when installing onto a `com.melonhu.echovault`
+   device (`./gradlew -PechoInstallId=com.melonhu.echovault :app:assembleDebug` or via
+   `verify_v4_device.sh`), then run `bash scripts/verify_v4_device.sh --inspect <SERIAL>`. Note that
+   `MainActivity` enforces `FLAG_SECURE`, so `adb exec-out screencap` returns empty on secure
+   windows unless inspected via `uiautomator dump` or on-device view hierarchy checks alongside Light
+   and Dark theme verification.
