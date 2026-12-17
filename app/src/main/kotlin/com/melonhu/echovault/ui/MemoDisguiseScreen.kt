@@ -154,6 +154,18 @@ internal object MemoStore {
             }
         }
     }
+
+    fun wipe(context: Context): Boolean {
+        var ok = true
+        val filesDir = context.filesDir ?: return true
+        for (name in listOf(FILE_NAME, "$FILE_NAME.tmp", "$FILE_NAME.bak")) {
+            val file = File(filesDir, name)
+            if (file.isFile && runCatching { com.melonhu.echovault.storage.RecentAudioShredder.wipe(file) }.isFailure) {
+                ok = false
+            }
+        }
+        return ok
+    }
 }
 
 private val memoTimeFmt = DateTimeFormatter.ofPattern("MM 月 dd 日 HH:mm").withZone(ZoneId.systemDefault())

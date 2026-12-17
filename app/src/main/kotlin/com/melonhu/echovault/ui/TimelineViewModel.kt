@@ -97,16 +97,23 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
     private var detail: Job? = null
     private var foregroundWatcherJob: Job? = null
     private val audioLock = kotlinx.coroutines.sync.Mutex()
-    private val store by lazy { SqlcipherSegmentStore(app, storage) }
+    private val storeLazy = lazy { SqlcipherSegmentStore(app, storage) }
+    private val store: SqlcipherSegmentStore get() = storeLazy.value
+    @Volatile private var duressClosed = false
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
-            state.map { it.filters }.distinctUntilChanged().debouncedSearch().collectLatest { load(it) }
+            state.map { it.filters }.distinctUntilChanged().debouncedSearch().collectLatest {
+                if (!duressClosed && !com.melonhu.echovault.crypto.DuressWipeManager.isDuressTripped()) {
+                    load(it)
+                }
+            }
         }
         viewModelScope.launch(Dispatchers.IO) {
             var lastAsrDone = -1
             var lastLatestId = -1L
             ManualAiCoordinator.state.collect { pipeline ->
+                if (duressClosed || com.melonhu.echovault.crypto.DuressWipeManager.isDuressTripped()) return@collect
                 mutable.update { it.copy(aiPipeline = pipeline) }
                 val asrDone = pipeline.stages.firstOrNull { it.stage == AiTaskStage.ASR }?.done ?: -1
                 val latestId = pipeline.latestSegmentId
@@ -140,6 +147,7 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
     }
 
     private suspend fun load(filter: SearchFilters) {
+        if (duressClosed || com.melonhu.echovault.crypto.DuressWipeManager.isDuressTripped()) return
         try {
             val start = VerificationMetrics.now()
             val term = filter.term.trim()
@@ -185,6 +193,7 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
     }
 
     fun refresh() {
+        if (duressClosed || com.melonhu.echovault.crypto.DuressWipeManager.isDuressTripped()) return
         viewModelScope.launch(Dispatchers.IO) {
             mutable.update { it.copy(refreshing = true) }
             try {
@@ -279,6 +288,7 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
     }
 
     fun maybeStartForegroundAsr() {
+        if (duressClosed || com.melonhu.echovault.crypto.DuressWipeManager.isDuressTripped()) return
         if (foregroundWatcherJob?.isActive == true) {
             ManualAiCoordinator.startAutoForeground(app)
             return
@@ -518,9 +528,16 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
         waves.clear()
         pause()
         viewModelScope.launch(Dispatchers.IO) {
-            val success = RecentAudioShredder.run(app)
+            val result = RecentAudioShredder.runDetailed(app)
             withContext(Dispatchers.Main) { back() }
-            if (!success) mutable.update { it.copy(status = "删除未完成，请检查 Guardian 连接") }
+            if (!result.success) {
+                val msg = when {
+                    !result.localPurgeOk && !result.guardianResetOk -> "删除未完成，请检查录音守护连接与存储状态"
+                    !result.guardianResetOk -> "已清理本地录音与索引，但未能重置守护活动缓冲，请检查守护连接"
+                    else -> "部分本地文件或索引删除失败，请重试"
+                }
+                mutable.update { it.copy(status = msg) }
+            }
         }
     }
 
@@ -681,6 +698,7 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
     }
 
     fun closeStoreForDuress() {
+        duressClosed = true
         synchronized(downloadLock) {
             downloadJobs.values.forEach { it.cancel() }
             downloadJobs.clear()
@@ -690,9 +708,12 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
         detail?.cancel()
         foregroundWatcherJob?.cancel()
         foregroundWatcherJob = null
+        viewModelScope.coroutineContext.cancelChildren()
         ManualAiCoordinator.pauseAutoForeground(userInitiated = false)
         ManualAiCoordinator.resetAutoSessionPause()
-        runCatching { store.close() }
+        if (storeLazy.isInitialized()) {
+            runCatching { store.close() }
+        }
         synchronized(waves) {
             mutable.value = TimelineState()
             waves.clear()
@@ -703,6 +724,8 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
         playback?.cancel()
         foregroundWatcherJob?.cancel()
         ManualAiCoordinator.pauseAutoForeground(userInitiated = false)
-        CoroutineScope(Dispatchers.IO).launch { runCatching { store.close() } }
+        if (storeLazy.isInitialized()) {
+            CoroutineScope(Dispatchers.IO).launch { runCatching { store.close() } }
+        }
     }
 }

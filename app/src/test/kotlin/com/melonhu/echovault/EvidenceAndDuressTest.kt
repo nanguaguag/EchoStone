@@ -2,20 +2,30 @@ package com.melonhu.echovault
 
 import com.melonhu.echovault.crypto.DuressWipeManager
 import com.melonhu.echovault.crypto.EvidenceToken
+import com.melonhu.echovault.crypto.HotVaultKeyManager
 import com.melonhu.echovault.crypto.PinCheckResult
+import com.melonhu.echovault.storage.StorageTier
 import com.melonhu.echovault.storage.StorageTierManager
 import kotlinx.coroutines.test.runTest
 import org.bouncycastle.tsp.TimeStampRequest
+import org.junit.After
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.io.IOException
+import java.nio.file.Files
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 
 class EvidenceAndDuressTest {
     @get:Rule val temp = TemporaryFolder()
+
+    @After
+    fun resetDuressTripwire() {
+        DuressWipeManager.resetTripwireForTest()
+    }
 
     @Test
     fun opensslTimestampRequiresMatchingNonceImprintAndSignature() {
@@ -99,24 +109,40 @@ class EvidenceAndDuressTest {
         val stagingDir = storage.stagingRoot().apply { mkdirs() }
         val sensitive = listOf(
             File(vaultDir, "keys.v1"),
+            File(vaultDir, "keys.v1.part"),
             File(vaultDir, "cold.pub"),
             File(vaultDir, "cold.wrap"),
             File(vaultDir, "cold.config"),
+            File(vaultDir, "cold.config.tmp"),
             File(dbDir, "db.key"),
             File(dbDir, "vault.db"),
             File(dbDir, "vault.db-journal"),
             File(dbDir, "vault.import-journal"),
             File(dbDir, "privacy.pending"),
             File(dbDir, "echovault.db-wal"),
+            File(dbDir, ".seal-pending.part"),
             File(audioDir, "120000_000_amb_0001.opus.enc"),
             File(coldDir, "archive.agebin"),
             File(storage.deConfigDir, "sealing.pub"),
             File(storage.deConfigDir, "call-peer-salt"),
             File(storage.deConfigDir, "scenes"),
+            File(storage.deConfigDir, "scenes.part"),
             File(storage.deConfigDir, "pin.v1"),
             File(stagingDir, "20261213_120000_000_amb_0001.opus.enc")
         )
         sensitive.forEach { it.writeBytes(ByteArray(256) { 0x5A }) }
+
+        // Ensure symlink inside audioDir is unlinked without touching external target.
+        val externalTarget = temp.newFile("external-untouched.txt").apply { writeText("keep-me") }
+        val symlinkPath = File(audioDir, "link-out").toPath()
+        Files.createSymbolicLink(symlinkPath, externalTarget.toPath())
+
+        // Verify all required CE prefs are registered for wipe.
+        assertTrue(
+            DuressWipeManager.CE_PREFS.containsAll(
+                listOf("enroll_windows", "transcription_prefs", "model_verify_cache", "guardian_metrics")
+            )
+        )
 
         var storeClosed = false
         var guardianStopped = false
@@ -142,7 +168,17 @@ class EvidenceAndDuressTest {
         for (file in sensitive) {
             assertFalse("Expected wiped: ${file.name}", file.exists())
         }
+        assertFalse("Symlink entry should be unlinked", Files.exists(symlinkPath, java.nio.file.LinkOption.NOFOLLOW_LINKS))
+        assertEquals("keep-me", externalTarget.readText())
         assertFalse("Empty date directory should be removed", audioDir.exists())
+
+        // Process tripwire must prevent post-duress key regeneration or DB opening.
+        assertTrue(DuressWipeManager.isDuressTripped())
+        assertThrows(IOException::class.java) { storage.prepareKeys(StorageTier.CE_HOT_VAULT) }
+        assertThrows(IOException::class.java) {
+            HotVaultKeyManager({ vaultDir }, File(storage.deConfigDir, "sealing.pub")).keys()
+        }
+        assertFalse(File(vaultDir, "keys.v1").exists())
 
         // Locked (DE_STAGING) duress wipe must report incomplete CE cleanup (false).
         val lockedStorage = StorageTierManager(de, { ce }, { false })
@@ -154,17 +190,87 @@ class EvidenceAndDuressTest {
     @Test
     fun stopLockSuppressorExpiresAndClears() {
         var now = 1_000L
-        val suppressor = com.melonhu.echovault.ui.StopLockSuppressor(ttlMs = 5_000L, clock = { now })
+        val suppressor = com.melonhu.echovault.ui.StopLockSuppressor(ttlMs = 5_000L, returnWindowMs = 60_000L, clock = { now })
         assertFalse(suppressor.consume())
         suppressor.suppress()
         now = 5_999L
         assertTrue(suppressor.consume())
         assertFalse(suppressor.consume())
+        assertFalse(suppressor.evaluateRelockOnResume(deviceLocked = false))
+
         suppressor.suppress()
         now = 12_000L
         assertFalse(suppressor.consume())
         suppressor.suppress()
         suppressor.clear()
         assertFalse(suppressor.consume())
+    }
+
+    @Test
+    fun stopLockSuppressorRelocksOnTimeoutScreenOffOrDeviceLockUnlessValidSaf() {
+        var now = 10_000L
+        val suppressor = com.melonhu.echovault.ui.StopLockSuppressor(ttlMs = 5_000L, returnWindowMs = 60_000L, clock = { now })
+
+        // Non-SAF return within 60s without screen-off stays unlocked (one-shot).
+        suppressor.suppress(isSaf = false)
+        now = 11_000L
+        assertTrue(suppressor.consumeOnStop())
+        now = 70_999L
+        assertFalse(suppressor.evaluateRelockOnResume(deviceLocked = false))
+        assertFalse(suppressor.evaluateRelockOnResume(deviceLocked = false))
+
+        // Non-SAF exceeding 60s forces relock.
+        now = 80_000L
+        suppressor.suppress(isSaf = false)
+        now = 80_500L
+        assertTrue(suppressor.consumeOnStop())
+        now = 141_000L
+        assertTrue(suppressor.evaluateRelockOnResume(deviceLocked = false))
+
+        // Screen off forces relock even within 1s.
+        now = 150_000L
+        suppressor.suppress(isSaf = false)
+        now = 150_500L
+        assertTrue(suppressor.consumeOnStop())
+        suppressor.notifyScreenOff()
+        now = 151_000L
+        assertTrue(suppressor.evaluateRelockOnResume(deviceLocked = false))
+
+        // Keyguard locked forces relock even on SAF callback.
+        now = 160_000L
+        suppressor.suppress(isSaf = true)
+        now = 160_500L
+        assertTrue(suppressor.consumeOnStop())
+        suppressor.markSafCallback()
+        now = 161_000L
+        assertTrue(suppressor.evaluateRelockOnResume(deviceLocked = true))
+
+        // SAF exceeding 60s WITH explicit SAF callback and unlocked screen stays open.
+        now = 200_000L
+        suppressor.suppress(isSaf = true)
+        now = 200_500L
+        assertTrue(suppressor.consumeOnStop())
+        now = 320_000L
+        suppressor.markSafCallback()
+        assertFalse(suppressor.evaluateRelockOnResume(deviceLocked = false))
+
+        // SAF exceeding 60s WITHOUT callback (user left picker via Home) forces relock.
+        now = 400_000L
+        suppressor.suppress(isSaf = true)
+        now = 400_500L
+        assertTrue(suppressor.consumeOnStop())
+        now = 470_000L
+        assertTrue(suppressor.evaluateRelockOnResume(deviceLocked = false))
+
+        // Config-change snapshot/restore preserves external stop timestamp and screen-off state.
+        now = 500_000L
+        suppressor.suppress(isSaf = false)
+        now = 500_500L
+        assertTrue(suppressor.consumeOnStop())
+        val saved = suppressor.snapshotState()
+        val restored = com.melonhu.echovault.ui.StopLockSuppressor(ttlMs = 5_000L, returnWindowMs = 60_000L, clock = { now })
+        restored.restoreState(saved)
+        now = 561_000L
+        assertTrue(restored.evaluateRelockOnResume(deviceLocked = false))
     }
 }

@@ -4,6 +4,46 @@
 
 ## Current Status
 
+### Batch 1: Security Boundaries, AppLock/Disguise Bypass Prevention, Duress Wipe & Recent Shredder · 2026-12-17
+
+1. **External Jump Suppression & AppLock/Disguise Boundary (`AppLockGate.kt`, `MainActivity.kt`, `AppNavigator.kt`, `SosActivity.kt`, `VaultSettings.kt`, `MemoryScreen.kt`, `DeveloperDiagnosticsSheet.kt`, `Briefing.kt`, `BriefingSync.kt`, `EvidenceActions.kt`, `SceneSettings.kt`)**:
+   - Replaced one-shot `StopLockSuppressor` consumption with timestamped external transition tracking (`60s` return window), `ACTION_SCREEN_OFF` receiver, `KeyguardManager.isDeviceLocked` checks, and explicit SAF callback tracking (`suppressNextStopLockForSaf()` / `markSafCallback()`), forcing relock (`open = false`) and Memo disguise recovery (`vaultRevealedFromMemo = false`) when screen locks or external absence expires.
+   - Preserved unlock/route state across `isChangingConfigurations` in `MainActivity` + `AppLockRetentionViewModel` + `rememberSaveable` `AppNavigator.Saver`.
+   - Fixed `MainActivity.onDisguiseModeChanged(true)` to lock `gate` and pause foreground AI, gated `LaunchedEffect(review)` on `gate.open`, hardened `SosActivity` against post-`onStop()` foreground resume bypass, fixed `AppLockGate` PIN-only App Lock toggle when `!canStrongBiometric && pinConfigured`, added re-entrancy guard & `NonCancellable` duress wipe in `submitPin()`, and completed `suppressNextStopLock()` / `clearSuppressedStopLock()` coverage.
+2. **Duress Wipe Zero-Resurrection & Full Cleanup (`DuressWipeManager.kt`, `MainActivity.kt`, `TimelineViewModel.kt`, `EchoVaultApp.kt`, `DirectBootReceiver.kt`, `StorageTierManager.kt`, `HotVaultKeyManager.kt`, `SqlcipherSegmentStore.kt`, `ManualAiBatchService.kt`, `EchoKeepAliveService.kt`, `EchoInCallService.kt`, `VoiceCallRecorder.kt`, `GuardianControlService.kt`, `RuntimeRegistry.kt`, `SoundMapScreen.kt`, `MemoDisguiseScreen.kt`)**:
+   - Eliminated lazy `by viewModels()` `TimelineViewModel` 70ms delayed SQLCipher/Keystore resurrection via `timelineLazy.isInitialized()` + process-wide `DuressWipeManager.tripDuress()` fuse checked in `HotVaultKeyManager`, `SqlcipherSegmentStore`, `StorageTierManager`, `EchoVaultApp`, `DirectBootReceiver`, `EchoKeepAliveService`, `ManualAiCoordinator`, and `TimelineViewModel`.
+   - Upgraded `DuressWipeManager.executeDuressWipe()` to `cancelAllWork()` + `pruneWork()`, synchronously await `ManualAiBatchService` & `:guardian` `EchoKeepAliveService` capture exit, acquire nested `.vault.lock -> .open.lock -> .keys.lock`, safely stop bound `EchoInCallService` on main thread without breaking service reuse, clear `EchoRuntimeCoordinator` & `SlippyTileCache.memory`, wipe `cacheDir`/`deCtx.cacheDir`/`memo_notes.json`/`.part` temps with symlink-safe traversal, delete all CE/DE prefs (including `"enroll_windows"`, `"transcription_prefs"`, `"model_verify_cache"`, `"guardian_metrics"`) via `deleteSharedPreferences()`, and persist `duress_decoy` state across restarts.
+3. **Recent 15-Minute Shredder (`RecentAudioShredder.kt`, `SqlcipherSegmentStore.kt`, `TimelineViewModel.kt`)**:
+   - Sampled `now` after `resetOwner()` with `+2s` IPC window slack, atomically deleted `classroom_notes` / `place_coords` / `enroll_windows` in window, wiped orphaned `.opus`/`.part` files inside `.capture-*` without `.meta` sidecars, and completed local disk + DB cleanup even when Guardian IPC fails/times out while surfacing explicit warnings.
+4. **Verification (`bash scripts/verify_v4_device.sh`, `task-173`)**:
+   ```text
+   1/1 Test #1: echovault_dsp_host_tests ......... Passed 0.33 sec (ECHOVAULT_HAS_OPUS=1)
+   app [124, 0, 0, 0]
+   xposed-module [17, 0, 0, 0]
+   PASS Xposed runtime
+   PASS arm64-v8a 21320880 bytes, 8 libraries, signature, identity, ZIP and Xposed (EchoDebug)
+   PASS x86_64 23210496 bytes, 8 libraries, signature, identity, ZIP and Xposed (EchoDebug)
+   PASS arm64-v8a 21320604 bytes, 8 libraries, signature, identity, ZIP and Xposed (com.melonhu.echovault)
+   PASS module 20992937 bytes
+   PENDING_DEVICE no device accessed during host checks
+   ```
+
+Next focus — Batch 2: Offline AI pipeline state machine, cross-process policy single source of truth, and hardware gates (`ADR-025`).
+
+---
+
+### V4 Full-Chain White-Box Audit & Red-Line Baseline Sync (`ADR-025`) · 2026-12-16
+
+1. **Full-Chain Read-Only White-Box Audit Completed (Baseline `049511b`)**:
+   - Audited all 6 domains (`:guardian`/Capture/Boot/IPC/Magisk, Offline AI/Sync, Storage/Crypto/Playback/SOS, Core UI/AppLock/Disguise/SoundMap/VoiceprintManager, Settings/Insights/Classroom/RAG/Evidence, `:xposed-module` API 102 & C++20 DSP/JNI/Build).
+2. **Owner-Approved Red-Line & Doc Sync (`AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/DECISIONS.md`)**:
+   - Added `ADR-025` and synchronized `AGENTS.md` & `docs/ARCHITECTURE.md` to match the owner-approved V4 baseline: unified sequential `AUTO_FOREGROUND` + `MANUAL_BACKGROUND` (`SPEAKER -> ASR -> HEALTH -> VECTOR -> DIGEST`) under strict thermal/memory/RAM/battery floors, default-on OSM street tiles (`DEFAULT_SOUND_MAP_STREET_TILES = true`, with mandatory cache bounding & duress wipe), `libxposed` API 102 (`ADR-005` superseded), `compileSdk = 37`, and `30 MB` per-ABI APK cap.
+   - Zero source code changes made in this session; prepared a complete Codex remediation & refactoring work order covering all remaining P0–P3 defects.
+
+Next focus — execute the Codex white-box remediation & refactor batches against `main` (`049511b`) and verify with `bash scripts/verify_v4_device.sh`.
+
+---
+
 ### Real-Geo Fullscreen Sound Map, Voiceprint Manager & Session Memory Snapshot · 2026-12-15
 
 1. **Real-Geo Sound Map Only & Scene Privacy Copy Sync (`SoundMapScreen.kt`, `SceneSettings.kt`, `docs/ARCHITECTURE.md`, `docs/INTERFACES.md`)**:

@@ -479,13 +479,68 @@ private fun SecurityAndDisguisePanel(
         }
     ) {
         if (gate != null) {
+            var togglePinInput by remember { mutableStateOf("") }
+            LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+                togglePinInput = ""
+            }
             SettingSwitchRow(
                 title = "应用锁（生物识别 / 口令）",
                 subtitle = "切回前台时要求验证身份",
                 checked = gate.enabled,
-                onCheckedChange = { gate.authenticate(true) },
+                onCheckedChange = { gate.requestToggle() },
                 switchContentDescription = "前台生物识别 / 口令应用锁"
             )
+            if (gate.pendingPinToggle) {
+                AlertDialog(
+                    onDismissRequest = {
+                        togglePinInput = ""
+                        gate.cancelPinToggle()
+                    },
+                    title = { Text(if (gate.enabled) "验证口令以关闭应用锁" else "验证口令以开启应用锁") },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                "当前设备未配置强生物识别，请输入正常解锁口令完成确认。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            OutlinedTextField(
+                                value = togglePinInput,
+                                onValueChange = { if (it.length <= 12 && it.all(Char::isDigit)) togglePinInput = it },
+                                label = { Text("正常解锁口令") },
+                                singleLine = true,
+                                shape = MaterialTheme.shapes.medium,
+                                visualTransformation = PasswordVisualTransformation(),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            if (gate.togglePinError.isNotEmpty()) {
+                                InlineStatusBanner(
+                                    message = gate.togglePinError,
+                                    icon = Icons.Outlined.Info,
+                                    tone = BadgeTone.Error
+                                )
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                val candidate = togglePinInput
+                                togglePinInput = ""
+                                gate.submitTogglePin(candidate)
+                            },
+                            enabled = !gate.togglePinBusy && togglePinInput.length >= 4
+                        ) { Text(if (gate.togglePinBusy) "验证中…" else "确认") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = {
+                            togglePinInput = ""
+                            gate.cancelPinToggle()
+                        }) { Text("取消") }
+                    }
+                )
+            }
             if (gate.message.isNotBlank()) {
                 InlineStatusBanner(
                     message = gate.message,

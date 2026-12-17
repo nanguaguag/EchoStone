@@ -6,6 +6,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.telecom.Call
 import android.telecom.InCallService
 import androidx.core.app.NotificationCompat
@@ -124,12 +126,27 @@ class EchoInCallService : InCallService() {
         private const val CALL_NOTIFICATION_ID = 1002
         @Volatile private var activeInstance: EchoInCallService? = null
 
-        fun stopForDuress() {
-            val svc = activeInstance ?: return
-            svc.selected = null
-            runCatching { svc.recorder.close() }
-            runCatching { svc.clearForeground() }
-            runCatching { svc.stopSelf() }
+        fun stopForDuress(): Boolean {
+            val svc = activeInstance ?: return true
+            val mainHandler = Handler(Looper.getMainLooper())
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                svc.selected = null
+                runCatching { svc.recorder.requestStopForDuress() }
+                runCatching { svc.clearForeground() }
+                return !svc.recorder.let { false }
+            }
+            val latch = java.util.concurrent.CountDownLatch(1)
+            mainHandler.post {
+                try {
+                    svc.selected = null
+                    runCatching { svc.recorder.requestStopForDuress() }
+                    runCatching { svc.clearForeground() }
+                } finally {
+                    latch.countDown()
+                }
+            }
+            runCatching { latch.await(1500, java.util.concurrent.TimeUnit.MILLISECONDS) }
+            return kotlinx.coroutines.runBlocking { svc.recorder.awaitIdle(1500L) }
         }
     }
 }

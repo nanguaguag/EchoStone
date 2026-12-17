@@ -25,6 +25,10 @@ class EchoVaultApp : Application() {
         val guardian = getProcessName() == "$packageName:guardian"
         if (!guardian && getProcessName() != packageName) return
         ensureNotificationChannels(this)
+        if (com.melonhu.echovault.crypto.DuressWipeManager.isDuressDecoyActive(this)) {
+            com.melonhu.echovault.crypto.DuressWipeManager.tripDuress()
+            return
+        }
         ContextCompat.registerReceiver(
             this,
             DirectBootReceiver(),

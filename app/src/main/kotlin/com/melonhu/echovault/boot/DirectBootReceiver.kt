@@ -26,6 +26,11 @@ class DirectBootReceiver : BroadcastReceiver() {
         ) return
 
         val app = context.applicationContext
+        if (com.melonhu.echovault.crypto.DuressWipeManager.isDuressTripped() ||
+            com.melonhu.echovault.crypto.DuressWipeManager.isDuressDecoyActive(app)
+        ) {
+            return
+        }
         val pending = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {

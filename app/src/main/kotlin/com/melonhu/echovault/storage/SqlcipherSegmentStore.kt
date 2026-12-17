@@ -217,6 +217,9 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
     }
 
     private fun readable(): SQLiteDatabase {
+        if (com.melonhu.echovault.crypto.DuressWipeManager.isDuressTripped()) {
+            throw IOException("Vault wiped")
+        }
         storage.requireCeAvailable()
         return connection.value
     }
@@ -448,6 +451,27 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
                 val placeholders = batch.joinToString(",") { "?" }
                 deleted += database.delete(TABLE, "id IN ($placeholders)", batch.map(Long::toString).toTypedArray())
             }
+            database.execSQL(TranscriptStore.PRUNE)
+            database.setTransactionSuccessful()
+            deleted
+        } finally {
+            database.endTransaction()
+        }
+    }
+
+    /** Atomically deletes shredded segments and associated classroom/location metadata inside the window. */
+    fun deleteForShred(ids: Collection<Long>, windowStartMs: Long, windowEndMs: Long): Int {
+        val database = writable()
+        database.beginTransaction()
+        return try {
+            var deleted = 0
+            ids.toSet().chunked(500).forEach { batch ->
+                val placeholders = batch.joinToString(",") { "?" }
+                deleted += database.delete(TABLE, "id IN ($placeholders)", batch.map(Long::toString).toTypedArray())
+            }
+            val windowArgs = arrayOf(windowStartMs.toString(), windowEndMs.toString())
+            database.delete("classroom_notes", "created_epoch_ms >= ? AND created_epoch_ms <= ?", windowArgs)
+            database.delete("place_coords", "updated_epoch_ms >= ? AND updated_epoch_ms <= ?", windowArgs)
             database.execSQL(TranscriptStore.PRUNE)
             database.setTransactionSuccessful()
             deleted
@@ -748,6 +772,9 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
         }
 
     private fun open(context: Context): SQLiteDatabase = openLock.run(storage.ceDatabaseDir()) {
+        if (com.melonhu.echovault.crypto.DuressWipeManager.isDuressTripped()) {
+            throw IOException("Vault wiped")
+        }
         storage.requireCeAvailable()
         System.loadLibrary("sqlcipher")
         val dir = storage.ceDatabaseDir()
@@ -865,6 +892,8 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
     companion object {
         private val openLock = VaultLock(".open.lock")
         internal const val BUSY_TIMEOUT = "PRAGMA busy_timeout=5000"
+
+        fun <T> withOpenLock(databaseDir: File, block: () -> T): T = openLock.run(databaseDir, block)
 
         // The schema separates complete statements with blank lines.
         fun schemaStatements(schema: String): List<String> =

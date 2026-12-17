@@ -142,4 +142,16 @@ internal object EchoRuntimeCoordinator {
         val entry = DiagnosticEvent(nowText, source, message, id = nextEventId.getAndIncrement())
         _events.update { current -> (listOf(entry) + current).take(MAX_EVENTS) }
     }
+
+    fun resetForDuress() {
+        _guardianArmed.value = false
+        _serviceRunning.value = false
+        _ambientMicOpen.value = false
+        _ambientSourceTag.value = "amb"
+        _foregroundPackage.value = null
+        recordingSessions.value = emptyList()
+        _captureMetrics.value = NativeCaptureMetrics()
+        _events.value = emptyList()
+        arbitrator.updateSignals { ArbitrationSignals() }
+    }
 }

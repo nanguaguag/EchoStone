@@ -1,6 +1,7 @@
 package com.melonhu.echovault.ui
 
 import android.Manifest
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -52,6 +53,7 @@ import kotlinx.coroutines.withContext
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun BriefingSync(items: List<ActionItem>, beforePicker: () -> Unit) {
+    val gate = (LocalActivity.current as? MainActivity)?.gate
     val app = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     var status by remember { mutableStateOf<Pair<String, BadgeTone>?>(null) }
@@ -78,6 +80,7 @@ internal fun BriefingSync(items: List<ActionItem>, beforePicker: () -> Unit) {
     }
     LaunchedEffect(Unit) { folder = withContext(Dispatchers.IO) { MarkdownVaultSync(app).enabled() } }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        gate?.markSafCallback()
         scope.launch {
             calendars = withContext(Dispatchers.IO) {
                 runCatching { CalendarTodoSync(app).calendars() }.getOrDefault(emptyList())
@@ -91,6 +94,7 @@ internal fun BriefingSync(items: List<ActionItem>, beforePicker: () -> Unit) {
         "已写入最新 Markdown 日报至选定目录"
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        gate?.markSafCallback()
         if (uri != null) execute {
             MarkdownVaultSync(app).select(uri)
             writeNote()
@@ -115,7 +119,9 @@ internal fun BriefingSync(items: List<ActionItem>, beforePicker: () -> Unit) {
             onClick = {
                 status = null
                 beforePicker()
-                permission.launch(arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR))
+                runCatching {
+                    permission.launch(arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR))
+                }.onFailure { gate?.clearSuppressedStopLock() }
             },
             enabled = !busy && items.isNotEmpty(),
             modifier = Modifier.fillMaxWidth()
@@ -147,7 +153,12 @@ internal fun BriefingSync(items: List<ActionItem>, beforePicker: () -> Unit) {
                 ) { Text("停止同步") }
             } else {
                 OutlinedButton(
-                    onClick = { status = null; beforePicker(); picker.launch(null) },
+                    onClick = {
+                        status = null
+                        beforePicker()
+                        runCatching { picker.launch(null) }
+                            .onFailure { gate?.clearSuppressedStopLock() }
+                    },
                     enabled = !busy
                 ) { Text("选择本地 Obsidian 文件夹") }
             }

@@ -2101,13 +2101,16 @@ internal fun ModelsSection(
                                 onPause = vm::pauseDownload,
                                 onCancel = { vm.cancelDownload(asset) },
                                 onOpenSource = {
+                                    gate?.suppressNextStopLock()
                                     runCatching {
                                         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(officialModelUrl(asset))))
-                                    }
+                                    }.onFailure { gate?.clearSuppressedStopLock() }
                                 },
                                 onImport = { uri -> vm.models(asset, uri) },
                                 onDelete = { vm.models(asset, delete = true) },
-                                beforePicker = { gate?.suppressNextStopLock() }
+                                beforePicker = { gate?.suppressNextStopLockForSaf() },
+                                onPickerLaunchFailed = { gate?.clearSuppressedStopLock() },
+                                onPickerResult = { gate?.markSafCallback() }
                             )
                         }
                     }
@@ -2135,11 +2138,14 @@ private fun ModelAssetItem(
     onOpenSource: () -> Unit,
     onImport: (Uri) -> Unit,
     onDelete: () -> Unit,
-    beforePicker: () -> Unit
+    beforePicker: () -> Unit,
+    onPickerLaunchFailed: () -> Unit = {},
+    onPickerResult: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var confirmDelete by remember(asset.name) { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        onPickerResult()
         if (uri != null) onImport(uri)
     }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -2215,7 +2221,8 @@ private fun ModelAssetItem(
             TextButton(
                 onClick = {
                     beforePicker()
-                    picker.launch(arrayOf("*/*"))
+                    runCatching { picker.launch(arrayOf("*/*")) }
+                        .onFailure { onPickerLaunchFailed() }
                 },
                 enabled = !busy,
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)

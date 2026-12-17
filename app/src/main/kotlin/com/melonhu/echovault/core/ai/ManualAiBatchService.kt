@@ -113,6 +113,21 @@ internal object ManualAiCoordinator {
 
     fun isUserPausedThisSession(): Boolean = userPausedAutoSession
 
+    suspend fun stopForDuress(timeoutMs: Long = 3_000L): Boolean {
+        val active = autoJob
+        autoJob = null
+        active?.cancel()
+        updateRunning(
+            running = false,
+            runMode = AiPipelineRunMode.IDLE,
+            paused = false,
+            activeStage = null,
+            statusMessage = ""
+        )
+        if (active == null) return true
+        return kotlinx.coroutines.withTimeoutOrNull(timeoutMs) { active.join(); true } ?: false
+    }
+
     fun pauseAutoForeground(userInitiated: Boolean) {
         if (userInitiated) userPausedAutoSession = true
         val active = autoJob
@@ -130,6 +145,7 @@ internal object ManualAiCoordinator {
     }
 
     fun startAutoForeground(context: Context, force: Boolean = false) {
+        if (com.melonhu.echovault.crypto.DuressWipeManager.isDuressTripped()) return
         val app = context.applicationContext
         val current = mutable.value
         if (current.runMode == AiPipelineRunMode.MANUAL_BACKGROUND && current.running) return
@@ -618,11 +634,23 @@ internal suspend fun executeOfflinePipeline(
  */
 internal class ManualAiBatchService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var activeJob: Job? = null
+    @Volatile private var activeJob: Job? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        activeInstance = this
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (com.melonhu.echovault.crypto.DuressWipeManager.isDuressTripped()) {
+            activeJob?.cancel()
+            activeJob = null
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return START_NOT_STICKY
+        }
         when (intent?.action) {
             ACTION_PAUSE -> {
                 activeJob?.cancel()
@@ -659,9 +687,22 @@ internal class ManualAiBatchService : Service() {
     }
 
     override fun onDestroy() {
+        if (activeInstance === this) activeInstance = null
         activeJob?.cancel()
         serviceScope.cancel()
         super.onDestroy()
+    }
+
+    private suspend fun cancelAndAwait(timeoutMs: Long): Boolean {
+        val job = activeJob
+        activeJob = null
+        job?.cancel()
+        val done = if (job == null) true else kotlinx.coroutines.withTimeoutOrNull(timeoutMs) { job.join(); true } ?: false
+        runCatching {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
+        return done
     }
 
     private fun startForegroundWithNotification(text: String) {
@@ -746,8 +787,10 @@ internal class ManualAiBatchService : Service() {
         private const val ACTION_START = "com.melonhu.echovault.ai.MANUAL_START"
         private const val ACTION_PAUSE = "com.melonhu.echovault.ai.MANUAL_PAUSE"
         private const val EXTRA_STAGE = "stage"
+        @Volatile private var activeInstance: ManualAiBatchService? = null
 
         fun start(context: Context, stage: AiTaskStage? = null) {
+            if (com.melonhu.echovault.crypto.DuressWipeManager.isDuressTripped()) return
             val intent = Intent(context, ManualAiBatchService::class.java)
                 .setAction(ACTION_START)
                 .apply { if (stage != null) putExtra(EXTRA_STAGE, stage.name) }
@@ -757,6 +800,14 @@ internal class ManualAiBatchService : Service() {
         fun pause(context: Context) {
             val intent = Intent(context, ManualAiBatchService::class.java).setAction(ACTION_PAUSE)
             runCatching { context.startService(intent) }
+        }
+
+        suspend fun stopAndAwaitForDuress(context: Context, timeoutMs: Long = 3_000L): Boolean {
+            val autoOk = ManualAiCoordinator.stopForDuress(timeoutMs)
+            val svcOk = activeInstance?.cancelAndAwait(timeoutMs) ?: true
+            pause(context)
+            runCatching { context.stopService(Intent(context, ManualAiBatchService::class.java)) }
+            return autoOk && svcOk
         }
     }
 }

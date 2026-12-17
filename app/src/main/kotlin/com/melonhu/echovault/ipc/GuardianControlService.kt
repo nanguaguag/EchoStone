@@ -113,34 +113,37 @@ internal class GuardianControlService : Service() {
         }
 
         override fun stopAndWipeForDuress(): Boolean {
+            com.melonhu.echovault.crypto.DuressWipeManager.tripDuress()
             var ok = true
             ok = RecordingStartPolicy.setGuardianArmedInDePrefs(applicationContext, false) && ok
-            stopService(Intent(applicationContext, EchoKeepAliveService::class.java))
-            com.melonhu.echovault.service.EchoInCallService.stopForDuress()
+            val keepAliveStopped = runCatching {
+                runBlocking { EchoKeepAliveService.stopAndAwaitForDuress(applicationContext) }
+            }.getOrDefault(false)
+            ok = keepAliveStopped && ok
+            val inCallStopped = runCatching {
+                com.melonhu.echovault.service.EchoInCallService.stopForDuress()
+            }.getOrDefault(false)
+            ok = inCallStopped && ok
             com.melonhu.echovault.audio.VoipCaptureReceiver.stopForDuress()
             ok = runCatching { runBlocking { CaptureControls.shredActive() } }.isSuccess && ok
             Sos.resetForDuress()
             com.melonhu.echovault.crypto.HotVaultKeyManager.clearCache()
+            Runtime.resetForDuress()
             val storage = com.melonhu.echovault.storage.StorageTierManager.create(applicationContext)
             val wiped = runCatching {
                 storage.withPublicationLock {
-                    var innerOk = com.melonhu.echovault.crypto.DuressWipeManager.wipeDirectoryFilesAndEmptyDirs(
-                        storage.stagingRoot(), removeRoot = false
-                    )
-                    for (name in listOf("sealing.pub", "call-peer-salt", "scenes", "pin.v1")) {
-                        val f = java.io.File(storage.deConfigDir, name)
-                        if (f.isFile) {
-                            innerOk = runCatching {
-                                com.melonhu.echovault.storage.RecentAudioShredder.wipe(f)
-                            }.isSuccess && innerOk
-                        }
+                    storage.withKeyLock {
+                        var innerOk = com.melonhu.echovault.crypto.DuressWipeManager.wipeDirectoryFilesAndEmptyDirs(
+                            storage.stagingRoot(), removeRoot = false
+                        )
+                        innerOk = com.melonhu.echovault.crypto.DuressWipeManager.wipeConfigDirectory(storage.deConfigDir) && innerOk
+                        innerOk
                     }
-                    innerOk
                 }
             }.getOrDefault(false)
             val deCtx = applicationContext.createDeviceProtectedStorageContext()
             for (name in com.melonhu.echovault.crypto.DuressWipeManager.DE_PREFS) {
-                deCtx.getSharedPreferences(name, 0).edit().clear().commit()
+                ok = com.melonhu.echovault.crypto.DuressWipeManager.wipeSharedPreferences(deCtx, name) && ok
             }
             return ok && wiped
         }

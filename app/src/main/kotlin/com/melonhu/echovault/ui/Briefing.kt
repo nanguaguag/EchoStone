@@ -172,6 +172,7 @@ internal fun Briefing(
     }
 
     val exportMd = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) { uri ->
+        gate?.markSafCallback()
         val content = buildString {
             appendLine(digest)
             if (actionItems.isNotEmpty()) {
@@ -193,6 +194,7 @@ internal fun Briefing(
     }
 
     val exportIcs = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/calendar")) { uri ->
+        gate?.markSafCallback()
         val ics = DigestFormat.toIcsCalendar(digestDay, actionItems)
         if (uri != null) scope.launch {
             message = withContext(Dispatchers.IO) {
@@ -282,12 +284,14 @@ internal fun Briefing(
             onToggleAction = ::toggleAction,
             onJump = { uuid, offset -> vm.jump(uuid, offset) },
             onExportMd = {
-                gate?.suppressNextStopLock()
-                exportMd.launch("digest-$digestDay.md")
+                gate?.suppressNextStopLockForSaf()
+                runCatching { exportMd.launch("digest-$digestDay.md") }
+                    .onFailure { gate?.clearSuppressedStopLock() }
             },
             onExportIcs = {
-                gate?.suppressNextStopLock()
-                exportIcs.launch("todos-$digestDay.ics")
+                gate?.suppressNextStopLockForSaf()
+                runCatching { exportIcs.launch("todos-$digestDay.ics") }
+                    .onFailure { gate?.clearSuppressedStopLock() }
             },
             onBack = onBack
         )

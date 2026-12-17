@@ -240,4 +240,25 @@ class UiDesignSystemTest {
         val text = File("src/main/kotlin/com/melonhu/echovault/ui/SceneSettings.kt").readText()
         assertFalse("Outdated '不采集 GPS 坐标' claim must be removed", "不采集 GPS 坐标" in text)
     }
+
+    @Test
+    fun appNavigatorSavesAndRestoresStackAcrossConfigChange() {
+        val nav = AppNavigator()
+        nav.selectTab(MainTab.BRIEFING)
+        nav.push(AppRoute.SoundMapFullScreen(initialKey = "c123", initialDays = 30, initialStreetTiles = false))
+        nav.push(AppRoute.Conversation(88L))
+        nav.push(AppRoute.Evidence(88L))
+
+        val saved = AppNavigator.saveState(nav)
+        val restored = AppNavigator.restoreState(saved)
+        assertEquals(MainTab.BRIEFING, restored.activeTab)
+        assertEquals(AppRoute.Evidence(88L), restored.current)
+        assertEquals(AppRoute.Evidence(88L), restored.pop())
+        assertEquals(AppRoute.Conversation(88L), restored.pop())
+        assertEquals(
+            AppRoute.SoundMapFullScreen(initialKey = "c123", initialDays = 30, initialStreetTiles = false),
+            restored.pop()
+        )
+        assertEquals(AppRoute.Root, restored.current)
+    }
 }

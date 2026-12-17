@@ -323,7 +323,7 @@ internal fun SettingsSubpage(
                             }
                         },
                         syncFooter = {
-                            BriefingSync(syncItems) { gate?.suppressNextStopLock() }
+                            BriefingSync(syncItems) { gate?.suppressNextStopLockForSaf() }
                         }
                     )
                 }

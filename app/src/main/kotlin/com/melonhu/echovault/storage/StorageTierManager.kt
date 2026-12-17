@@ -44,6 +44,9 @@ internal class StorageTierManager(
     private val envelope get() = DeSealingEnvelope(publicFile)
     private val manager get() = HotVaultKeyManager({ File(ceFilesRoot(), "ce_files/vault") }, publicFile)
     var keys: () -> HotVaultKeyManager.Keys = {
+        if (com.melonhu.echovault.crypto.DuressWipeManager.isDuressTripped()) {
+            throw IOException("Vault wiped")
+        }
         requireCeAvailable()
         keyLock.run(deConfigDir) { manager.keys() }
     }
@@ -51,7 +54,17 @@ internal class StorageTierManager(
 
     fun <T> withPublicationLock(block: () -> T): T = publication.run(deConfigDir, block)
 
+    fun <T> withKeyLock(block: () -> T): T = keyLock.run(deConfigDir, block)
+
+    fun <T> withDatabaseOpenLock(block: () -> T): T {
+        requireCeAvailable()
+        return SqlcipherSegmentStore.withOpenLock(ceDatabaseDir(), block)
+    }
+
     fun prepareKeys(tier: StorageTier) {
+        if (com.melonhu.echovault.crypto.DuressWipeManager.isDuressTripped()) {
+            throw IOException("Vault wiped")
+        }
         if (tier == StorageTier.CE_HOT_VAULT) {
             requireCeAvailable()
             keys()
@@ -61,6 +74,9 @@ internal class StorageTierManager(
     }
 
     fun sealCapture(source: File, target: File, tier: StorageTier) {
+        if (com.melonhu.echovault.crypto.DuressWipeManager.isDuressTripped()) {
+            throw IOException("Vault wiped")
+        }
         if (target.exists()) throw IOException("Duplicate segment")
         if (tier == StorageTier.DE_STAGING) {
             envelope.seal(source, target)

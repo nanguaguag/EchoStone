@@ -112,6 +112,7 @@ internal fun SceneRulesSubpage(
     }
 
     val grant = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        gate?.markSafCallback()
         refreshLocationGrants()
         feedback = when {
             hasFineLocation && hasBgLocation -> "精确位置与后台位置已就绪，开启声音地图并保存即可生效" to BadgeTone.Success
@@ -264,7 +265,7 @@ internal fun SceneRulesSubpage(
                         }
                         FilledTonalButton(
                             onClick = {
-                                gate?.suppressNextStopLock()
+                                gate?.suppressNextStopLockForSaf()
                                 val toRequest = if (hasFineLocation && hasCoarseLocation) {
                                     arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
                                 } else {
@@ -273,7 +274,8 @@ internal fun SceneRulesSubpage(
                                         Manifest.permission.ACCESS_FINE_LOCATION
                                     )
                                 }
-                                grant.launch(toRequest)
+                                runCatching { grant.launch(toRequest) }
+                                    .onFailure { gate?.clearSuppressedStopLock() }
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -382,7 +384,7 @@ internal fun SceneRulesSubpage(
                         }
                         if (!focusSoundMap) {
                             TextButton(onClick = {
-                                gate?.suppressNextStopLock()
+                                gate?.suppressNextStopLockForSaf()
                                 val toRequest = if (hasFineLocation && hasCoarseLocation) {
                                     arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
                                 } else {
@@ -391,7 +393,8 @@ internal fun SceneRulesSubpage(
                                         Manifest.permission.ACCESS_FINE_LOCATION
                                     )
                                 }
-                                grant.launch(toRequest)
+                                runCatching { grant.launch(toRequest) }
+                                    .onFailure { gate?.clearSuppressedStopLock() }
                             }) { Text("授权系统识别 Wi-Fi 与基站") }
                         }
                     }

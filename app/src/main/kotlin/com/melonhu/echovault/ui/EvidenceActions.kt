@@ -115,14 +115,22 @@ internal fun EvidenceSubpage(id: Long, onBack: () -> Unit) {
         buffer.copyOf(length)
     }
     val create = rememberLauncherForActivityResult(CreateDocument("application/timestamp-query")) { uri ->
+        gate?.markSafCallback()
         if (uri != null) runTask { manager ->
             val bytes = manager.prepare(id)
             checkNotNull(resolver.openOutputStream(uri, "wt")).use { it.write(bytes) }
         }
     }
-    val chooseRequest = rememberLauncherForActivityResult(OpenDocument()) { request = it }
-    val chooseCert = rememberLauncherForActivityResult(OpenDocument()) { certificate = it }
+    val chooseRequest = rememberLauncherForActivityResult(OpenDocument()) {
+        gate?.markSafCallback()
+        request = it
+    }
+    val chooseCert = rememberLauncherForActivityResult(OpenDocument()) {
+        gate?.markSafCallback()
+        certificate = it
+    }
     val accept = rememberLauncherForActivityResult(OpenDocument()) { uri ->
+        gate?.markSafCallback()
         val cert = certificate
         if (uri != null && cert != null) runTask { manager ->
             val signer = CertificateFactory.getInstance("X.509")
@@ -132,6 +140,7 @@ internal fun EvidenceSubpage(id: Long, onBack: () -> Unit) {
         }
     }
     val export = rememberLauncherForActivityResult(CreateDocument("application/zip")) { uri ->
+        gate?.markSafCallback()
         if (uri != null) runTask { manager ->
             checkNotNull(resolver.openOutputStream(uri, "wt")).use {
                 manager.export(id, it, includeDecryptedAudio = includePlainAudio)
@@ -211,15 +220,17 @@ internal fun EvidenceSubpage(id: Long, onBack: () -> Unit) {
             TonalSectionCard(title = "1. 生成请求与选择证书") {
                 FilledTonalButton(
                     onClick = {
-                        gate?.suppressNextStopLock()
-                        create.launch("record.tsq")
+                        gate?.suppressNextStopLockForSaf()
+                        runCatching { create.launch("record.tsq") }
+                            .onFailure { gate?.clearSuppressedStopLock() }
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("生成并保存离线请求 (.tsq)") }
                 OutlinedButton(
                     onClick = {
-                        gate?.suppressNextStopLock()
-                        chooseCert.launch(arrayOf("*/*"))
+                        gate?.suppressNextStopLockForSaf()
+                        runCatching { chooseCert.launch(arrayOf("*/*")) }
+                            .onFailure { gate?.clearSuppressedStopLock() }
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) { Text(if (certificate == null) "选择可信 TSA 签名证书" else "已选签名证书，点此重选") }
@@ -249,15 +260,17 @@ internal fun EvidenceSubpage(id: Long, onBack: () -> Unit) {
                 ) { Text("手动向 TSA 提交并验签") }
                 OutlinedButton(
                     onClick = {
-                        gate?.suppressNextStopLock()
-                        chooseRequest.launch(arrayOf("*/*"))
+                        gate?.suppressNextStopLockForSaf()
+                        runCatching { chooseRequest.launch(arrayOf("*/*")) }
+                            .onFailure { gate?.clearSuppressedStopLock() }
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) { Text(if (request == null) "选择外部 .tsq（留空则用已存请求）" else "已选外部请求 (.tsq)") }
                 FilledTonalButton(
                     onClick = {
-                        gate?.suppressNextStopLock()
-                        accept.launch(arrayOf("*/*"))
+                        gate?.suppressNextStopLockForSaf()
+                        runCatching { accept.launch(arrayOf("*/*")) }
+                            .onFailure { gate?.clearSuppressedStopLock() }
                     },
                     enabled = certificate != null && (request != null || info?.hasRequest == true),
                     modifier = Modifier.fillMaxWidth()
@@ -271,8 +284,9 @@ internal fun EvidenceSubpage(id: Long, onBack: () -> Unit) {
                 }
                 Button(
                     onClick = {
-                        gate?.suppressNextStopLock()
-                        export.launch("evidence.zip")
+                        gate?.suppressNextStopLockForSaf()
+                        runCatching { export.launch("evidence.zip") }
+                            .onFailure { gate?.clearSuppressedStopLock() }
                     },
                     enabled = info?.hasResponse == true,
                     modifier = Modifier.fillMaxWidth()

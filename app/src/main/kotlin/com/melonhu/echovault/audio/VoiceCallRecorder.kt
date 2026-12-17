@@ -48,6 +48,7 @@ internal class VoiceCallRecorder(private val context: Context) {
 
     @Volatile
     private var capturing: CallCaptureTarget? = null
+    private val capturingState = MutableStateFlow(false)
 
     private val interrupter = scope.launch {
         targets.collect {
@@ -73,6 +74,19 @@ internal class VoiceCallRecorder(private val context: Context) {
             targets.value = target
             if (target == null && capturing == null) releaseCallPriorityWhenIdle()
         }
+    }
+
+    fun requestStopForDuress() {
+        select(null)
+        microphone.interruptRead()
+    }
+
+    suspend fun awaitIdle(timeoutMs: Long = 1_500L): Boolean {
+        microphone.interruptRead()
+        return withTimeoutOrNull(timeoutMs) {
+            capturingState.first { !it }
+            true
+        } ?: false
     }
 
     fun close() {
@@ -111,6 +125,7 @@ internal class VoiceCallRecorder(private val context: Context) {
         }
         NativeAudioEngine.nativePinToLittleCores()
         capturing = target
+        capturingState.value = true
         try {
             while (active()) {
                 if (withTimeoutOrNull(500L) { EchoRuntimeCoordinator.ambientMicOpen.first { !it } } == null) {
@@ -157,6 +172,7 @@ internal class VoiceCallRecorder(private val context: Context) {
             }
         } finally {
             capturing = null
+            capturingState.value = false
             releaseCallPriorityWhenIdle()
         }
     }

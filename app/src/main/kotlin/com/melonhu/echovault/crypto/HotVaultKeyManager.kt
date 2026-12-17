@@ -25,6 +25,7 @@ internal class HotVaultKeyManager(
     data class Keys(val audio: ChunkedAesGcmCipher, val privateKey: PrivateKey)
 
     fun keys(): Keys = synchronized(lock) {
+        if (DuressWipeManager.isDuressTripped()) throw IOException("Vault wiped")
         val root = vault() // Always guarded, including cache hits.
         val bundle = File(root, "keys.v1")
         cached?.let { return@synchronized it }

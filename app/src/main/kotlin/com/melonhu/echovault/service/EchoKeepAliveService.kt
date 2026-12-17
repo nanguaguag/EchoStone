@@ -71,9 +71,17 @@ class EchoKeepAliveService : Service() {
     private lateinit var router: BluetoothMicRouter
     private lateinit var foregroundTracker: ForegroundPackageTracker
 
+    @Volatile private var foregroundReady = false
+
     override fun onCreate() {
         super.onCreate()
         EchoVaultApp.ensureNotificationChannels(this)
+        if (com.melonhu.echovault.crypto.DuressWipeManager.isDuressTripped() ||
+            com.melonhu.echovault.crypto.DuressWipeManager.isDuressDecoyActive(this)
+        ) {
+            stopSelf()
+            return
+        }
         if (!RecordingStartPolicy.tryStartForeground(::promoteToForeground)) {
             EchoRuntimeCoordinator.recordEvent("Service", "Microphone foreground service unavailable")
             serviceScope.launch {
@@ -87,6 +95,7 @@ class EchoKeepAliveService : Service() {
             }
             return
         }
+        foregroundReady = true
 
         foregroundTracker = ForegroundPackageTracker(this)
         val activeMode = EchoRuntimeCoordinator.arbitrator.activeMode
@@ -108,6 +117,10 @@ class EchoKeepAliveService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (!foregroundReady) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         when (intent?.action) {
             ACTION_STOP -> {
                 stopSelf()
@@ -137,21 +150,45 @@ class EchoKeepAliveService : Service() {
             EchoRuntimeCoordinator.setAmbientSourceTag("amb")
             EchoRuntimeCoordinator.arbitrator.updateSignals { it.copy(guardianEnabled = false) }
         }
-        captureJob?.cancel()
-        modeJob?.cancel()
-        policyJob?.cancel()
-        serviceScope.launch {
+        val cap = captureJob
+        val mode = modeJob
+        val pol = policyJob
+        cap?.cancel()
+        mode?.cancel()
+        pol?.cancel()
+        source?.interruptRead()
+        CoroutineScope(Dispatchers.IO).launch {
             try {
-                source?.interruptRead()
-                captureJob?.join()
-                policyJob?.join()
+                withTimeoutOrNull(3_000L) {
+                    cap?.join()
+                    pol?.join()
+                }
             } finally {
-                audioDispatcher.close()
+                runCatching { audioDispatcher.close() }
                 serviceScope.cancel()
             }
         }
         EchoRuntimeCoordinator.recordEvent("Service", "EchoKeepAliveService stopped")
         super.onDestroy()
+    }
+
+    private suspend fun stopCaptureAndAwait(timeoutMs: Long): Boolean {
+        val cap = captureJob
+        val mode = modeJob
+        val pol = policyJob
+        cap?.cancel()
+        mode?.cancel()
+        pol?.cancel()
+        source?.interruptRead()
+        val jobDone = withTimeoutOrNull(timeoutMs) {
+            cap?.join()
+            pol?.join()
+            true
+        } ?: false
+        val mutexFree = withTimeoutOrNull(timeoutMs) {
+            EchoRuntimeCoordinator.ambientCaptureMutex.withLock { true }
+        } ?: false
+        return jobDone && mutexFree
     }
 
     private suspend fun monitorAudioPolicy() {
@@ -334,5 +371,18 @@ class EchoKeepAliveService : Service() {
         @Volatile private var activeOwner: EchoKeepAliveService? = null
         val ACTION_STOP = "${BuildConfig.APPLICATION_ID}.action.STOP_GUARDIAN"
         val ACTION_REFRESH_NOTIFICATION = "${BuildConfig.APPLICATION_ID}.action.REFRESH_NOTIFICATION"
+
+        suspend fun stopAndAwaitForDuress(context: android.content.Context, timeoutMs: Long = 3_000L): Boolean {
+            val owner = activeOwner
+            runCatching { context.stopService(Intent(context, EchoKeepAliveService::class.java)) }
+            val ownerStopped = if (owner != null) {
+                owner.stopCaptureAndAwait(timeoutMs)
+            } else {
+                withTimeoutOrNull(timeoutMs) {
+                    EchoRuntimeCoordinator.ambientCaptureMutex.withLock { true }
+                } ?: false
+            }
+            return ownerStopped
+        }
     }
 }

@@ -124,8 +124,10 @@ internal const val DEFAULT_SOUND_MAP_ZOOM = 17f
 internal const val DEFAULT_SOUND_MAP_STREET_TILES = true
 private val SOUND_MAP_RANGES = listOf(1 to "近 1 天", 7 to "近 7 天", 30 to "近 30 天", 0 to "全部")
 
-private object SlippyTileCache {
+internal object SlippyTileCache {
     private val memory = object : android.util.LruCache<String, ImageBitmap>(64) {}
+
+    fun clearMemory() = memory.evictAll()
 
     fun getCached(z: Int, x: Int, y: Int): ImageBitmap? = memory.get("$z/$x/$y")
 

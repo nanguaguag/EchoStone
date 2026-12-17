@@ -67,6 +67,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.melonhu.echovault.R
+import com.melonhu.echovault.crypto.DuressWipeManager
 import com.melonhu.echovault.sos.SosActivity
 import com.melonhu.echovault.ui.components.BadgeTone
 import com.melonhu.echovault.ui.components.InlineStatusBanner
@@ -75,7 +76,9 @@ import com.melonhu.echovault.ui.components.VaultDivider
 import com.melonhu.echovault.ui.components.VaultSurfaceTone
 import com.melonhu.echovault.ui.theme.EchoVaultTheme
 import com.melonhu.echovault.ui.theme.VaultDimens
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 open class MainActivity : FragmentActivity() {
 
@@ -84,9 +87,29 @@ open class MainActivity : FragmentActivity() {
     private var handledAutoPermissionPrompt = false
     private var awaitingArmPermission = false
 
-    private val timeline: TimelineViewModel by viewModels()
+    private val timelineLazy: Lazy<TimelineViewModel> = viewModels()
+    private val timeline: TimelineViewModel get() = timelineLazy.value
     private val viewModel: DiagnosticsViewModel by viewModels()
-    internal val gate = AppLockGate(this, ::onUnlocked, closeStore = { timeline.closeStoreForDuress() })
+    private val lockRetention: AppLockRetentionViewModel by viewModels()
+    internal val gate = AppLockGate(
+        activity = this,
+        enter = ::onUnlocked,
+        closeStore = {
+            withContext(Dispatchers.Main.immediate) {
+                if (timelineLazy.isInitialized()) {
+                    timeline.closeStoreForDuress()
+                }
+            }
+        },
+        onForcedRelock = {
+            if (disguiseEnabled && !armOnLaunch) {
+                vaultRevealedFromMemo = false
+            }
+            if (timelineLazy.isInitialized()) {
+                timeline.pauseOnBackground()
+            }
+        }
+    )
 
     private var disguiseChecked by mutableStateOf(false)
     private var disguiseEnabled by mutableStateOf(false)
@@ -95,6 +118,7 @@ open class MainActivity : FragmentActivity() {
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
+        gate.markSafCallback()
         viewModel.refreshDiagnostics()
         if (awaitingArmPermission) {
             awaitingArmPermission = false
@@ -109,14 +133,31 @@ open class MainActivity : FragmentActivity() {
         handledAutoPermissionPrompt = savedInstanceState?.getBoolean("handledAutoPermissionPrompt") ?: false
         awaitingArmPermission = savedInstanceState?.getBoolean("awaitingArmPermission") ?: false
         vaultRevealedFromMemo = savedInstanceState?.getBoolean("vaultRevealedFromMemo") ?: false
+        if (savedInstanceState != null && lockRetention.hasState) {
+            disguiseEnabled = lockRetention.disguiseEnabled
+            disguiseChecked = true
+            gate.restoreFromConfigChange(lockRetention)
+            lockRetention.clear()
+        }
         enableEdgeToEdge()
 
         setContent {
             EchoVaultTheme {
                 LaunchedEffect(Unit) {
-                    disguiseEnabled = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        runCatching { LauncherDisguiseManager.isDisguised(applicationContext) }.getOrDefault(false)
+                    val (decoyActive, disguised) = withContext(Dispatchers.IO) {
+                        val decoy = DuressWipeManager.isDuressTripped() ||
+                            DuressWipeManager.isDuressDecoyActive(applicationContext)
+                        val memo = runCatching { LauncherDisguiseManager.isDisguised(applicationContext) }.getOrDefault(false)
+                        decoy to memo
                     }
+                    if (decoyActive && !armOnLaunch) {
+                        DuressWipeManager.tripDuress()
+                        gate.activateDuressDecoy()
+                        disguiseEnabled = true
+                        disguiseChecked = true
+                        return@LaunchedEffect
+                    }
+                    disguiseEnabled = disguised
                     disguiseChecked = true
                     if (!disguiseEnabled || vaultRevealedFromMemo || armOnLaunch) {
                         gate.resume()
@@ -144,10 +185,14 @@ open class MainActivity : FragmentActivity() {
                             LaunchedEffect(Unit) {
                                 onboardingCompleted = OnboardingPrefs.isCompleted(applicationContext)
                             }
-                            LaunchedEffect(review) {
-                                if (review && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                            LaunchedEffect(review, gate.open, gate.decoyMode, showMemoDisguise) {
+                                if (review && gate.open && !gate.decoyMode && !showMemoDisguise &&
+                                    lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+                                ) {
                                     gate.suppressNextStopLock()
-                                    startActivity(Intent(this@MainActivity, SosActivity::class.java))
+                                    runCatching {
+                                        startActivity(Intent(this@MainActivity, SosActivity::class.java))
+                                    }.onFailure { gate.clearSuppressedStopLock() }
                                 }
                             }
 
@@ -163,19 +208,27 @@ open class MainActivity : FragmentActivity() {
                                     onRequestPermissions = ::requestRequiredPermissions,
                                     onOpenUsageAccess = {
                                         gate.suppressNextStopLock()
-                                        startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+                                        runCatching {
+                                            startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+                                        }.onFailure { gate.clearSuppressedStopLock() }
                                     },
                                     onDashcam = viewModel::setDashcam,
                                     onFreeze = viewModel::freeze,
                                     onRefresh = viewModel::refreshDiagnostics,
                                     onOpenSos = {
                                         gate.suppressNextStopLock()
-                                        startActivity(Intent(this@MainActivity, SosActivity::class.java))
+                                        runCatching {
+                                            startActivity(Intent(this@MainActivity, SosActivity::class.java))
+                                        }.onFailure { gate.clearSuppressedStopLock() }
                                     },
                                     onReplayOnboarding = { replayOnboarding = true },
                                     onDisguiseModeChanged = { enabled ->
                                         disguiseEnabled = enabled
-                                        if (enabled) vaultRevealedFromMemo = false
+                                        if (enabled) {
+                                            vaultRevealedFromMemo = false
+                                            gate.lockForDisguise()
+                                            if (timelineLazy.isInitialized()) timeline.pauseOnBackground()
+                                        }
                                     }
                                 )
                             }
@@ -226,6 +279,11 @@ open class MainActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (gate.decoyMode) return
+        val forcedRelock = gate.evaluateExternalReturnOnResume()
+        if (forcedRelock && disguiseEnabled && !armOnLaunch) {
+            vaultRevealedFromMemo = false
+        }
         if (armOnLaunch || (disguiseChecked && (!disguiseEnabled || vaultRevealedFromMemo))) {
             gate.resume()
             if (gate.open && !gate.decoyMode) {
@@ -236,7 +294,7 @@ open class MainActivity : FragmentActivity() {
     }
 
     private fun onUnlocked() {
-        if (gate.decoyMode) return
+        if (gate.decoyMode || DuressWipeManager.isDuressTripped()) return
         armAfterUnlock()
         viewModel.refreshDiagnostics()
         timeline.refreshAiPipeline()
@@ -258,14 +316,19 @@ open class MainActivity : FragmentActivity() {
     }
 
     override fun onPause() {
-        timeline.pauseOnBackground()
+        if (timelineLazy.isInitialized()) timeline.pauseOnBackground()
         super.onPause()
     }
 
     override fun onStop() {
-        val suppressed = gate.onStop()
-        if (!suppressed && disguiseEnabled && !armOnLaunch) {
-            vaultRevealedFromMemo = false
+        if (isChangingConfigurations) {
+            lockRetention.save(gate, disguiseEnabled)
+        } else {
+            lockRetention.clear()
+            val suppressed = gate.onStop()
+            if (!suppressed && disguiseEnabled && !armOnLaunch) {
+                vaultRevealedFromMemo = false
+            }
         }
         super.onStop()
     }
@@ -303,7 +366,7 @@ open class MainActivity : FragmentActivity() {
         ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
     private fun requestRequiredPermissions() {
-        gate.suppressNextStopLock()
+        gate.suppressNextStopLockForSaf()
         val perms = buildList {
             add(Manifest.permission.RECORD_AUDIO)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -313,7 +376,8 @@ open class MainActivity : FragmentActivity() {
                 add(Manifest.permission.BLUETOOTH_CONNECT)
             }
         }
-        permissionLauncher.launch(perms.toTypedArray())
+        runCatching { permissionLauncher.launch(perms.toTypedArray()) }
+            .onFailure { gate.clearSuppressedStopLock() }
     }
 }
 
@@ -413,9 +477,9 @@ private fun LockOverlay(gate: AppLockGate) {
                                 pin = ""
                                 gate.submitPin(entered)
                             },
-                            enabled = pin.length >= 4,
+                            enabled = !gate.submittingPin && pin.length >= 4,
                             modifier = Modifier.fillMaxWidth()
-                        ) { Text(stringResource(R.string.app_lock_pin_submit)) }
+                        ) { Text(if (gate.submittingPin) "正在验证…" else stringResource(R.string.app_lock_pin_submit)) }
                     }
                 }
             }

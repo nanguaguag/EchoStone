@@ -56,4 +56,68 @@ class RecentAudioShredderTest {
         assertFalse(file.exists())
         assertFalse(SegmentSidecar.pathFor(file).exists())
     }
+
+    @Test
+    fun captureDirectoryOrphanOpusAndPartFilesAreWipedInsideWindow() {
+        val captureAmb = temp.newFolder(".capture-amb")
+        val orphanOpus = File(captureAmb, "20261212_123456_000_amb_0001.opus").apply {
+            writeBytes(ByteArray(128) { 7 })
+            setLastModified(950_000L)
+        }
+        val orphanPart = File(captureAmb, ".seal-123.part").apply {
+            writeBytes(ByteArray(64) { 9 })
+            setLastModified(960_000L)
+        }
+        val oldOrphan = File(captureAmb, "20261212_100000_000_amb_0000.opus").apply {
+            writeBytes(ByteArray(128) { 5 })
+            setLastModified(50_000L)
+        }
+        val pendingSealed = File(captureAmb, "20261212_123000_000_amb_0002.opus.enc").apply {
+            writeBytes(ByteArray(128) { 4 })
+            setLastModified(50_000L)
+        }
+        SegmentSidecar.write(
+            pendingSealed,
+            SegmentRecord(
+                relativePath = pendingSealed.name,
+                storageTier = StorageTier.DE_STAGING,
+                sourceType = "amb",
+                startEpochMs = 40_000L,
+                durationMs = 1_000L,
+                sampleRateHz = 16000,
+                channels = 1,
+                sizeBytes = 128L
+            )
+        )
+
+        RecentAudioShredder.purgeFiles(temp.root, now = 1_002_000L, windowStart = 100_000L)
+        assertFalse(orphanOpus.exists())
+        assertFalse(orphanPart.exists())
+        assertTrue(oldOrphan.exists())
+        assertTrue(pendingSealed.exists())
+    }
+
+    @Test
+    fun purgeVaultRespectsExplicitWindowBoundsForIpcSlack() {
+        val store = InMemorySegmentStore()
+        val root = temp.newFolder()
+        val row = SegmentRecord(
+            relativePath = "2026-12-12/1000500_amb.opus.enc",
+            storageTier = StorageTier.CE_HOT_VAULT,
+            sourceType = "amb",
+            startEpochMs = 1_000_500L,
+            durationMs = 200L,
+            sampleRateHz = 16000,
+            channels = 1,
+            sizeBytes = 64L
+        )
+        store.insert(row)
+        val file = File(root, row.relativePath).apply {
+            requireNotNull(parentFile).mkdirs()
+            writeBytes(ByteArray(64) { 2 })
+        }
+        RecentAudioShredder.purgeVault(root, store, now = 1_002_000L, windowStart = 100_000L)
+        assertFalse(file.exists())
+        assertEquals(0L, store.countByTier(StorageTier.CE_HOT_VAULT))
+    }
 }

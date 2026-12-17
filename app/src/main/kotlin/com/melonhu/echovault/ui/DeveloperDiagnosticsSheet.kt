@@ -310,6 +310,7 @@ private fun PrivilegeAudit(state: DiagnosticsUiState, requestPermissions: () -> 
                     data = Uri.fromParts("package", context.packageName, null)
                 }
                 runCatching { context.startActivity(intent) }
+                    .onFailure { gate?.clearSuppressedStopLock() }
             },
             modifier = Modifier.fillMaxWidth()
         ) { Text("打开应用详情 / 省电与自启动设置") }

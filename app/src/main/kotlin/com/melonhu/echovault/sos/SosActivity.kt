@@ -1,7 +1,11 @@
 package com.melonhu.echovault.sos
 
 import android.Manifest
+import android.app.KeyguardManager
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.Uri
@@ -14,6 +18,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -64,10 +69,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import com.melonhu.echovault.crypto.DuressWipeManager
 import com.melonhu.echovault.ipc.GuardianControlClient
 import com.melonhu.echovault.ipc.GuardianSnapshot
+import com.melonhu.echovault.storage.StorageTierManager
+import com.melonhu.echovault.ui.LauncherDisguiseManager
+import com.melonhu.echovault.ui.StopLockSuppressor
 import com.melonhu.echovault.ui.components.BadgeTone
 import com.melonhu.echovault.ui.components.InlineStatusBanner
 import com.melonhu.echovault.ui.components.KeyValueRow
@@ -86,18 +96,102 @@ import kotlinx.coroutines.withContext
 internal class SosActivity : ComponentActivity() {
     private val client by lazy { GuardianControlClient(this) }
     private var session: Job? = null
+    private val stopSuppressor = StopLockSuppressor()
+    private var relockPending = false
+    private var screenOffRegistered = false
+    private var checkingSecurity by mutableStateOf(false)
+
+    private val screenOffReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == Intent.ACTION_SCREEN_OFF) {
+                stopSuppressor.notifyScreenOff()
+                relockPending = true
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        relockPending = savedInstanceState?.getBoolean("relockPending") ?: false
+        runCatching {
+            ContextCompat.registerReceiver(
+                this,
+                screenOffReceiver,
+                IntentFilter(Intent.ACTION_SCREEN_OFF),
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+            screenOffRegistered = true
+        }
         enableEdgeToEdge()
-        lifecycleScope.launch { client.call { it.clearSosReview() } }
-        setContent { EchoVaultTheme { Review() } }
+        lifecycleScope.launch {
+            if (DuressWipeManager.isDuressTripped() ||
+                withContext(Dispatchers.IO) { DuressWipeManager.isDuressDecoyActive(applicationContext) }
+            ) {
+                finish()
+                return@launch
+            }
+            client.call { it.clearSosReview() }
+        }
+        setContent {
+            EchoVaultTheme {
+                if (checkingSecurity) {
+                    Box(Modifier.fillMaxSize())
+                } else {
+                    Review()
+                }
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val deviceLocked = getSystemService(KeyguardManager::class.java)?.isDeviceLocked == true
+        val externalRelock = stopSuppressor.evaluateRelockOnResume(deviceLocked)
+        if (!relockPending && !externalRelock && !DuressWipeManager.isDuressTripped()) return
+        relockPending = false
+        checkingSecurity = true
+        lifecycleScope.launch {
+            val mustClose = withContext(Dispatchers.IO) {
+                if (DuressWipeManager.isDuressTripped() || DuressWipeManager.isDuressDecoyActive(applicationContext)) {
+                    return@withContext true
+                }
+                val disguised = runCatching { LauncherDisguiseManager.isDisguised(applicationContext) }.getOrDefault(true)
+                val lockEnabled = runCatching {
+                    StorageTierManager.create(applicationContext).requireCeAvailable()
+                    getSharedPreferences("vault_lock", 0).getBoolean("enabled", false)
+                }.getOrDefault(true) // Fail closed when CE is unavailable.
+                disguised || lockEnabled
+            }
+            if (mustClose) {
+                finish()
+            } else {
+                checkingSecurity = false
+            }
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean("relockPending", relockPending)
     }
 
     override fun onStop() {
         session?.cancel()
+        if (!isChangingConfigurations) {
+            if (!stopSuppressor.consumeOnStop()) {
+                relockPending = true
+            }
+        }
         super.onStop()
+    }
+
+    override fun onDestroy() {
+        if (screenOffRegistered) {
+            runCatching { unregisterReceiver(screenOffReceiver) }
+            screenOffRegistered = false
+        }
+        super.onDestroy()
     }
 
     @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -115,6 +209,7 @@ internal class SosActivity : ComponentActivity() {
         val queued = state.queued
 
         val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            stopSuppressor.markSafCallback()
             if (granted) {
                 scope.launch {
                     val location = withContext(Dispatchers.IO) {
@@ -131,7 +226,9 @@ internal class SosActivity : ComponentActivity() {
                 feedback = "未授予粗略位置权限" to BadgeTone.Warning
             }
         }
-        val notices = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+        val notices = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+            stopSuppressor.markSafCallback()
+        }
 
         LaunchedEffect(Unit) {
             online = withContext(Dispatchers.IO) {
@@ -237,7 +334,12 @@ internal class SosActivity : ComponentActivity() {
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         AssistChip(
-                            onClick = { permissions.launch(Manifest.permission.ACCESS_COARSE_LOCATION) },
+                            onClick = {
+                                stopSuppressor.suppress(isSaf = true)
+                                runCatching {
+                                    permissions.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                                }.onFailure { stopSuppressor.clear() }
+                            },
                             label = { Text("添加粗略位置") },
                             leadingIcon = { Icon(Icons.Outlined.LocationOn, null, Modifier.size(16.dp)) }
                         )
@@ -281,7 +383,10 @@ internal class SosActivity : ComponentActivity() {
                                 }
                             }
                             if (value && Build.VERSION.SDK_INT >= 33) {
-                                notices.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                stopSuppressor.suppress(isSaf = true)
+                                runCatching {
+                                    notices.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                }.onFailure { stopSuppressor.clear() }
                             }
                         },
                         switchContentDescription = "五连按提示与两分钟音频缓冲",
@@ -341,7 +446,9 @@ internal class SosActivity : ComponentActivity() {
                                 type = "text/plain"
                                 putExtra(Intent.EXTRA_TEXT, message)
                             }
-                            startActivity(Intent.createChooser(send, "选择联系人"))
+                            stopSuppressor.suppress(isSaf = false)
+                            runCatching { startActivity(Intent.createChooser(send, "选择联系人")) }
+                                .onFailure { stopSuppressor.clear() }
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -358,7 +465,9 @@ internal class SosActivity : ComponentActivity() {
                                     putParcelableArrayListExtra(Intent.EXTRA_STREAM, SosShareProvider.issue(queued))
                                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                 }
-                                startActivity(Intent.createChooser(send, "分享可播放的录音"))
+                                stopSuppressor.suppress(isSaf = false)
+                                runCatching { startActivity(Intent.createChooser(send, "分享可播放的录音")) }
+                                    .onFailure { stopSuppressor.clear() }
                             },
                             enabled = queued.isNotEmpty() && !recording,
                             modifier = Modifier.fillMaxWidth()
@@ -397,8 +506,12 @@ internal class SosActivity : ComponentActivity() {
                                 onClick = {
                                     val draft = Intent(Intent.ACTION_SENDTO, Uri.fromParts("smsto", contact, null))
                                         .putExtra("sms_body", message)
+                                    stopSuppressor.suppress(isSaf = false)
                                     runCatching { startActivity(draft) }
-                                        .onFailure { feedback = "无法打开系统短信应用" to BadgeTone.Error }
+                                        .onFailure {
+                                            stopSuppressor.clear()
+                                            feedback = "无法打开系统短信应用" to BadgeTone.Error
+                                        }
                                 },
                                 enabled = SosSmsFallback.allowed(online, sms, contact),
                                 modifier = Modifier.fillMaxWidth()
