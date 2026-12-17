@@ -57,6 +57,18 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x ./gradlew
 
+      - name: Install Android NDK and CMake
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          SDKMANAGER="$(command -v sdkmanager || find "$SDK_ROOT" -name sdkmanager -type f 2>/dev/null | head -n 1)"
+          if [ -z "$SDKMANAGER" ]; then
+            echo "::error::sdkmanager not found under $SDK_ROOT"
+            exit 1
+          fi
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" 'ndk;28.2.13676358' 'cmake;3.22.1'
+
       - name: Run Unit Tests and Lint Gate
         run: ./gradlew :xposed-module:testDebugUnitTest :app:testDebugUnitTest :app:lintDebug --stacktrace
 
@@ -75,9 +87,6 @@ jobs:
           done
           echo "$SIGNING_KEYSTORE_BASE64" | tr -d '\n\r ' | base64 -d > "${{ runner.temp }}/release.jks"
           echo "SIGNING_KEYSTORE_PATH=${{ runner.temp }}/release.jks" >> "$GITHUB_ENV"
-
-      - name: Install Android NDK and CMake
-        run: yes | sdkmanager 'ndk;28.2.13676358' 'cmake;3.22.1' >/dev/null || sdkmanager 'ndk;28.2.13676358' 'cmake;3.22.1'
 
       - name: Build Signed Production Release APKs and Magisk Module
         env:

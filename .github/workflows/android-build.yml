@@ -34,7 +34,16 @@ jobs:
         run: chmod +x ./gradlew
 
       - name: Install Android NDK and CMake
-        run: yes | sdkmanager 'ndk;28.2.13676358' 'cmake;3.22.1' >/dev/null || sdkmanager 'ndk;28.2.13676358' 'cmake;3.22.1'
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          SDKMANAGER="$(command -v sdkmanager || find "$SDK_ROOT" -name sdkmanager -type f 2>/dev/null | head -n 1)"
+          if [ -z "$SDKMANAGER" ]; then
+            echo "::error::sdkmanager not found under $SDK_ROOT"
+            exit 1
+          fi
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" 'ndk;28.2.13676358' 'cmake;3.22.1'
 
       - name: Build Debug and Release APKs
         run: ./gradlew :app:assembleDebug :app:assembleRelease --stacktrace

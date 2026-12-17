@@ -25,7 +25,7 @@ thread_local bool watch_allocations = false;
 thread_local std::size_t allocation_count = 0;
 }
 
-void* operator new(std::size_t size) {
+[[gnu::noinline]] void* operator new(std::size_t size) {
     allocation_count += watch_allocations;
     if (void* ptr = std::malloc(std::max<std::size_t>(size, 1))) {
         return ptr;
@@ -33,8 +33,8 @@ void* operator new(std::size_t size) {
     throw std::bad_alloc{};
 }
 
-void operator delete(void* ptr) noexcept { std::free(ptr); }
-void operator delete(void* ptr, std::size_t) noexcept { std::free(ptr); }
+[[gnu::noinline]] void operator delete(void* ptr) noexcept { std::free(ptr); }
+[[gnu::noinline]] void operator delete(void* ptr, std::size_t) noexcept { std::free(ptr); }
 
 namespace {
 
@@ -567,7 +567,11 @@ void test_ogg_opus_muxer_1s_roundtrip() {
         // Verify RFC 3533 CRC-32 with CRC bytes zeroed
         std::vector<uint8_t> page_copy(bytes.begin() + static_cast<std::ptrdiff_t>(pos),
                                        bytes.begin() + static_cast<std::ptrdiff_t>(pos + page_len));
-        std::memset(page_copy.data() + 22, 0, 4);
+        if (page_copy.size() < 26) {
+            EV_CHECK(false, "Ogg page shorter than header");
+            break;
+        }
+        std::fill_n(page_copy.begin() + 22, 4, uint8_t{0});
         const uint32_t actual_crc = echovault::OggOpusMuxer::compute_ogg_crc32(page_copy);
         EV_CHECK(actual_crc == expected_crc, "Ogg page CRC-32 matches RFC 3533");
 
