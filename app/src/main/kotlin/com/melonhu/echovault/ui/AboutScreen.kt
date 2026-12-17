@@ -76,8 +76,8 @@ internal data class ThirdPartyLicenseEntry(
 
 internal object AboutLinks {
     const val REPOSITORY_URL = "https://github.com/nanguaguag/EchoStone"
-    const val TELEGRAM_URL = "https://t.me/EchoStone"
-    const val TELEGRAM_DISPLAY = "t.me/EchoStone"
+    const val TELEGRAM_URL = "https://t.me/echostone_group"
+    const val TELEGRAM_DISPLAY = "t.me/echostone_group"
     const val LICENSE_NAME = "Apache License 2.0"
 
     val thirdPartyLicenses: List<ThirdPartyLicenseEntry> = listOf(

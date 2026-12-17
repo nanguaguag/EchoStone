@@ -4,6 +4,31 @@
 
 ## Current Status
 
+### GitHub Actions CI/CD, Release Skill, README Banner & `v1.0.0` Release Prep · 2026-12-18
+
+1. **GitHub Actions Workflows (`.github/workflows/`)**:
+   - Added [android-build.yml](../.github/workflows/android-build.yml) (submodules recursive, JDK 21, NDK `28.2.13676358` + CMake `3.22.1`, Debug/Release APKs + production `com.melonhu.echovault` Magisk ZIP artifacts).
+   - Added [android-test.yml](../.github/workflows/android-test.yml) (Magisk `sh -n`, Host C++20 `ctest`, Xposed runtime classpath purity check, `:xposed-module:testDebugUnitTest`, `:app:testDebugUnitTest`, `:app:lintDebug`, test/lint report artifacts).
+   - Added [tag-release.yml](../.github/workflows/tag-release.yml) (tag/dispatch trigger, full host/unit/lint verification gate, keystore secret decoding, signed `com.melonhu.echovault` `arm64-v8a`/`x86_64` Release APKs + Release Magisk ZIP, `verify_v2_apks.py --module` audit, `docs/release-notes/<TAG>.md` body resolution, GitHub Release publish, and optional `Xposed-Modules-Repo/com.melonhu.echovault` metadata sync (`README.md`, `SUMMARY`, `SOURCE_URL`, `appIcon/ic_launcher.png`) + Release publish when `XPOSED_REPO_TOKEN` is set).
+2. **Release Skill & User README (`.agents/skills/release/SKILL.md`, `README.md`)**:
+   - Added [SKILL.md](../.agents/skills/release/SKILL.md) standardizing pre-release collection, version/Magisk manifest bumps, release notes format, C++20/Gradle/Xposed/APK verification gates, and signed tag push flow.
+   - Updated [README.md](../README.md) with centered app icon, title, and shields.io badges (LSPosed, Release, Downloads, License, Telegram `t.me/echostone_group`).
+3. **`v1.0.0` Release Preparation (`versionCode = 5`, `versionName = "1.0.0"`)**:
+   - Updated [app/build.gradle.kts](../app/build.gradle.kts), [magisk-module/module.prop](../magisk-module/module.prop), and [scripts/verify_v4_device.sh](../scripts/verify_v4_device.sh) to `1.0.0` (`versionCode = 5`).
+   - Added [docs/release-notes/v1.0.0.md](release-notes/v1.0.0.md) and [docs/release-notes/README.md](release-notes/README.md).
+4. **Verification**:
+   - `bash scripts/verify_v4_device.sh` (`task-86`):
+     - `1/1 Test #1: echovault_dsp_host_tests ......... Passed 0.09 sec (ECHOVAULT_HAS_OPUS=1)`
+     - `:xposed-module:testDebugUnitTest`, `:app:testDebugUnitTest`, `:app:lintDebug`, `PASS Xposed runtime`
+     - `PASS arm64-v8a 21505984 bytes`, `PASS x86_64 23395072 bytes`, `PASS module 34229319 bytes` (`+8` pre-extracted libs)
+   - Release R8 build + audit (`task-91`):
+     - `./gradlew -PechoInstallId=com.melonhu.echovault -PechoMagiskVariant=release -PechoMagiskAbi=arm64-v8a :app:assembleRelease :app:packageMagiskModule --no-daemon` -> `BUILD SUCCESSFUL`
+     - `python3 scripts/verify_v2_apks.py --module app/build/outputs/magisk/EchoVault-magisk-1.0.0.zip --abi arm64-v8a` -> `PASS arm64-v8a 16259163 bytes, 8 libraries, signature, identity, ZIP and Xposed`, `PASS module 29063306 bytes (+8 pre-extracted libs in system/priv-app/EchoVault/lib/arm64/)`
+5. **Next Focus**:
+   - Configure GitHub Actions repository secrets (`SIGNING_KEYSTORE_BASE64`, `SIGNING_STORE_PASSWORD`, `SIGNING_KEY_ALIAS`, `SIGNING_KEY_PASSWORD`, optional `XPOSED_REPO_TOKEN`) on `nanguaguag/EchoStone`, then push `main` and `v1.0.0` tag (`git push origin main --follow-tags`) to trigger signed Release build & publication.
+
+---
+
 ### UI Copy Conciseness, Home Infinite Scroll & User README · 2026-12-18
 
 1. **App-Wide UI Copy Simplification (`ui/` & `sos/`)**:

@@ -10,7 +10,7 @@ if [ -n "${JAVA_HOME:-}" ]; then
 fi
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
 pkg=com.melonhu.echovault
-module=app/build/outputs/magisk/EchoVault-magisk-0.4.0-v4.zip
+module=app/build/outputs/magisk/EchoVault-magisk-1.0.0.zip
 
 inspect_device() {
     adb devices >/dev/null

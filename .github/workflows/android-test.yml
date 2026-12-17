@@ -1,0 +1,81 @@
+name: CI (Test)
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Host C++ Build Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build
+
+      - name: Validate Magisk Shell Scripts
+        run: |
+          for f in magisk-module/*.sh; do
+            sh -n "$f"
+          done
+
+      - name: Run Host C++20 DSP Tests
+        run: |
+          cmake -S native-audio-engine -B build-host -G Ninja
+          cmake --build build-host
+          ctest --test-dir build-host --output-on-failure --verbose
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x ./gradlew
+
+      - name: Verify Xposed Runtime Classpath
+        run: |
+          report=$(mktemp)
+          ./gradlew :xposed-module:dependencies --configuration debugRuntimeClasspath --no-daemon | tee "$report"
+          python3 - "$report" <<'PY'
+          import pathlib, re, sys
+          text = pathlib.Path(sys.argv[1]).read_text()
+          tree = text.split("debugRuntimeClasspath - ", 1)[1].split("\n\n", 1)[0]
+          deps = re.findall(r'--- ([^ ]+?:[^: ]+):', tree)
+          if sorted(deps) != sorted(["org.jetbrains.kotlin:kotlin-stdlib", "org.jetbrains:annotations"]):
+              raise SystemExit(f"Unexpected Xposed runtime dependencies: {deps}")
+          print("PASS Xposed runtime")
+          PY
+
+      - name: Run Unit Tests and Lint
+        run: ./gradlew :xposed-module:testDebugUnitTest :app:testDebugUnitTest :app:lintDebug --continue --stacktrace
+
+      - name: Upload Test and Lint Reports
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-reports
+          path: |
+            app/build/reports/
+            app/build/test-results/
+            xposed-module/build/reports/
+            xposed-module/build/test-results/
+          if-no-files-found: warn
+          retention-days: 14

@@ -1,4 +1,28 @@
-# EchoStone · 回响之石
+<div align="center">
+<picture>
+<img alt="Icon" src="app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" height="150">
+</picture>
+<h1>回响之石 (EchoStone)</h1>
+
+<p align="center">
+<a href="https://modules.lsposed.org/module/com.melonhu.echovault/">
+<img src="https://img.shields.io/badge/LSPosed-Module-green.svg">
+</a>
+<a href="https://github.com/nanguaguag/EchoStone/releases">
+<img src="https://img.shields.io/github/v/release/nanguaguag/EchoStone?&sort=semver">
+</a>
+<a href="https://github.com/nanguaguag/EchoStone/releases">
+<img src="https://img.shields.io/github/downloads/nanguaguag/EchoStone/total">
+</a>
+<a href="https://github.com/nanguaguag/EchoStone/blob/main/LICENSE">
+<img src="https://img.shields.io/github/license/nanguaguag/EchoStone">
+</a>
+<a href="https://t.me/echostone_group">
+<img src="https://img.shields.io/badge/telegram-blue?logo=telegram&logoColor=white">
+</a>
+</p>
+
+</div>
 
 **EchoStone（回响之石）** 是一款离线优先、本地加密的 Android 个人声学记忆库。它安静记录日常对话、课堂与通话，并将音频与转写文字保存在手机本地，帮你随时回听、检索、整理每日简报与灵感。
 

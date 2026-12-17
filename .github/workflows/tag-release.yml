@@ -1,0 +1,244 @@
+name: Build & Release
+
+on:
+  push:
+    tags:
+      - "v*"
+      - "[0-9]+.*"
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: "Release Tag name (e.g. v1.0.0)"
+        required: true
+        default: "v1.0.0"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          submodules: recursive
+
+      - name: Install Host C++ Build Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build
+
+      - name: Validate Magisk Shell Scripts
+        run: |
+          for f in magisk-module/*.sh; do
+            sh -n "$f"
+          done
+
+      - name: Run Host C++20 DSP Tests
+        run: |
+          cmake -S native-audio-engine -B build-host -G Ninja
+          cmake --build build-host
+          ctest --test-dir build-host --output-on-failure --verbose
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x ./gradlew
+
+      - name: Run Unit Tests and Lint Gate
+        run: ./gradlew :xposed-module:testDebugUnitTest :app:testDebugUnitTest :app:lintDebug --stacktrace
+
+      - name: Decode Release Keystore
+        env:
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          for var in SIGNING_KEYSTORE_BASE64 SIGNING_STORE_PASSWORD SIGNING_KEY_ALIAS SIGNING_KEY_PASSWORD; do
+            if [ -z "${!var}" ]; then
+              echo "::error::Missing required secret: $var"
+              exit 1
+            fi
+          done
+          echo "$SIGNING_KEYSTORE_BASE64" | tr -d '\n\r ' | base64 -d > "${{ runner.temp }}/release.jks"
+          echo "SIGNING_KEYSTORE_PATH=${{ runner.temp }}/release.jks" >> "$GITHUB_ENV"
+
+      - name: Install Android NDK and CMake
+        run: yes | sdkmanager 'ndk;28.2.13676358' 'cmake;3.22.1' >/dev/null || sdkmanager 'ndk;28.2.13676358' 'cmake;3.22.1'
+
+      - name: Build Signed Production Release APKs and Magisk Module
+        env:
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          ./gradlew \
+            -PechoInstallId=com.melonhu.echovault \
+            -PechoMagiskVariant=release \
+            -PechoMagiskAbi=arm64-v8a \
+            "-PechoReleaseStoreFile=${SIGNING_KEYSTORE_PATH}" \
+            "-PechoReleaseStorePassword=${SIGNING_STORE_PASSWORD}" \
+            "-PechoReleaseKeyAlias=${SIGNING_KEY_ALIAS}" \
+            "-PechoReleaseKeyPassword=${SIGNING_KEY_PASSWORD}" \
+            :app:assembleRelease :app:packageMagiskModule --stacktrace
+
+      - name: Audit Production Magisk Module and Binary Alignment
+        run: |
+          MODULE_ZIP=$(ls -1 app/build/outputs/magisk/EchoVault-magisk-*.zip | head -n 1)
+          python3 scripts/verify_v2_apks.py --module "$MODULE_ZIP" --abi arm64-v8a
+
+      - name: Clean Release Keystore
+        if: always()
+        run: rm -f "${{ runner.temp }}/release.jks"
+
+      - name: Prepare Release Assets
+        id: prepare
+        run: |
+          TAG="${{ github.event.inputs.tag_name }}"
+          if [ -z "$TAG" ]; then
+            TAG="${GITHUB_REF_NAME}"
+          fi
+
+          VERSION_CODE=$(jq -r '.elements[0].versionCode // empty' app/build/outputs/apk/release/output-metadata.json 2>/dev/null)
+          VERSION_NAME=$(jq -r '.elements[0].versionName // empty' app/build/outputs/apk/release/output-metadata.json 2>/dev/null)
+
+          if [ -z "$VERSION_CODE" ]; then
+            VERSION_CODE=$(git rev-list --count HEAD)
+          fi
+          if [ -z "$VERSION_NAME" ]; then
+            VERSION_NAME="${TAG#v}"
+          fi
+
+          XPOSED_TAG="${VERSION_CODE}-${VERSION_NAME}"
+
+          mkdir -p release-assets
+          for apk in app/build/outputs/apk/release/*.apk; do
+            [ -f "$apk" ] || continue
+            base=$(basename "$apk" .apk)
+            name="${base#app-}"
+            cp "$apk" "release-assets/EchoStone-${TAG}-${name}.apk"
+          done
+
+          for mod in app/build/outputs/magisk/*.zip; do
+            [ -f "$mod" ] || continue
+            cp "$mod" "release-assets/EchoStone-magisk-${TAG}-arm64-v8a.zip"
+          done
+
+          ls -lh release-assets/
+
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "xposed_tag=$XPOSED_TAG" >> "$GITHUB_OUTPUT"
+          echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+
+      - name: Resolve Release Notes
+        id: changelog
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.prepare.outputs.tag }}"
+          rm -f changelog.md
+          HAS_NOTES_FILE="false"
+
+          git fetch --tags --force 2>/dev/null || true
+
+          NOTES_PATH="docs/release-notes/${TAG}.md"
+          if git cat-file -e "refs/tags/${TAG}:${NOTES_PATH}" 2>/dev/null; then
+            git show "refs/tags/${TAG}:${NOTES_PATH}" > changelog.md
+            HAS_NOTES_FILE="true"
+          elif [ -f "${NOTES_PATH}" ]; then
+            cp "${NOTES_PATH}" changelog.md
+            HAS_NOTES_FILE="true"
+          else
+            git tag -l --format='%(contents)' "$TAG" \
+              | sed '/-----BEGIN PGP SIGNATURE-----/,$d' \
+              | sed 's/\\n/\n/g' > changelog.md
+          fi
+
+          if [ ! -s changelog.md ] || [ -z "$(tr -d '[:space:]' < changelog.md)" ]; then
+            TAG_SHA=$(curl -s -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
+              "https://api.github.com/repos/${{ github.repository }}/git/ref/tags/${TAG}" \
+              | jq -r '.object.sha // empty')
+            if [ -n "$TAG_SHA" ]; then
+              curl -s -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
+                "https://api.github.com/repos/${{ github.repository }}/git/tags/${TAG_SHA}" \
+                | jq -r '.message // empty' > changelog.md
+            fi
+          fi
+
+          if [ ! -s changelog.md ] || [ -z "$(tr -d '[:space:]' < changelog.md)" ]; then
+            echo "See changelog at: https://github.com/${{ github.repository }}/releases/tag/${TAG}" > changelog.md
+          fi
+
+          echo "has_notes_file=$HAS_NOTES_FILE" >> "$GITHUB_OUTPUT"
+
+      - name: Create GitHub Release and Upload Assets
+        id: create_release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.prepare.outputs.tag }}
+          name: "EchoStone ${{ steps.prepare.outputs.tag }}"
+          body_path: changelog.md
+          generate_release_notes: ${{ steps.changelog.outputs.has_notes_file != 'true' }}
+          files: release-assets/*
+
+      - name: Sync Metadata to Xposed-Modules-Repo
+        if: ${{ env.HAVE_TOKEN == 'true' }}
+        env:
+          HAVE_TOKEN: ${{ secrets.XPOSED_REPO_TOKEN != '' }}
+          XPOSED_REPO_TOKEN: ${{ secrets.XPOSED_REPO_TOKEN }}
+        run: |
+          SRC_DIR="$GITHUB_WORKSPACE"
+          XPOSED_DIR="${{ runner.temp }}/xposed-repo"
+          rm -rf "$XPOSED_DIR"
+          git clone "https://x-access-token:${XPOSED_REPO_TOKEN}@github.com/Xposed-Modules-Repo/com.melonhu.echovault.git" "$XPOSED_DIR"
+          cd "$XPOSED_DIR"
+          if ! git rev-parse --verify HEAD >/dev/null 2>&1; then
+            git checkout -B main
+          fi
+
+          printf '.DS_Store\n' > .gitignore
+          printf '离线优先、本地加密的个人声学记忆库，支持静默录音、离线转写、声纹识别、语义搜索、通话录制与防杀守护。\n' > SUMMARY
+          printf 'https://github.com/nanguaguag/EchoStone\n' > SOURCE_URL
+          mkdir -p appIcon
+          cp "${SRC_DIR}/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" appIcon/ic_launcher.png
+          sed 's|app/src/main/res/mipmap-xxxhdpi/ic_launcher.png|./appIcon/ic_launcher.png|g' "${SRC_DIR}/README.md" > README.md
+
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add .gitignore SUMMARY SOURCE_URL appIcon/ic_launcher.png README.md
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(xposed-repo): sync metadata for ${{ steps.prepare.outputs.tag }}"
+            git push -u origin HEAD:main
+          else
+            echo "Xposed-Modules-Repo metadata already up to date"
+          fi
+          rm -rf "$XPOSED_DIR"
+
+      - name: Push Release to Xposed-Modules-Repo
+        if: ${{ env.HAVE_TOKEN == 'true' }}
+        env:
+          HAVE_TOKEN: ${{ secrets.XPOSED_REPO_TOKEN != '' }}
+        uses: softprops/action-gh-release@v2
+        with:
+          token: ${{ secrets.XPOSED_REPO_TOKEN }}
+          repository: Xposed-Modules-Repo/com.melonhu.echovault
+          tag_name: ${{ steps.prepare.outputs.xposed_tag }}
+          target_commitish: main
+          name: "Release ${{ steps.prepare.outputs.xposed_tag }}"
+          body_path: changelog.md
+          generate_release_notes: false
+          files: release-assets/*
