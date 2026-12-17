@@ -49,6 +49,8 @@ internal data class TimelineState(
     val filters: SearchFilters = SearchFilters(),
     val hits: List<Triple<SegmentRecord, String, Long>> = emptyList(),
     val totalSegments: Long = 0L,
+    val hasMore: Boolean = false,
+    val loadingMore: Boolean = false,
     val conflicts: Set<String> = emptySet(),
     val speakers: List<String> = emptyList(),
     val cells: List<String> = emptyList(),
@@ -95,6 +97,11 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
     private var playback: Job? = null
     private var detail: Job? = null
     private var foregroundWatcherJob: Job? = null
+    private var loadMoreJob: Job? = null
+    private val loadMoreLock = Mutex()
+    @Volatile private var pagedFilter: SearchFilters? = null
+    @Volatile private var nextRawOffset: Int = 0
+    @Volatile private var loadedItemTarget: Int = HOME_PAGE_SIZE
     private val audioLock = kotlinx.coroutines.sync.Mutex()
     private val storeLazy = lazy { SqlcipherSegmentStore(app, storage) }
     private val store: SqlcipherSegmentStore get() = storeLazy.value
@@ -154,9 +161,25 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
         try {
             val start = VerificationMetrics.now()
             val term = filter.term.trim()
-            val lexical = store.timeline(
-                term, filter.source, filter.emotion, filter.anchor, filter.speaker, filter.cell,
-                filter.inspirationOnly, pinnedOnly = filter.pinnedOnly, minTokens = filter.minTokens
+            val sameFilter = pagedFilter == filter
+            if (!sameFilter) {
+                loadMoreJob?.cancel()
+                nextRawOffset = 0
+                loadedItemTarget = HOME_PAGE_SIZE
+            }
+            val pageSize = if (filter.related) 100 else maxOf(HOME_PAGE_SIZE, loadedItemTarget)
+            val page = store.timelinePage(
+                term = term,
+                source = filter.source,
+                emotion = filter.emotion,
+                anchor = filter.anchor,
+                speaker = filter.speaker,
+                cell = filter.cell,
+                inspirationOnly = filter.inspirationOnly,
+                pinnedOnly = filter.pinnedOnly,
+                minTokens = filter.minTokens,
+                rawOffset = 0,
+                pageSize = pageSize
             )
             val results = if (filter.related) {
                 val models = ModelManager(storage)
@@ -166,8 +189,8 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
                     }.getOrNull()
                 } else null
                 currentCoroutineContext().ensureActive()
-                runCatching { store.related(lexical, query, minTokens = filter.minTokens) }.getOrDefault(lexical)
-            } else lexical
+                runCatching { store.related(page.items, query, minTokens = filter.minTokens) }.getOrDefault(page.items)
+            } else page.items
             val elapsed = VerificationMetrics.now() - start
             if (term.codePointCount(0, term.length) >= 3) {
                 VerificationMetrics.record(app, "search_ms", elapsed)
@@ -180,6 +203,12 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
             val openSelected = state.value.selected
             val refreshedTurns = openSelected?.let { sel ->
                 runCatching { store.transcripts.utterancesForSegment(sel.segmentUuid) }.getOrNull()
+            }
+            val hasMore = !filter.related && page.hasMore
+            if (state.value.filters == filter) {
+                pagedFilter = filter
+                nextRawOffset = if (filter.related) 0 else page.nextRawOffset
+                loadedItemTarget = maxOf(HOME_PAGE_SIZE, results.size)
             }
             mutable.update {
                 if (it.filters == filter) {
@@ -196,6 +225,8 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
                         filters = nextFilters,
                         hits = results,
                         totalSegments = totalSegments,
+                        hasMore = hasMore,
+                        loadingMore = false,
                         conflicts = conflicts,
                         anchors = anchors,
                         speakers = speakers,
@@ -217,7 +248,61 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
-            mutable.update { it.copy(status = "暂时无法读取加密索引") }
+            mutable.update { it.copy(loadingMore = false, status = "暂时无法读取加密索引") }
+        }
+    }
+
+    fun loadMore() {
+        if (duressClosed || com.melonhu.echovault.crypto.DuressWipeManager.isDuressTripped()) return
+        val snapshot = state.value
+        if (snapshot.loadingMore || !snapshot.hasMore || snapshot.filters.related) return
+        if (loadMoreJob?.isActive == true) return
+        val filter = snapshot.filters
+        loadMoreJob = viewModelScope.launch(Dispatchers.IO) {
+            loadMoreLock.withLock {
+                if (state.value.filters != filter || !state.value.hasMore) return@withLock
+                mutable.update { if (it.filters == filter) it.copy(loadingMore = true) else it }
+                try {
+                    val page = store.timelinePage(
+                        term = filter.term.trim(),
+                        source = filter.source,
+                        emotion = filter.emotion,
+                        anchor = filter.anchor,
+                        speaker = filter.speaker,
+                        cell = filter.cell,
+                        inspirationOnly = filter.inspirationOnly,
+                        pinnedOnly = filter.pinnedOnly,
+                        minTokens = filter.minTokens,
+                        rawOffset = nextRawOffset,
+                        pageSize = HOME_PAGE_SIZE
+                    )
+                    currentCoroutineContext().ensureActive()
+                    mutable.update { cur ->
+                        if (cur.filters != filter) return@update cur.copy(loadingMore = false)
+                        val seen = HashSet<Pair<String, Long>>(cur.hits.size + page.items.size)
+                        val merged = ArrayList<Triple<SegmentRecord, String, Long>>(cur.hits.size + page.items.size)
+                        for (hit in cur.hits) {
+                            if (seen.add(hit.first.segmentUuid to hit.third)) merged.add(hit)
+                        }
+                        for (hit in page.items) {
+                            if (seen.add(hit.first.segmentUuid to hit.third)) merged.add(hit)
+                        }
+                        pagedFilter = filter
+                        nextRawOffset = page.nextRawOffset
+                        loadedItemTarget = maxOf(HOME_PAGE_SIZE, merged.size)
+                        cur.copy(
+                            hits = merged,
+                            hasMore = page.hasMore,
+                            loadingMore = false
+                        )
+                    }
+                } catch (cancel: CancellationException) {
+                    mutable.update { it.copy(loadingMore = false) }
+                    throw cancel
+                } catch (_: Exception) {
+                    mutable.update { it.copy(loadingMore = false) }
+                }
+            }
         }
     }
 
@@ -794,6 +879,7 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
                             if (asset == ModelManager.qwen) {
                                 com.melonhu.echovault.core.ai.LocalLlmEngine.invalidateVerifyCache(app)
                             }
+                            ModelManager.invalidateCache(storage.ceModelsDir(), asset)
                             if (asset in ModelManager.kws && !ModelManager.kws.all { manager.installed(it) }) {
                                 app.getSharedPreferences("kws", 0).edit().remove("phrase").commit()
                                 runCatching {
@@ -809,6 +895,7 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
                             if (asset == ModelManager.qwen) {
                                 com.melonhu.echovault.core.ai.LocalLlmEngine.invalidateVerifyCache(app)
                             }
+                            ModelManager.invalidateCache(storage.ceModelsDir(), asset)
                             if (asset in ModelManager.kws && !ModelManager.kws.all { manager.installed(it) }) {
                                 app.getSharedPreferences("kws", 0).edit().remove("phrase").commit()
                                 runCatching {
@@ -825,8 +912,8 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
                 val modelsDir = storage.ceModelsDir()
                 val models = ModelManager.assets.associate { item ->
                     val ok = when {
-                        verifyAllChecksums -> runCatching { manager.verified(item) }.isSuccess
-                        item == asset && !delete -> runCatching { manager.verified(item) }.isSuccess
+                        verifyAllChecksums -> runCatching { manager.verified(item, forceFull = true) }.isSuccess
+                        item == asset && !delete -> runCatching { manager.verified(item, forceFull = true) }.isSuccess
                         else -> {
                             val f = File(modelsDir, item.name)
                             f.isFile && f.length() == item.size
@@ -872,6 +959,8 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
         }
         playback?.cancel()
         detail?.cancel()
+        loadMoreJob?.cancel()
+        loadMoreJob = null
         foregroundWatcherJob?.cancel()
         foregroundWatcherJob = null
         viewModelScope.coroutineContext.cancelChildren()
@@ -887,7 +976,7 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
     }
 
     override fun onCleared() {
-        val activeJobs = listOfNotNull(playback, detail, foregroundWatcherJob)
+        val activeJobs = listOfNotNull(playback, detail, loadMoreJob, foregroundWatcherJob)
         activeJobs.forEach { it.cancel() }
         val (runningDownloads, conns) = synchronized(downloadLock) {
             val jobs = downloadJobs.values.toList()
@@ -910,5 +999,9 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
                 }
             }
         }
+    }
+
+    private companion object {
+        const val HOME_PAGE_SIZE = 50
     }
 }

@@ -74,11 +74,17 @@ internal class AcousticCounts {
     }
 }
 
-internal class AudioHealthTagger(private val models: ModelManager, private val checkpoint: () -> Unit) {
+internal class AudioHealthTagger(
+    private val models: ModelManager,
+    private val sharedTagger: AudioTagging? = null,
+    private val sharedKws: KeywordSpotter? = null,
+    private val checkpoint: () -> Unit
+) {
     fun analyze(input: InputStream, sleep: Boolean, phrase: String): String {
-        val tagger = AudioTagging(null, AudioTaggingConfig().apply {
+        val ownsTagger = sharedTagger == null
+        val tagger = sharedTagger ?: AudioTagging(null, AudioTaggingConfig().apply {
             model.ced = models.verified(ModelManager.ced).path
-            model.numThreads = 2
+            model.numThreads = optimalOnnxThreads()
             model.debug = false
             labels = models.verified(ModelManager.labels).path
             topK = 10
@@ -86,14 +92,15 @@ internal class AudioHealthTagger(private val models: ModelManager, private val c
         val detector = KwsTriggerDetector(phrase)
         try {
             checkpoint()
-            val kws = if (phrase.isBlank()) null else runCatching {
+            val ownsKws = sharedKws == null && phrase.isNotBlank()
+            val kws = sharedKws ?: if (phrase.isBlank()) null else runCatching {
                 KeywordSpotter(null, KeywordSpotterConfig().apply {
                     modelConfig.transducer.encoder = models.verified(ModelManager.encoder).path
                     modelConfig.transducer.decoder = models.verified(ModelManager.decoder).path
                     modelConfig.transducer.joiner = models.verified(ModelManager.joiner).path
                     modelConfig.tokens = models.verified(ModelManager.kwsTokens).path
                     modelConfig.debug = false
-                    modelConfig.numThreads = 1
+                    modelConfig.numThreads = minOf(2, optimalOnnxThreads())
                     keywordsFile = models.verified(ModelManager.keywords).path
                 })
             }.getOrNull()
@@ -193,11 +200,11 @@ internal class AudioHealthTagger(private val models: ModelManager, private val c
                     samples.fill(0f)
                 }
             } finally {
-                kws?.release()
+                if (ownsKws) kws?.release()
             }
         } finally {
             detector.reset()
-            tagger.release()
+            if (ownsTagger) tagger.release()
         }
     }
 }

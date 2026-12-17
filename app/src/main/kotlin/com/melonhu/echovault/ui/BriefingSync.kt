@@ -102,8 +102,8 @@ internal fun BriefingSync(items: List<ActionItem>, beforePicker: () -> Unit) {
     }
 
     TonalSectionCard(
-        title = "本地同步 · 日历与 Obsidian",
-        subtitle = "导出至本机指定目录或本地系统日历，全程离线不经云端。",
+        title = "日历与 Obsidian 同步",
+        subtitle = "纯本地导出，不经云端",
         icon = Icons.Outlined.Share,
         badge = {
             StatusBadge(
@@ -134,7 +134,7 @@ internal fun BriefingSync(items: List<ActionItem>, beforePicker: () -> Unit) {
 
         VaultDivider()
         Text(
-            "选择本机 Obsidian 文件夹后，将明文导出最新日报、待办、沟通教练与健康指标，并在夜间完成日报后自动更新同名文件。",
+            "绑定本地目录后，自动导出并更新最新日报、待办与健康摘要。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -150,9 +150,9 @@ internal fun BriefingSync(items: List<ActionItem>, beforePicker: () -> Unit) {
                             try {
                                 val synced = withContext(Dispatchers.IO) { syncRecentNotes() }
                                 status = if (synced > 0) {
-                                    "已补齐同步近 $synced 份 Markdown 日报至选定目录" to BadgeTone.Success
+                                    "已同步近 $synced 份 Markdown 日报" to BadgeTone.Success
                                 } else {
-                                    "当前暂无近 7 日每日简报可导出" to BadgeTone.Warning
+                                    "近 7 日暂无可导出日报" to BadgeTone.Warning
                                 }
                             } catch (cancel: CancellationException) {
                                 throw cancel
@@ -201,7 +201,7 @@ internal fun BriefingSync(items: List<ActionItem>, beforePicker: () -> Unit) {
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        "将勾选的摘要与回听链接按简报日期写入全天事件，点选下方日历名称确认写入。",
+                        "按简报日期写入全天事件，点选目标日历确认。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

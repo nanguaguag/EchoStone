@@ -261,4 +261,18 @@ class UiDesignSystemTest {
         )
         assertEquals(AppRoute.Root, restored.current)
     }
+
+    @Test
+    fun timelineStatePaginationDefaultsAndModel() {
+        val initial = TimelineState()
+        assertFalse(initial.hasMore)
+        assertFalse(initial.loadingMore)
+        val page = com.melonhu.echovault.storage.SqlcipherSegmentStore.TimelinePage(
+            items = emptyList(),
+            nextRawOffset = 50,
+            hasMore = true
+        )
+        assertEquals(50, page.nextRawOffset)
+        assertTrue(page.hasMore)
+    }
 }

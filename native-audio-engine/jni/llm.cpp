@@ -6,6 +6,7 @@
 #include <atomic>
 #include <climits>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -138,7 +139,11 @@ size_t utf8_safe_len(std::string_view text, size_t max_bytes) {
     return i;
 }
 
-std::optional<std::string> generate(const char* path, const std::string& prompt, uint64_t start_epoch) {
+std::optional<std::string> generate(
+    const char* path,
+    const std::string& prompt,
+    uint64_t start_epoch,
+    const std::function<bool(std::string_view)>& on_chunk = {}) {
     std::lock_guard<std::mutex> guard(g_model_mutex);
     if (is_cancelled(start_epoch)) return std::nullopt;
     g_cancel_requested.store(false, std::memory_order_release);
@@ -193,6 +198,7 @@ std::optional<std::string> generate(const char* path, const std::string& prompt,
     llama_sampler_chain_add(sampler.get(), greedy);
 
     std::string out;
+    std::string pending_utf8;
     std::vector<char> piece(256);
     for (int i = 0; i < 320; ++i) {
         if (is_cancelled(start_epoch)) return std::nullopt;
@@ -210,10 +216,21 @@ std::optional<std::string> generate(const char* path, const std::string& prompt,
         if (out.size() + static_cast<size_t>(n) > 16384) {
             const size_t safe = utf8_safe_len(std::string_view(piece.data(), static_cast<size_t>(n)),
                                               16384 - out.size());
-            out.append(piece.data(), safe);
+            if (safe > 0) {
+                out.append(piece.data(), safe);
+                if (on_chunk) pending_utf8.append(piece.data(), safe);
+            }
             break;
         }
         out.append(piece.data(), static_cast<size_t>(n));
+        if (on_chunk && n > 0) {
+            pending_utf8.append(piece.data(), static_cast<size_t>(n));
+            const size_t safe = utf8_safe_len(pending_utf8, pending_utf8.size());
+            if (safe > 0) {
+                if (!on_chunk(std::string_view(pending_utf8.data(), safe))) return std::nullopt;
+                pending_utf8.erase(0, safe);
+            }
+        }
         if (is_cancelled(start_epoch)) return std::nullopt;
         if (llama_decode(ctx.get(), llama_batch_get_one(&token, 1))) {
             __android_log_print(ANDROID_LOG_WARN, kLogTag, "step llama_decode stopped at token=%d", i);
@@ -222,6 +239,10 @@ std::optional<std::string> generate(const char* path, const std::string& prompt,
     }
     if (is_cancelled(start_epoch)) return std::nullopt;
     out.resize(utf8_safe_len(out, 16384));
+    if (on_chunk && !pending_utf8.empty()) {
+        const size_t safe = utf8_safe_len(pending_utf8, pending_utf8.size());
+        if (safe > 0 && !on_chunk(std::string_view(pending_utf8.data(), safe))) return std::nullopt;
+    }
     return out;
 }
 } // namespace
@@ -251,6 +272,74 @@ Java_com_melonhu_echovault_core_ai_LocalLlmEngine_generateBytes(
         env->ReleaseStringUTFChars(file, raw_path);
         const uint64_t start_epoch = g_cancel_epoch.load(std::memory_order_acquire);
         const auto out = generate(model_path.c_str(), prompt, start_epoch);
+        if (!out) return nullptr;
+        auto result = env->NewByteArray(static_cast<jsize>(out->size()));
+        if (!result || env->ExceptionCheck()) return nullptr;
+        if (!out->empty()) {
+            env->SetByteArrayRegion(result, 0, static_cast<jsize>(out->size()),
+                                    reinterpret_cast<const jbyte*>(out->data()));
+        }
+        return env->ExceptionCheck() ? nullptr : result;
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_melonhu_echovault_core_ai_LocalLlmEngine_generateBytesStreaming(
+    JNIEnv* env, jobject, jstring file, jbyteArray input, jobject listener) {
+    if (!file || !input || env->ExceptionCheck()) return nullptr;
+    try {
+        const auto size = env->GetArrayLength(input);
+        if (env->ExceptionCheck() || size <= 0 || size > 8192) return nullptr;
+        std::string prompt(static_cast<size_t>(size), ' ');
+        env->GetByteArrayRegion(input, 0, size, reinterpret_cast<jbyte*>(prompt.data()));
+        if (env->ExceptionCheck()) return nullptr;
+        const char* raw_path = env->GetStringUTFChars(file, nullptr);
+        if (!raw_path || env->ExceptionCheck()) {
+            if (raw_path) env->ReleaseStringUTFChars(file, raw_path);
+            return nullptr;
+        }
+        std::string model_path;
+        try {
+            model_path.assign(raw_path);
+        } catch (...) {
+            env->ReleaseStringUTFChars(file, raw_path);
+            throw;
+        }
+        env->ReleaseStringUTFChars(file, raw_path);
+
+        jmethodID on_chunk = nullptr;
+        if (listener) {
+            jclass cls = env->GetObjectClass(listener);
+            if (!cls || env->ExceptionCheck()) return nullptr;
+            on_chunk = env->GetMethodID(cls, "onChunk", "([B)V");
+            env->DeleteLocalRef(cls);
+            if (!on_chunk || env->ExceptionCheck()) return nullptr;
+        }
+        auto emit = [env, listener, on_chunk](std::string_view sv) -> bool {
+            if (!listener || !on_chunk || sv.empty()) return true;
+            if (env->ExceptionCheck()) return false;
+            jbyteArray arr = env->NewByteArray(static_cast<jsize>(sv.size()));
+            if (!arr || env->ExceptionCheck()) return false;
+            env->SetByteArrayRegion(arr, 0, static_cast<jsize>(sv.size()),
+                                    reinterpret_cast<const jbyte*>(sv.data()));
+            if (env->ExceptionCheck()) {
+                env->DeleteLocalRef(arr);
+                return false;
+            }
+            env->CallVoidMethod(listener, on_chunk, arr);
+            env->DeleteLocalRef(arr);
+            if (env->ExceptionCheck()) {
+                env->ExceptionClear();
+                return false;
+            }
+            return true;
+        };
+
+        const uint64_t start_epoch = g_cancel_epoch.load(std::memory_order_acquire);
+        const auto out = generate(model_path.c_str(), prompt, start_epoch,
+                                  listener ? std::function<bool(std::string_view)>(emit) : std::function<bool(std::string_view)>{});
         if (!out) return nullptr;
         auto result = env->NewByteArray(static_cast<jsize>(out->size()));
         if (!result || env->ExceptionCheck()) return nullptr;

@@ -150,7 +150,7 @@ internal fun VoiceprintManagerSubpage(
             icon = { Icon(Icons.Outlined.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
             title = { Text("删除声纹「${target.label}」？") },
             text = {
-                Text("将移除该声纹特征，并清除所有历史录音中归属于「${target.label}」的说话人标记。原录音与转写文字本身不会被删除。")
+                Text("将移除声纹特征并清除说话人标记，原录音与转写保留。")
             },
             confirmButton = {
                 Button(
@@ -257,14 +257,14 @@ internal fun VoiceprintManagerSubpage(
                     item(key = "empty") {
                         EmptyStateCard(
                             icon = Icons.Outlined.GraphicEq,
-                            title = "尚未登记任何声纹",
-                            subtitle = "打开任意收藏录音详情页，长按 1 秒以上的说话人时段即可登记授权声纹或指定为「我」。"
+                            title = "尚未登记声纹",
+                            subtitle = "在收藏录音详情页长按 ≥1 秒气泡可登记声纹。"
                         )
                     }
                 } else {
                     item(key = "guide") {
                         Text(
-                            text = "点按声纹卡片展开其绑定的录音片段；可切换「我」的身份（本人发言将自动靠右显示），或取消单条录音的声纹绑定。",
+                            text = "点按卡片展开绑定录音，可切换「我」或解绑。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

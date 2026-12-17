@@ -49,4 +49,28 @@ class AiModelAndParserTest {
         assertEquals("你好", row.text)
         assertEquals(1250L, SenseVoiceParser.millis(20000))
     }
+
+    @Test
+    fun verifiedUsesFastCacheUntilForceFullOrInvalidated() {
+        val bytes = ByteArray(160_000) { (it % 251).toByte() }
+        val digest = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        val asset = ModelAsset("cached_test.onnx", bytes.size.toLong(), digest)
+        val storage = StorageTierManager(temp.root, { temp.root }, { true })
+        val modelsDir = storage.ceModelsDir().apply { mkdirs() }
+        ModelManager.importVerified(modelsDir, asset) { bytes.inputStream() }
+        val manager = ModelManager(storage)
+        val file = manager.verified(asset)
+        assertTrue(File(modelsDir, ".verified.cache").isFile)
+        // Corrupt middle byte while keeping size & mtime constant: fast cache hits, forceFull rejects.
+        val mtime = file.lastModified()
+        java.io.RandomAccessFile(file, "rw").use { raf ->
+            raf.seek(80_000L)
+            raf.write(bytes[80_000].toInt() xor 0xFF)
+        }
+        file.setLastModified(mtime)
+        assertEquals(file.path, manager.verified(asset, forceFull = false).path)
+        assertThrows(IOException::class.java) { manager.verified(asset, forceFull = true) }
+        ModelManager.invalidateCache(modelsDir, asset)
+        assertThrows(IOException::class.java) { manager.verified(asset, forceFull = false) }
+    }
 }

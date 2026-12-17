@@ -165,7 +165,7 @@ internal fun HealthAnalyticsCharts(metrics: List<DailyHealthMetric>, history: Ac
             }
         }
         Text(
-            "按行从旧到新排列（每行一晚，按片段开始小时统计）。颜色越深活动越密集，浅底含未采集时段。",
+            "按行从旧到新，颜色越深活动越密集。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )

@@ -77,6 +77,13 @@ class LocalLlmPolicyAndDigestTest {
         val (outline, quiz) = DigestFormat.parseClassroomNotes("提纲：\n1. 卷积网络\n\n自测：\nQ1: 步长作用？")
         assertTrue(outline.contains("卷积网络"))
         assertTrue(quiz.contains("步长作用"))
+
+        val longTranscript = (1..120).joinToString("\n") { idx -> "第${idx}句：这是课堂实时转录的长文本内容，用于测试全局记忆分段合并。" }
+        val split = DigestFormat.splitClassroomTranscript(longTranscript, maxChunkChars = 800, maxChunks = 4)
+        assertEquals(4, split.size)
+        assertTrue(split.first().contains("第1句"))
+        assertTrue(split.last().contains("第120句"))
+        assertTrue(DigestFormat.classroomChunkSummaryPrompt(split[0], 1, 4).contains("第 1/4 段"))
     }
 
     @Test fun communicationCoachComputesFillersRateAndInterruptions() {

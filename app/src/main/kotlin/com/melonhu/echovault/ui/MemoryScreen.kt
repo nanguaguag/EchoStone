@@ -56,6 +56,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -129,6 +130,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -783,9 +786,9 @@ private fun EchoHome(
                         },
                         subtitle = when {
                             hasHiddenRecordings ->
-                                "共有 ${state.totalSegments} 条录音因未转写或不足 2 字被默认隐藏"
-                            f == SearchFilters() -> "轻点左上角状态胶囊即可开启静默记录"
-                            else -> "换个关键词试试，或清除当前筛选"
+                                "共有 ${state.totalSegments} 条录音未转写或不足 2 字"
+                            f == SearchFilters() -> "点按左上角即可开启录音"
+                            else -> "可更换关键词或清除筛选"
                         },
                         action = when {
                             hasHiddenRecordings -> {
@@ -799,7 +802,25 @@ private fun EchoHome(
                     )
                 }
             } else {
+                val listState = rememberLazyListState()
+                LaunchedEffect(f) {
+                    if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
+                        listState.scrollToItem(0)
+                    }
+                }
+                LaunchedEffect(listState, state.hasMore, state.loadingMore, state.hits.size) {
+                    snapshotFlow {
+                        val info = listState.layoutInfo
+                        val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+                        info.totalItemsCount > 0 && lastVisible >= info.totalItemsCount - 6
+                    }.distinctUntilChanged().collect { nearBottom ->
+                        if (nearBottom && state.hasMore && !state.loadingMore) {
+                            vm.loadMore()
+                        }
+                    }
+                }
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     contentPadding = PaddingValues(top = 2.dp, bottom = VaultDimens.BottomNavClearance)
@@ -815,6 +836,41 @@ private fun EchoHome(
                             hasConflict = row.segmentUuid in state.conflicts,
                             onClick = { vm.open(row, offset) }
                         )
+                    }
+                    if (state.loadingMore || state.hasMore || state.hits.size >= 15) {
+                        item(key = "timeline_load_more_footer") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                when {
+                                    state.loadingMore -> Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            strokeWidth = 2.dp
+                                        )
+                                        Text(
+                                            text = "正在加载…",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    state.hasMore -> TextButton(onClick = vm::loadMore) {
+                                        Text("加载更多")
+                                    }
+                                    else -> Text(
+                                        text = "已显示全部 ${state.hits.size} 条",
+                                        style = MaterialTheme.typography.labelSmall.tabular(),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -950,7 +1006,7 @@ private fun AiPipelineStatusSheet(
             }
 
             Text(
-                text = "手动开始后会以前台服务持续运行，应用切至后台也不会暂停（仍受温控与内存安全保护）。",
+                text = "设为后台持续运行，切至后台不暂停。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -1507,8 +1563,8 @@ private fun Conversation(
                         }
                     }
                     Text(
-                        text = if (isPinned) "请确认已获本人同意；确认后将立即提取该时段声纹并更新本录音说话人。"
-                        else "请确认已获本人同意；确认后将自动收藏本录音、提取声纹并更新说话人。",
+                        text = if (isPinned) "确认已获授权后提取声纹并更新说话人。"
+                        else "确认已获授权后收藏录音、提取声纹并更新说话人。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1528,7 +1584,7 @@ private fun Conversation(
                     ) {
                         Checkbox(self, { self = it })
                         Text(
-                            "这是我的声音（勾选显示「本人 · 称呼」并靠右；不勾选显示「已授权 · 称呼」，保持靠左）",
+                            "这是我的声音（勾选后标记为「本人」并靠右）",
                             style = MaterialTheme.typography.bodySmall
                         )
                     }
@@ -1756,13 +1812,13 @@ private fun Conversation(
                         EmptyStateCard(
                             icon = Icons.Outlined.GraphicEq,
                             title = "暂无文字转写",
-                            subtitle = "你可以直接拖动下方波形或点击播放收听原声。"
+                            subtitle = "拖动波形或点击播放即可收听。"
                         )
                     }
                 } else {
                     item {
                         Text(
-                            text = "长按任意 ≥1 秒的对话气泡可登记声纹",
+                            text = "长按 ≥1 秒气泡可登记声纹",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 4.dp)
@@ -1855,50 +1911,50 @@ internal val modelCapabilityGroups: List<ModelCapabilityGroup> = listOf(
     ModelCapabilityGroup(
         id = "asr",
         title = "语音转写与情绪",
-        description = "多语种离线语音转文字、情绪识别与课堂实时字幕。",
-        constraintHint = "SenseVoice · 夜间充电自动转写，或课堂模式实时运行",
+        description = "多语种离线转写、情绪与课堂字幕。",
+        constraintHint = "SenseVoice · 离线转写与字幕",
         assets = listOf(ModelManager.sense, ModelManager.tokens)
     ),
     ModelCapabilityGroup(
         id = "rag",
         title = "中文语义理解",
-        description = "按意思搜记忆、外挂大脑智能问答召回。",
-        constraintHint = "BGE-small-zh · 夜间建立索引，搜索时本地实时匹配",
+        description = "语义检索与外挂大脑问答。",
+        constraintHint = "BGE-small-zh · 本地向量索引",
         assets = listOf(ModelManager.bge, ModelManager.vocab)
     ),
     ModelCapabilityGroup(
         id = "llm",
         title = "每日简报与本地问答",
-        description = "自动总结每日简报、提取待办与课堂提纲自测。",
-        constraintHint = "Qwen 3B · 需至少 8 GB 内存，充电休息时自动运行",
+        description = "每日简报、待办与课堂提纲。",
+        constraintHint = "Qwen 3B · 需 ≥8 GB 内存",
         assets = listOf(ModelManager.qwen)
     ),
     ModelCapabilityGroup(
         id = "health",
         title = "睡眠与声音健康",
-        description = "识别夜间鼾声、磨牙、咳嗽、喷嚏与呼吸间隔。",
-        constraintHint = "CED AudioSet · 夜间自动分析，仅作日常趋势参考",
+        description = "夜间鼾声、磨牙、咳嗽与呼吸间隔。",
+        constraintHint = "CED AudioSet · 仅作趋势参考",
         assets = listOf(ModelManager.ced, ModelManager.labels)
     ),
     ModelCapabilityGroup(
         id = "speaker",
         title = "说话人识别与路人脱敏",
-        description = "区分本人与他人气泡，支持夜间抹除未登记路人原声。",
-        constraintHint = "CAM++ · 需在收藏片段中先登记授权声纹",
+        description = "区分本人与他人，可抹除路人原声。",
+        constraintHint = "CAM++ · 需先登记声纹",
         assets = listOf(ModelManager.camp)
     ),
     ModelCapabilityGroup(
         id = "vad",
         title = "精准人声过滤",
-        description = "更精准地跳过静默和环境底噪，减少无效存储与耗电。",
-        constraintHint = "Silero VAD · 未安装时自动使用基础音量门限过滤",
+        description = "过滤静默与底噪，减少无效存储。",
+        constraintHint = "Silero VAD · 可选精准过滤",
         assets = listOf(ModelManager.silero)
     ),
     ModelCapabilityGroup(
         id = "kws",
         title = "灵感语音唤醒词",
-        description = "说出指定短语时自动为片段打标「灵感」并收藏。",
-        constraintHint = "WenetSpeech KWS · 5 个文件共用一个 32.7 MB 官方包",
+        description = "说出短语自动打标「灵感」并收藏。",
+        constraintHint = "WenetSpeech KWS · 32.7 MB",
         assets = ModelManager.kws
     )
 )
@@ -1947,13 +2003,13 @@ internal fun ModelsSection(
         item {
             TonalSectionCard(
                 title = "离线语音与摘要引擎",
-                subtitle = "所有模型均在手机本地运行，不上传任何语音。",
+                subtitle = "全部模型本地运行，不上传语音。",
                 icon = Icons.Outlined.Memory,
                 tone = VaultSurfaceTone.Primary,
                 action = {
                     HelpInfoButton(
-                        title = "离线模型与安全校验",
-                        body = "全部模型文件均来自官方开源仓库，下载与导入时会校验文件大小与 SHA-256 指纹，并隔离保存在本机加密私有目录。本地离线转录策略可在下方自由设置，云端冷归档上传仍保持「充电 + 熄屏 + Wi-Fi」严格约束。"
+                        title = "模型与安全校验",
+                        body = "下载与导入均校验 SHA-256 指纹并存放在本机加密目录；云端归档严格限制在充电、熄屏与 Wi-Fi 下上传。"
                     )
                     IconButton(onClick = { vm.models() }, enabled = !busy) {
                         Icon(Icons.Outlined.Refresh, contentDescription = "重新校验全部模型")
@@ -1986,7 +2042,7 @@ internal fun ModelsSection(
                 ) {
                     SettingSwitchRow(
                         title = "仅在连接 Wi-Fi 时下载",
-                        subtitle = "避免消耗蜂窝流量，支持断点续传",
+                        subtitle = "节省移动流量，支持断点续传",
                         blockerReason = if (busy) "下载进行中，暂停或完成后可修改" else null,
                         checked = wifi,
                         onCheckedChange = vm::setWifiOnlyDownload,
@@ -2017,7 +2073,7 @@ internal fun ModelsSection(
         item {
             TonalSectionCard(
                 title = "灵感唤醒词",
-                subtitle = "说出唤醒词时自动打标「灵感」并收藏。",
+                subtitle = "说出唤醒词自动打标并收藏。",
                 icon = Icons.Outlined.Lightbulb,
                 badge = if (!kwsReady) {
                     { StatusBadge(label = "需先下载唤醒包", tone = BadgeTone.Warning) }
@@ -2039,7 +2095,7 @@ internal fun ModelsSection(
             ) {
                 if (!kwsReady) {
                     InlineStatusBanner(
-                        message = "先在下方「灵感语音唤醒词」分组下载 5 件套后即可开启并选择唤醒短语。",
+                        message = "请先在下方下载「灵感语音唤醒词」模型组。",
                         icon = Icons.Outlined.Info,
                         tone = BadgeTone.Warning
                     )
@@ -2052,7 +2108,7 @@ internal fun ModelsSection(
                         )
                     } else if (kwsEnabled && liveKwsActive) {
                         InlineStatusBanner(
-                            message = "后台实时灵感唤醒已激活（零二次开麦）",
+                            message = "后台唤醒已激活",
                             icon = Icons.Outlined.Check,
                             tone = BadgeTone.Success
                         )

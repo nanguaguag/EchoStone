@@ -206,7 +206,7 @@ internal fun VaultSettings(
         // 3. Cold Archive Key Custody (BIP-39)
         TonalSectionCard(
             title = "归档恢复密钥 (24 词)",
-            subtitle = "用于解密个人云端加密档案，仅保存在你自己手中。",
+            subtitle = "仅本地保管，用于解密云端档案",
             icon = Icons.Outlined.Lock,
             badge = {
                 StatusBadge(
@@ -225,14 +225,14 @@ internal fun VaultSettings(
             },
             action = {
                 HelpInfoButton(
-                    title = "24 词恢复密钥说明",
-                    body = "冷归档采用端到端非对称加密（X25519 + ChaCha20-Poly1305）。设备仅保留加密公钥，24 个英文恢复词与附加口令由你离线保管；如需在本机直接指纹回听，可开启下方 Tier 2 生物识别托管。"
+                    title = "恢复密钥说明",
+                    body = "冷归档采用端到端非对称加密（X25519 + ChaCha20-Poly1305）。设备仅存公钥，24 词与口令由你离线保管。"
                 )
             }
         ) {
             if (enrolled == true) {
                 Text(
-                    "恢复公钥已就绪，请离线妥善保管你的 24 个恢复词与附加口令。",
+                    "恢复公钥已就绪，请离线保管 24 词与附加口令。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -316,7 +316,7 @@ internal fun VaultSettings(
         // 4. Remote Cold Archive (S3 / WebDAV) with bound-base immutability lock
         TonalSectionCard(
             title = "云端加密归档 (S3 / WebDAV)",
-            subtitle = "仅上传加密档案，满 30 天验证后释放本机空间。",
+            subtitle = "仅上传密文，满 30 天后释放本机空间",
             icon = Icons.Outlined.CloudDone,
             badge = {
                 StatusBadge(
@@ -336,13 +336,13 @@ internal fun VaultSettings(
             action = {
                 HelpInfoButton(
                     title = "云端归档规则",
-                    body = "归档仅在充电、熄屏且连接 Wi-Fi 的夜间自动上传加密后的整日档案。仓库地址一经绑定即锁定不可更改，避免历史分片索引失配；更新访问凭据时直接重填账号和密码即可。"
+                    body = "仅在充电、熄屏且连 Wi-Fi 时自动上传；仓库地址绑定后锁定不可改，重填账号密码即可更新凭据。"
                 )
             }
         ) {
             if (enrolled != true) {
                 Text(
-                    "先在上方完成 24 词恢复密钥初始化，即可配置个人云端仓库。",
+                    "请先完成 24 词恢复密钥初始化。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -463,7 +463,7 @@ private fun SecurityAndDisguisePanel(
 
     TonalSectionCard(
         title = "门禁、伪装与应急求助",
-        subtitle = "切至后台自动锁定，支持桌面伪装与紧急销毁口令。",
+        subtitle = "后台自动锁定，支持备忘录伪装与胁迫销毁",
         icon = Icons.Outlined.Lock,
         badge = {
             StatusBadge(
@@ -473,8 +473,8 @@ private fun SecurityAndDisguisePanel(
         },
         action = {
             HelpInfoButton(
-                title = "双口令与胁迫销毁说明",
-                body = "口令经 Argon2id 加盐哈希保存，不存明文。在锁屏输入「胁迫口令」将立即停止录音、销毁本机密钥与加密数据库，并切入空白「备忘录」页面。"
+                title = "双口令说明",
+                body = "口令以 Argon2id 加盐哈希保存。输入「胁迫口令」将立即停止录音、销毁密钥与数据库，并切换至空白备忘录。"
             )
         }
     ) {
@@ -551,8 +551,8 @@ private fun SecurityAndDisguisePanel(
             VaultDivider()
         }
         SettingSwitchRow(
-            title = "将应用伪装成「备忘录」",
-            subtitle = "桌面图标与名称变为备忘录，打开默认进入备忘录界面（长按右下角「+」返回主应用）",
+            title = "伪装成「备忘录」",
+            subtitle = "更换图标与入口，长按备忘录「+」返回",
             checked = disguised,
             onCheckedChange = { target ->
                 if (target) {
@@ -580,9 +580,7 @@ private fun SecurityAndDisguisePanel(
                 title = { Text("开启备忘录伪装模式？") },
                 text = {
                     Text(
-                        "开启后，桌面图标与名称将变为「备忘录」，每次打开应用默认进入真实可用的备忘录界面。\n\n" +
-                            "返回主应用入口：长按备忘录右下角的「+」悬浮按钮。\n\n" +
-                            "确认后将立即切换进入备忘录模式（系统桌面图标刷新通常需要数秒）。"
+                        "图标与名称将变为「备忘录」，长按右下角「+」可返回主应用。"
                     )
                 },
                 confirmButton = {
@@ -734,7 +732,7 @@ internal fun VoipScopeStatusCard(lsposed: LsposedServiceSnapshot) {
     val voipApps = lsposed.scopedApps.filterNot { it.isSystemTarget }
     TonalSectionCard(
         title = "网络通话接入作用域",
-        subtitle = "自动同步 LSPosed 中已勾选的应用，无需在应用内手动勾选白名单。",
+        subtitle = "自动同步 LSPosed 已勾选的通话应用",
         icon = Icons.Outlined.Settings,
         badge = {
             StatusBadge(
@@ -753,13 +751,13 @@ internal fun VoipScopeStatusCard(lsposed: LsposedServiceSnapshot) {
     ) {
         if (!lsposed.bound) {
             InlineStatusBanner(
-                message = "请在 LSPosed（API 102）中启用本模块并勾选需要接入的通话应用，启用后将自动同步。",
+                message = "请在 LSPosed 中启用本模块并勾选通话应用。",
                 icon = Icons.Outlined.Info,
                 tone = BadgeTone.Warning
             )
         } else if (voipApps.isEmpty()) {
             InlineStatusBanner(
-                message = "当前在 LSPosed 中尚未勾选任何通话应用（如微信、QQ、Telegram、WhatsApp 等）。在 LSPosed 勾选后重启目标应用即可生效。",
+                message = "尚未在 LSPosed 勾选通话应用，勾选后重启目标应用生效。",
                 icon = Icons.Outlined.Info,
                 tone = BadgeTone.Neutral
             )
@@ -831,7 +829,7 @@ private fun VoiceSettings(context: Context, onOpenVoiceprintManager: () -> Unit 
 
     TonalSectionCard(
         title = "声纹与路人脱敏",
-        subtitle = "在收藏录音详情页长按时段登记授权声纹，区分说话人。",
+        subtitle = "在收藏录音中长按时段登记声纹",
         icon = Icons.Outlined.GraphicEq,
         badge = {
             StatusBadge(
@@ -874,7 +872,7 @@ private fun VoiceSettings(context: Context, onOpenVoiceprintManager: () -> Unit 
                 onDismissRequest = { confirmRedact = false },
                 icon = { Icon(Icons.Outlined.Delete, null, tint = MaterialTheme.colorScheme.error) },
                 title = { Text("永久抹除未登记的声音？") },
-                text = { Text("包括已有录音。按约四秒分段静音，误判可能抹除本人或漏掉混合声音，且不可恢复。收藏、证据及已归档片段豁免，历史文字保留。") },
+                text = { Text("含已有录音，按 4 秒分段静音且不可恢复。收藏、存证与已归档片段豁免，文字保留。") },
                 confirmButton = {
                     Button(
                         onClick = {

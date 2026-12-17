@@ -289,7 +289,7 @@ private fun PrivilegeAudit(state: DiagnosticsUiState, requestPermissions: () -> 
         KeyValueRow("LSPosed 系统界面", if (state.systemUiHookConnected) "已连接" else "等待上报")
         KeyValueRow("VoIP 钩子作用域", if (state.voipHookConnected || state.voipActive) "已连接" else "等待上报")
         InlineStatusBanner(
-            message = "MIUI / HyperOS 建议在系统设置中开启「自启动」、关闭「省电策略」并在最近任务下拉锁定。",
+            message = "MIUI / HyperOS 建议开启自启动、无限制省电并在最近任务锁定。",
             icon = Icons.Outlined.Info,
             tone = BadgeTone.Secondary
         )

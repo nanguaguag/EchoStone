@@ -85,8 +85,13 @@ internal object LlmPolicy {
 internal object LocalLlmEngine {
     init { System.loadLibrary("echovault_llm") }
     private external fun generateBytes(path: String, prompt: ByteArray): ByteArray?
+    private external fun generateBytesStreaming(path: String, prompt: ByteArray, listener: StreamListener?): ByteArray?
     private external fun cancelGenerate()
     private external fun releaseModel()
+
+    internal fun interface StreamListener {
+        fun onChunk(bytes: ByteArray)
+    }
 
     private const val PREF_VERIFY_CACHE = "model_verify_cache"
     private const val SAMPLE_BYTES = 65536
@@ -164,6 +169,21 @@ internal object LocalLlmEngine {
         val path = verifiedModelPath(context, manager)
         check(LlmPolicy.foregroundEligible(context))
         return checkNotNull(generateBytes(path, prompt.encodeToByteArray())).decodeToString()
+    }
+
+    fun runForegroundStreaming(
+        context: Context,
+        manager: ModelManager,
+        prompt: String,
+        onToken: (String) -> Unit
+    ): String {
+        require(prompt.length in 1..2048 && LlmPolicy.foregroundEligible(context))
+        val path = verifiedModelPath(context, manager)
+        check(LlmPolicy.foregroundEligible(context))
+        val listener = StreamListener { bytes ->
+            if (bytes.isNotEmpty()) onToken(bytes.decodeToString())
+        }
+        return checkNotNull(generateBytesStreaming(path, prompt.encodeToByteArray(), listener)).decodeToString()
     }
 
     fun runForegroundAuto(

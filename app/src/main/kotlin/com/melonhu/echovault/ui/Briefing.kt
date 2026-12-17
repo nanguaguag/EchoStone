@@ -248,15 +248,15 @@ internal fun Briefing(
             ) {
                 Text("每日简报自动生成条件", style = MaterialTheme.typography.headlineSmall)
                 Text(
-                    "为避免消耗白天的电量与内存，每日简报与待办仅在夜间休息时自动在本地运行。",
+                    "每日简报与待办仅在夜间休息时于本地运行。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 TonalSectionCard {
-                    KeyValueRow("本地摘要模型 (Qwen 3B)", if (qwenInstalled) "已就绪" else "未安装")
+                    KeyValueRow("摘要模型 (Qwen 3B)", if (qwenInstalled) "已就绪" else "未安装")
                     KeyValueRow("声音健康模型 (CED)", if (cedInstalled) "已就绪" else "未安装")
-                    KeyValueRow("设备内存与温控条件", if (computeReady) "满足" else "暂受限")
-                    KeyValueRow("自动触发时机", "充电 + 熄屏后本地整理（不依赖 Wi-Fi）")
+                    KeyValueRow("内存与温控", if (computeReady) "满足" else "受限")
+                    KeyValueRow("自动时机", "充电 + 熄屏（不限 Wi-Fi）")
                 }
                 if (!qwenInstalled || !cedInstalled) {
                     Button(
@@ -310,26 +310,15 @@ internal fun Briefing(
             onBack = onBack
         )
 
-        BriefingRoute.CLASSROOM -> Column(
-            Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).navigationBarsPadding()
+        BriefingRoute.CLASSROOM -> androidx.compose.material3.Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.background,
+            contentColor = MaterialTheme.colorScheme.onBackground
         ) {
-            TopAppBar(
-                title = { Text("课堂实时笔记") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回洞察")
-                    }
-                }
+            ClassroomScreen(
+                onBack = onBack,
+                onNotesChanged = { reload() }
             )
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = VaultDimens.ScreenHorizontal)
-                    .padding(top = 8.dp, bottom = VaultDimens.BottomNavClearance)
-            ) {
-                Classroom()
-            }
         }
 
         BriefingRoute.HOME -> PullToRefreshBox(
@@ -401,7 +390,7 @@ internal fun Briefing(
                 ) {
                     if (digest.isEmpty()) {
                         Text(
-                            text = "昨晚暂无新摘要，充电休息时会自动整理。",
+                            text = "暂无新摘要，充电休息时自动整理。",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -460,8 +449,7 @@ internal fun Briefing(
             item {
                 TonalSectionCard(
                     title = "课堂实时笔记",
-                    subtitle = if (classroomCount > 0) "实时转写与提纲整理 · $classroomCount 份历史笔记"
-                    else "实时生成字幕，课后一键提炼提纲",
+                    subtitle = if (classroomCount > 0) "$classroomCount 份历史笔记" else "实时字幕与提纲",
                     icon = Icons.Outlined.GraphicEq,
                     action = {
                         FilledTonalButton(
@@ -486,14 +474,14 @@ internal fun Briefing(
                     icon = Icons.Outlined.GraphicEq,
                     action = {
                         HelpInfoButton(
-                            title = "声学健康指标说明",
-                            body = "噪声暴露按标准 94 dB 参考偏移估算 >85 dB 高声压累计时长；夜间鼾声、磨牙、咳嗽与呼吸间隔由本地音频模型统计，所有数据仅作日常趋势参考，不构成任何临床或医疗诊断。"
+                            title = "指标说明",
+                            body = "基于 94 dB 参考偏移估算 >85 dB 暴露时长；夜间事件由本地 CED 模型统计，仅供参考，不作医疗诊断。"
                         )
                     }
                 ) {
                     if (latestMetric == null && latestCoach == null) {
                         Text(
-                            text = "暂无趋势数据，完成夜间分析后将在此展示摘要。",
+                            text = "暂无趋势数据。",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -562,7 +550,12 @@ private fun DigestDetailSubpage(
     onExportIcs: () -> Unit,
     onBack: () -> Unit
 ) {
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).navigationBarsPadding()) {
+    androidx.compose.material3.Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background,
+        contentColor = MaterialTheme.colorScheme.onBackground
+    ) {
+        Column(Modifier.fillMaxSize().navigationBarsPadding()) {
         TopAppBar(
             title = { Text("每日简报") },
             navigationIcon = {
@@ -637,6 +630,7 @@ private fun DigestDetailSubpage(
             }
         }
     }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -648,7 +642,12 @@ private fun HealthAndCoachingSubpage(
     onJump: (String, Long) -> Unit,
     onBack: () -> Unit
 ) {
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).navigationBarsPadding()) {
+    androidx.compose.material3.Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background,
+        contentColor = MaterialTheme.colorScheme.onBackground
+    ) {
+        Column(Modifier.fillMaxSize().navigationBarsPadding()) {
         TopAppBar(
             title = { Text("声学与沟通健康") },
             navigationIcon = {
@@ -658,8 +657,8 @@ private fun HealthAndCoachingSubpage(
             },
             actions = {
                 HelpInfoButton(
-                    title = "声学健康指标说明",
-                    body = "高声压暴露基于 94 dB 参考偏移估算 >85 dB 累计时长；夜间鼾声、磨牙、咳嗽、喷嚏与呼吸间隔由本地 CED 声音分类模型统计。所有指标仅作日常参考，不构成医疗诊断。"
+                    title = "指标说明",
+                    body = "基于 94 dB 参考偏移估算 >85 dB 暴露时长；夜间事件由本地 CED 模型统计，仅供参考，不作医疗诊断。"
                 )
             }
         )
@@ -675,8 +674,8 @@ private fun HealthAndCoachingSubpage(
             if (coachMetrics.isNotEmpty()) {
                 item {
                     TonalSectionCard(
-                        title = "沟通教练 · 会议与通话复盘",
-                        subtitle = "语速、口头禅与插话频次统计，点击回听定位原声。"
+                        title = "沟通教练",
+                        subtitle = "语速、口头禅与插话统计"
                     ) {
                         coachMetrics.forEachIndexed { idx, coach ->
                             if (idx > 0) VaultDivider()
@@ -717,11 +716,11 @@ private fun HealthAndCoachingSubpage(
             item {
                 TonalSectionCard(
                     title = "每日明细与噪声剂量",
-                    subtitle = "近 14 天每日声音事件与 >85 dB 暴露占比。"
+                    subtitle = "近 14 天声音事件与暴露占比"
                 ) {
                     if (metrics.isEmpty()) {
                         Text(
-                            "暂无每日健康记录，安装声音健康模型后将在夜间自动分析。",
+                            "暂无记录，需安装声音健康模型。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -766,5 +765,6 @@ private fun HealthAndCoachingSubpage(
             }
             item { Spacer(Modifier.height(4.dp)) }
         }
+    }
     }
 }

@@ -37,10 +37,11 @@ internal class NightlyAiBatchWorker(context: Context, params: WorkerParameters) 
             val models = ModelManager(storage)
             val engine = SenseVoiceAsrEngine(context, storage)
             SqlcipherSegmentStore(context, storage).use { store ->
+                engine.withBatchSession {
                 if (models.installed(ModelManager.camp)) {
                     val windowPrefs = context.getSharedPreferences("enroll_windows", 0)
                     for ((uuid, relative) in store.speakers.pending()) {
-                        if (!allowed()) return@withContext Result.retry()
+                        if (!allowed()) return@withBatchSession Result.retry()
                         val file = File(storage.ceAudioRoot(), relative)
                         if (!file.isFile) continue
                         val parts = windowPrefs.getString(uuid, null)?.split(':')
@@ -54,7 +55,7 @@ internal class NightlyAiBatchWorker(context: Context, params: WorkerParameters) 
                             continue
                         }
                         try {
-                            if (!allowed()) return@withContext Result.retry()
+                            if (!allowed()) return@withBatchSession Result.retry()
                             store.speakers.complete(uuid, sample)
                             windowPrefs.edit().remove(uuid).apply()
                         } catch (_: IllegalArgumentException) {
@@ -83,7 +84,7 @@ internal class NightlyAiBatchWorker(context: Context, params: WorkerParameters) 
                         if (batch.isEmpty()) break
                         healthPasses++
                         for (row in batch) {
-                            if (!allowed()) return@withContext Result.retry()
+                            if (!allowed()) return@withBatchSession Result.retry()
                             val file = File(storage.ceAudioRoot(), row.relativePath)
                             if (!file.isFile || file.length() != row.sizeBytes) {
                                 store.health.skipCorrupt(row.segmentUuid)
@@ -95,7 +96,7 @@ internal class NightlyAiBatchWorker(context: Context, params: WorkerParameters) 
                                 val sleep = (row.flags and com.melonhu.echovault.storage.SegmentRecord.FLAG_SLEEP != 0) ||
                                     hour >= 22 || hour < 7
                                 val result = engine.health(file, sleep, phrase)
-                                if (!allowed()) return@withContext Result.retry()
+                                if (!allowed()) return@withBatchSession Result.retry()
                                 store.health.commit(row.segmentUuid, result)
                             } catch (cancel: CancellationException) {
                                 throw cancel
@@ -150,7 +151,7 @@ internal class NightlyAiBatchWorker(context: Context, params: WorkerParameters) 
                             val pending = store.vectors.pending()
                             if (pending.isEmpty()) break
                             val vectors = engine.embed(pending.map { it.text })
-                            if (!allowed()) return@withContext Result.retry()
+                            if (!allowed()) return@withBatchSession Result.retry()
                             store.vectors.insert(pending, vectors)
                         }
                     } catch (cancel: CancellationException) {
@@ -190,6 +191,7 @@ internal class NightlyAiBatchWorker(context: Context, params: WorkerParameters) 
                     )
                 }
                 if (!allowed() || asrFailed || blockedAsrIds.isNotEmpty()) Result.retry() else Result.success()
+                }
             }
         } catch (cancel: CancellationException) {
             throw cancel

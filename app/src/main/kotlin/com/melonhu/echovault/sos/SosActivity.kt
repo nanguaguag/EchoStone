@@ -320,7 +320,7 @@ internal class SosActivity : ComponentActivity() {
 
                 TonalSectionCard(
                     title = "求助内容与快捷上下文",
-                    subtitle = "仅在您点击下方分享按钮后，由系统分享面板交给您选择的联系人。",
+                    subtitle = "仅在点击下方分享按钮后由系统面板发出",
                     icon = Icons.AutoMirrored.Outlined.Article
                 ) {
                     OutlinedTextField(
@@ -373,12 +373,12 @@ internal class SosActivity : ComponentActivity() {
 
                 TonalSectionCard(
                     title = "两分钟缓冲与五连按开关",
-                    subtitle = "电源键五连按快捷入口需特权 Xposed 模块；退出本页后立即停止追加音频。",
+                    subtitle = "五连按需 Xposed 模块；退出本页即停追加",
                     icon = Icons.Outlined.GraphicEq
                 ) {
                     SettingSwitchRow(
                         title = "五连按提示与两分钟音频缓冲",
-                        subtitle = "开启后守护进程在内存中维持最近 120 秒加密音频环",
+                        subtitle = "在内存中维持最近 120 秒加密音频环",
                         blockerReason = sosSwitchBlocker,
                         checked = enabled,
                         onCheckedChange = { value ->
@@ -403,11 +403,11 @@ internal class SosActivity : ComponentActivity() {
                     VaultDivider()
                     KeyValueRow(
                         label = "两分钟环形缓冲状态",
-                        value = if (state.available) "已就绪（可立即导出）" else "未就绪（需开启开关并运行守护）"
+                        value = if (state.available) "已就绪" else "未就绪"
                     )
                     KeyValueRow(
                         label = "已本地排队片段",
-                        value = "${queued.size} 段（取消分享不会删除本地录音）"
+                        value = "${queued.size} 段"
                     )
                     if (state.available) {
                         if (recording) {

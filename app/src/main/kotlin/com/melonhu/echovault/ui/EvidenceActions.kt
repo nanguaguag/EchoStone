@@ -185,7 +185,7 @@ internal fun EvidenceSubpage(id: Long, onBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(VaultDimens.SectionGap)
         ) {
             Text(
-                "支持离线导出 TSQ 或手动向指定 HTTPS TSA 提交，须由独立可信渠道核对签名证书。",
+                "支持离线导出 TSQ 或提交至 HTTPS TSA。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

@@ -12,8 +12,14 @@ import android.os.ParcelFileDescriptor
 import android.os.Process
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
+import com.k2fsa.sherpa.onnx.AudioTagging
+import com.k2fsa.sherpa.onnx.AudioTaggingConfig
+import com.k2fsa.sherpa.onnx.KeywordSpotter
+import com.k2fsa.sherpa.onnx.KeywordSpotterConfig
 import com.k2fsa.sherpa.onnx.OfflineRecognizer
 import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
+import com.k2fsa.sherpa.onnx.SpeakerEmbeddingExtractor
+import com.k2fsa.sherpa.onnx.SpeakerEmbeddingExtractorConfig
 import com.melonhu.echovault.audio.OpusStream
 import com.melonhu.echovault.core.sync.ColdRemote
 import com.melonhu.echovault.core.sync.Destination
@@ -165,12 +171,28 @@ internal class AiInferenceService : Service() {
         ContextCompat.registerReceiver(this, powerChanged, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
     }
 
-    override fun onDestroy() {
+    private fun releaseIdleCachesLocked() {
         runCatching { live?.release() }
         live = null
+        runCatching { cachedExtractor?.release() }
+        cachedExtractor = null
+        runCatching { cachedTagger?.release() }
+        cachedTagger = null
+        runCatching { cachedKws?.release() }
+        cachedKws = null
         runCatching { embedder?.close() }
         embedder = null
         runCatching { LocalLlmEngine.release() }
+    }
+
+    private fun isSystemLowMemory(): Boolean = runCatching {
+        val info = android.app.ActivityManager.MemoryInfo()
+        getSystemService(android.app.ActivityManager::class.java)?.getMemoryInfo(info)
+        info.lowMemory
+    }.getOrDefault(false)
+
+    override fun onDestroy() {
+        releaseIdleCachesLocked()
         unregisterReceiver(powerChanged)
         super.onDestroy()
     }
@@ -182,25 +204,83 @@ internal class AiInferenceService : Service() {
                 Thread({
                     synchronized(binder) {
                         if (!running.get() && foreground.get() == 0L) {
-                            runCatching { live?.release() }
-                            live = null
-                            runCatching { embedder?.close() }
-                            embedder = null
-                            runCatching { LocalLlmEngine.release() }
+                            releaseIdleCachesLocked()
                         }
                     }
                 }, "EchoVault-AiTrim").apply { isDaemon = true }.start()
-            } else {
+            } else if (level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+                level >= android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE ||
+                isSystemLowMemory()
+            ) {
                 abortInference()
             }
         }
     }
 
     private var live: OfflineRecognizer? = null
+    private var cachedExtractor: SpeakerEmbeddingExtractor? = null
+    private var cachedTagger: AudioTagging? = null
+    private var cachedKws: KeywordSpotter? = null
     private var embedder: TextEmbeddingEngine? = null
 
     private fun acquireEmbedder(): TextEmbeddingEngine =
         embedder ?: TextEmbeddingEngine(ModelManager(StorageTierManager.create(this))).also { embedder = it }
+
+    private fun acquireRecognizer(manager: ModelManager): OfflineRecognizer =
+        live ?: OfflineRecognizer(
+            null,
+            OfflineRecognizerConfig().apply {
+                modelConfig.senseVoice.model = manager.verified(ModelManager.sense).path
+                modelConfig.senseVoice.language = "auto"
+                modelConfig.senseVoice.useInverseTextNormalization = true
+                modelConfig.tokens = manager.verified(ModelManager.tokens).path
+                modelConfig.numThreads = optimalOnnxThreads()
+                modelConfig.modelType = "sense_voice"
+                modelConfig.debug = false
+            }
+        ).also { live = it }
+
+    private fun acquireExtractor(manager: ModelManager): SpeakerEmbeddingExtractor? =
+        if (!manager.installed(ModelManager.camp)) null
+        else cachedExtractor ?: SpeakerEmbeddingExtractor(
+            null,
+            SpeakerEmbeddingExtractorConfig(
+                manager.verified(ModelManager.camp).path,
+                optimalOnnxThreads(),
+                false,
+                "cpu"
+            )
+        ).also { cachedExtractor = it }
+
+    private fun acquireTagger(manager: ModelManager): AudioTagging =
+        cachedTagger ?: AudioTagging(
+            null,
+            AudioTaggingConfig().apply {
+                model.ced = manager.verified(ModelManager.ced).path
+                model.numThreads = optimalOnnxThreads()
+                model.debug = false
+                labels = manager.verified(ModelManager.labels).path
+                topK = 10
+            }
+        ).also { cachedTagger = it }
+
+    private fun acquireKws(manager: ModelManager, phrase: String): KeywordSpotter? {
+        if (phrase.isBlank()) return null
+        return cachedKws ?: runCatching {
+            KeywordSpotter(
+                null,
+                KeywordSpotterConfig().apply {
+                    modelConfig.transducer.encoder = manager.verified(ModelManager.encoder).path
+                    modelConfig.transducer.decoder = manager.verified(ModelManager.decoder).path
+                    modelConfig.transducer.joiner = manager.verified(ModelManager.joiner).path
+                    modelConfig.tokens = manager.verified(ModelManager.kwsTokens).path
+                    modelConfig.debug = false
+                    modelConfig.numThreads = minOf(2, optimalOnnxThreads())
+                    keywordsFile = manager.verified(ModelManager.keywords).path
+                }
+            )
+        }.getOrNull()?.also { cachedKws = it }
+    }
 
     private val binder = object : IAiInference.Stub() {
         @Synchronized
@@ -344,7 +424,15 @@ internal class AiInferenceService : Service() {
         }
 
         @Synchronized
-        override fun generateForeground(prompt: String, requestId: Long): String {
+        override fun generateForeground(prompt: String, requestId: Long): String =
+            generateForegroundStreaming(prompt, requestId, null)
+
+        @Synchronized
+        override fun generateForegroundStreaming(
+            prompt: String,
+            requestId: Long,
+            callback: IAiStreamCallback?
+        ): String {
             requireSameUid()
             if (requestId in cancelledIds) return ""
             foreground.set(requestId)
@@ -354,7 +442,13 @@ internal class AiInferenceService : Service() {
                 requireAiProcess()
                 check(requestId !in cancelledIds && LlmPolicy.foregroundEligible(this@AiInferenceService))
                 val manager = ModelManager(StorageTierManager.create(this@AiInferenceService))
-                LocalLlmEngine.runForeground(this@AiInferenceService, manager, prompt)
+                if (callback == null) {
+                    LocalLlmEngine.runForeground(this@AiInferenceService, manager, prompt)
+                } else {
+                    LocalLlmEngine.runForegroundStreaming(this@AiInferenceService, manager, prompt) { token ->
+                        runCatching { callback.onToken(token) }
+                    }
+                }
             } catch (_: Exception) {
                 ""
             } catch (_: LinkageError) {
@@ -401,6 +495,18 @@ internal class AiInferenceService : Service() {
         }
 
         @Synchronized
+        override fun prepareCaptions() {
+            requireSameUid()
+            runCatching {
+                requireAiProcess()
+                val context = this@AiInferenceService
+                check(AiBatchPolicy.interactiveForegroundEligible(context))
+                val manager = ModelManager(StorageTierManager.create(context))
+                acquireRecognizer(manager)
+            }
+        }
+
+        @Synchronized
         override fun finishCaptions() {
             requireSameUid()
             live?.release()
@@ -412,26 +518,18 @@ internal class AiInferenceService : Service() {
             requireSameUid()
             return try {
                 requireAiProcess()
-                require(samples.size == 48000)
+                require(samples.size in 1600..160_000)
                 val context = this@AiInferenceService
                 check(AiBatchPolicy.interactiveForegroundEligible(context))
-                val recognizer = live ?: run {
-                    val manager = ModelManager(StorageTierManager.create(context))
-                    val config = OfflineRecognizerConfig().apply {
-                        modelConfig.senseVoice.model = manager.verified(ModelManager.sense).path
-                        modelConfig.tokens = manager.verified(ModelManager.tokens).path
-                        modelConfig.numThreads = 2
-                        modelConfig.modelType = "sense_voice"
-                        modelConfig.debug = false
-                    }
-                    OfflineRecognizer(null, config).also { live = it }
-                }
+                val recognizer = acquireRecognizer(ModelManager(StorageTierManager.create(context)))
+                val padded = SpeechChunker.padTail(samples)
                 val stream = recognizer.createStream()
                 try {
-                    stream.acceptWaveform(samples, 16000)
+                    stream.acceptWaveform(padded, 16000)
                     recognizer.decode(stream)
                     SenseVoiceParser.parse(recognizer.getResult(stream).text).text.take(1024)
                 } finally {
+                    if (padded !== samples) padded.fill(0f)
                     stream.release()
                 }
             } catch (_: Exception) {
@@ -480,16 +578,20 @@ internal class AiInferenceService : Service() {
                     val manager = ModelManager(StorageTierManager.create(this@AiInferenceService))
                     if (options.getBoolean("audioPrivacy")) {
                         check(options.getBoolean("knownOnly"))
-                        return SpeakerDiarization(manager, options).use { detector ->
+                        return SpeakerDiarization(manager, options, acquireExtractor(manager)).use { detector ->
                             detector.maskPlan(input) { checkAllowed() }
                         }
                     }
                     if (options.getBoolean("health")) {
-                        return AudioHealthTagger(manager) { checkAllowed() }
-                            .analyze(input, options.getBoolean("sleep"), options.getString("phrase").orEmpty())
+                        val phrase = options.getString("phrase").orEmpty()
+                        return AudioHealthTagger(
+                            models = manager,
+                            sharedTagger = acquireTagger(manager),
+                            sharedKws = acquireKws(manager, phrase)
+                        ) { checkAllowed() }.analyze(input, options.getBoolean("sleep"), phrase)
                     }
                     if (options.getBoolean("relabel")) {
-                        return SpeakerDiarization(manager, options).use { detector ->
+                        return SpeakerDiarization(manager, options, acquireExtractor(manager)).use { detector ->
                             detector.relabelRanges(input, options.getString("ranges").orEmpty()) { checkAllowed() }
                         }
                     }
@@ -529,7 +631,7 @@ internal class AiInferenceService : Service() {
                             }
                             checkAllowed()
                             slice = sample.copyOf(used)
-                            val vector = SpeakerDiarization(manager, options).use {
+                            val vector = SpeakerDiarization(manager, options, acquireExtractor(manager)).use {
                                 checkNotNull(it.extract(slice, minSamples = 16000))
                             }
                             return JSONArray(vector).toString()
@@ -538,36 +640,27 @@ internal class AiInferenceService : Service() {
                             sample.fill(0f)
                         }
                     }
-                    val config = OfflineRecognizerConfig().apply {
-                        modelConfig.senseVoice.model = manager.verified(ModelManager.sense).path
-                        modelConfig.senseVoice.language = "auto"
-                        modelConfig.senseVoice.useInverseTextNormalization = true
-                        modelConfig.tokens = manager.verified(ModelManager.tokens).path
-                        modelConfig.numThreads = 2
-                        modelConfig.modelType = "sense_voice"
-                        modelConfig.debug = false
-                    }
                     checkAllowed()
-                    val recognizer = OfflineRecognizer(null, config)
-                    try {
-                        checkAllowed()
-                        SpeakerDiarization(manager, options).use { recognize(input, recognizer, it, ::checkAllowed) }
-                    } finally {
-                        recognizer.release()
+                    val recognizer = acquireRecognizer(manager)
+                    SpeakerDiarization(manager, options, acquireExtractor(manager)).use {
+                        recognize(input, recognizer, it, ::checkAllowed)
                     }
                 }
             } catch (_: EOFException) {
                 "corrupt"
-            } catch (_: LinkageError) {
+            } catch (e: LinkageError) {
+                android.util.Log.w("EchoVaultAi", "transcribe linkage failed: ${e.javaClass.simpleName}")
+                releaseIdleCachesLocked()
                 ""
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                val origin = e.stackTrace.firstOrNull()?.let { "${it.className.substringAfterLast('.')}:${it.lineNumber}" } ?: "unknown"
+                android.util.Log.w("EchoVaultAi", "transcribe failed: ${e.javaClass.simpleName} at $origin")
                 ""
             } finally {
                 if (reqId != 0L) foreground.compareAndSet(reqId, 0L)
                 running.set(false)
                 activeTaskRequiresCharging = false
                 activeTaskRequiresScreenOff = false
-                stopSelf()
             }
         }
     }
@@ -609,14 +702,16 @@ internal class AiInferenceService : Service() {
                     val raw = recognizer.getResult(stream)
                     val row = SenseVoiceParser.parse(raw.text, raw.lang, raw.emotion, raw.event)
                     if (row.text.isNotEmpty() || row.event.isNotEmpty()) {
-                        val first = raw.timestamps.firstOrNull()?.times(1000)?.toLong() ?: 0L
-                        val chunkEnd = SenseVoiceParser.millis(start + count).coerceAtLeast(1L)
+                        val chunkStartMs = SenseVoiceParser.millis(start)
+                        val chunkEnd = SenseVoiceParser.millis(start + count).coerceAtLeast(chunkStartMs + 1L)
+                        val maxFirstOffset = (chunkEnd - chunkStartMs - 1L).coerceAtLeast(0L)
+                        val first = (raw.timestamps.firstOrNull()?.times(1000)?.toLong() ?: 0L)
+                            .coerceIn(0L, maxFirstOffset)
+                        val begin = (chunkStartMs + first).coerceIn(chunkStartMs, chunkEnd - 1L)
                         val lastTokenEnd = raw.timestamps.lastOrNull()?.let { sec ->
-                            (SenseVoiceParser.millis(start) + (sec * 1000f).toLong() + 300L)
-                                .coerceIn(SenseVoiceParser.millis(start) + first + 1L, chunkEnd)
+                            (chunkStartMs + (sec * 1000f).toLong() + 300L).coerceIn(begin + 1L, chunkEnd)
                         }
-                        val end = (lastTokenEnd ?: chunkEnd).coerceAtLeast(1L)
-                        val begin = (SenseVoiceParser.millis(start) + first).coerceIn(0L, end - 1)
+                        val end = (lastTokenEnd ?: chunkEnd).coerceIn(begin + 1L, chunkEnd)
                         result.put(JSONObject().put("start", begin).put("end", end).put("text", row.text)
                             .put("speaker", speaker).put("language", row.language).put("emotion", row.emotion).put("events", row.event))
                     }

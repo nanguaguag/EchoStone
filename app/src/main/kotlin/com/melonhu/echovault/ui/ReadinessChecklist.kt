@@ -75,12 +75,12 @@ internal fun DiagnosticsUiState.readiness(): List<SetupItem> = with(privileges) 
 }
 
 private fun readinessHint(item: SetupItem): String = when {
-    item.label.startsWith("LSPosed · 系统界面") -> "通过 LSPosed API 102 实时检测 com.android.systemui 作用域"
-    item.label.startsWith("LSPosed · 系统框架") -> "通过 LSPosed API 102 实时检测系统框架（system）作用域"
-    item.label.startsWith("VoIP") -> "自动同步 LSPosed 中勾选的应用，无需在应用内重复勾选"
-    item.label.startsWith("系统安装") -> "刷入 Magisk/KSU 特权模块后可获开机直启与通话录制"
-    item.label.startsWith("模型文件") -> "按文件大小快速计数，完整 SHA-256 校验请进入模型页"
-    item.label.startsWith("使用情况") -> "用于区分外放媒体与会议应用（可选授权）"
+    item.label.startsWith("LSPosed · 系统界面") -> "检测 com.android.systemui 作用域"
+    item.label.startsWith("LSPosed · 系统框架") -> "检测系统框架 (system) 作用域"
+    item.label.startsWith("VoIP") -> "自动同步 LSPosed 通话作用域"
+    item.label.startsWith("系统安装") -> "刷入特权模块解锁自启与通话录制"
+    item.label.startsWith("模型文件") -> "按大小计数，完整性可在模型页校验"
+    item.label.startsWith("使用情况") -> "区分外放媒体与通话应用（可选）"
     else -> ""
 }
 
@@ -106,7 +106,7 @@ internal fun ReadinessChecklist(
 
     TonalSectionCard(
         title = stringResource(R.string.readiness),
-        subtitle = "逐项检测权限、保活、Xposed 作用域与本地模型状态。",
+        subtitle = "权限、保活、Xposed 与本地模型自检",
         icon = Icons.Outlined.Tune,
         badge = {
             StatusBadge(
@@ -141,18 +141,18 @@ internal fun ReadinessChecklist(
                         when (item.target) {
                             SetupTarget.MODULE -> {
                                 if (item.ready == true) {
-                                    message = "当前已以系统特权模块安装并就绪，无需重复导出刷机包。"
+                                    message = "特权模块已就绪。"
                                 } else if (!exportingModule) {
                                     exportingModule = true
-                                    message = "正在生成并保存 Magisk/KernelSU 模块至下载目录…"
+                                    message = "正在导出模块…"
                                     scope.launch {
                                         val res = MagiskModuleExporter.exportToDownloads(context)
                                         exportingModule = false
                                         message = res.fold(
                                             onSuccess = { name ->
-                                                "已保存到「下载 (Downloads)/$name」，请在 Magisk / KernelSU / APatch 中选择刷入并重启设备。"
+                                                "已保存至 Downloads/$name，请在 Magisk/KSU 刷入后重启。"
                                             },
-                                            onFailure = { "保存模块失败，请检查存储空间后重试。" }
+                                            onFailure = { "保存失败，请检查存储空间。" }
                                         )
                                     }
                                 }
@@ -165,9 +165,9 @@ internal fun ReadinessChecklist(
                             SetupTarget.VAULT -> navigate(2)
                             SetupTarget.MODELS -> navigate(3)
                             SetupTarget.VOIP_SCOPE -> message =
-                                "请在下方「网络通话接入作用域」卡片核对已同步的通话应用，或前往 LSPosed 102 为对应通话应用勾选作用域后重启该通话应用。"
+                                "请在 LSPosed 勾选目标通话应用后重启该应用。"
                             SetupTarget.SCOPE -> message =
-                                "请在 LSPosed 管理器中确认已启用 EchoStone 模块，并勾选「系统框架 (android)」与「系统界面 (com.android.systemui)」作用域后重启。"
+                                "请在 LSPosed 启用模块并勾选系统框架与系统界面后重启。"
                         }
                     },
                     enabled = !(item.target == SetupTarget.MODULE && exportingModule),

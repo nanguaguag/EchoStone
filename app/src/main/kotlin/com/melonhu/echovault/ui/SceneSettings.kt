@@ -205,14 +205,14 @@ internal fun SceneRulesSubpage(
         ) {
             if (focusSoundMap) {
                 InlineStatusBanner(
-                    message = "开启「声音地图」开关，授予「始终允许精确位置」，并点击底部「保存配置」，新录音即可自动按地点分组。",
+                    message = "开启声音地图并授予始终允许位置后保存生效。",
                     icon = Icons.Outlined.LocationOn,
                     tone = BadgeTone.Primary
                 )
             }
 
             Text(
-                "所有规则与位置坐标均保存在本地加密区；开启声音地图后仅在非隐身状态下复用系统被动位置用于地图展示，隐私基站区与课表规则按加密摘要离线匹配。",
+                "规则与位置均加密保存在本地；隐私区与课表按加密摘要离线匹配。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -229,7 +229,7 @@ internal fun SceneRulesSubpage(
                 if (focusSoundMap) {
                     TonalSectionCard(
                         title = "声音地图与位置授权",
-                        subtitle = "开启后按地点与被动位置坐标记录足迹，隐身模式开启时会暂停记录。",
+                        subtitle = "按地点与被动坐标记录足迹，隐身时暂停",
                         icon = Icons.Outlined.LocationOn,
                         tone = VaultSurfaceTone.Primary,
                         badge = {
@@ -241,14 +241,14 @@ internal fun SceneRulesSubpage(
                     ) {
                         SettingSwitchRow(
                             title = "声音地图（隐身时停用）",
-                            subtitle = "记录地点分组与本地加密坐标以便在声音地图中按时间回溯",
+                            subtitle = "记录地点分组与加密坐标",
                             checked = current.mapEnabled,
                             onCheckedChange = { rules = current.copy(mapEnabled = it) },
                             switchContentDescription = "声音地图"
                         )
                         if (stealthMode && current.mapEnabled) {
                             InlineStatusBanner(
-                                message = "当前已开启「隐藏自身绿点」，声音地图将暂不记录地点。",
+                                message = "隐身模式开启时暂停记录地点。",
                                 icon = Icons.Outlined.Info,
                                 tone = BadgeTone.Warning
                             )
@@ -297,7 +297,7 @@ internal fun SceneRulesSubpage(
                 TonalSectionCard(title = "自动化策略") {
                     SettingSwitchRow(
                         title = "优先使用蓝牙麦克风",
-                        subtitle = "确认可用蓝牙输入路由时优先接入，否则回退本机麦",
+                        subtitle = "蓝牙可用时优先接入，否则用本机麦",
                         checked = current.bluetooth,
                         onCheckedChange = { rules = current.copy(bluetooth = it) },
                         switchContentDescription = "优先使用蓝牙麦克风"
@@ -305,7 +305,7 @@ internal fun SceneRulesSubpage(
                     VaultDivider()
                     SettingSwitchRow(
                         title = "会议与夜间自动调节",
-                        subtitle = "会议 32 kbps / 充电熄屏 22:00–07:00 自动标记睡眠段",
+                        subtitle = "会议 32 kbps / 夜间 22:00–07:00 标记睡眠",
                         checked = current.automatic,
                         onCheckedChange = { rules = current.copy(automatic = it) },
                         switchContentDescription = "会议与夜间自动调节"
@@ -313,7 +313,7 @@ internal fun SceneRulesSubpage(
                     VaultDivider()
                     SettingSwitchRow(
                         title = "日常省电模式",
-                        subtitle = "普通环境音默认降至 16 kbps VBR",
+                        subtitle = "环境音降至 16 kbps VBR",
                         checked = current.economy,
                         onCheckedChange = { rules = current.copy(economy = it) },
                         switchContentDescription = "日常省电模式"
@@ -322,14 +322,14 @@ internal fun SceneRulesSubpage(
                         VaultDivider()
                         SettingSwitchRow(
                             title = "声音地图（隐身时停用）",
-                            subtitle = "记录地点分组与本地加密坐标以便在声音地图中按时间回溯",
+                            subtitle = "记录地点分组与加密坐标",
                             checked = current.mapEnabled,
                             onCheckedChange = { rules = current.copy(mapEnabled = it) },
                             switchContentDescription = "声音地图"
                         )
                         if (stealthMode && current.mapEnabled) {
                             InlineStatusBanner(
-                                message = "当前已开启隐藏自身绿点，声音地图将暂不记录地点。",
+                                message = "隐身模式开启时暂停记录地点。",
                                 icon = Icons.Outlined.Info,
                                 tone = BadgeTone.Warning
                             )
@@ -339,7 +339,7 @@ internal fun SceneRulesSubpage(
 
                 TonalSectionCard(
                     title = "隐私基站区与权限",
-                    subtitle = "隐私区按基站估算，无法识别时默认保守暂停环境录音。",
+                    subtitle = "按基站估算，无法识别时保守暂停录音",
                     icon = Icons.Outlined.LocationOn,
                     badge = {
                         StatusBadge(
@@ -406,7 +406,7 @@ internal fun SceneRulesSubpage(
 
                 TonalSectionCard(
                     title = "每周课表与加密名称摘要",
-                    subtitle = "课表时段优先切换至 32 kbps 课堂清晰模式；名称字段仅存 SHA-256 摘要，留空保留现有规则。"
+                    subtitle = "课表时段切换 32 kbps；名称存 SHA-256，留空不变"
                 ) {
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),

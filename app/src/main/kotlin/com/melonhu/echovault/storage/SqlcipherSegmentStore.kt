@@ -589,17 +589,30 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
         emptyArray<String>()
     ).use { c -> buildSet { while (c.moveToNext()) add(c.getString(0)) } }
 
-    fun timeline(
-        term: String, source: String?, emotion: String?, anchor: String?,
-        speaker: String? = null, cell: String? = null, inspirationOnly: Boolean = false,
-        fromMs: Long = 0L, untilMs: Long = Long.MAX_VALUE, pinnedOnly: Boolean = false,
-        minTokens: Int = 0
-    ): List<Triple<SegmentRecord, String, Long>> {
+    data class TimelinePage(
+        val items: List<Triple<SegmentRecord, String, Long>>,
+        val nextRawOffset: Int,
+        val hasMore: Boolean
+    )
+
+    private fun buildTimelineSql(
+        term: String,
+        source: String?,
+        emotion: String?,
+        anchor: String?,
+        speaker: String?,
+        cell: String?,
+        inspirationOnly: Boolean,
+        fromMs: Long,
+        untilMs: Long,
+        pinnedOnly: Boolean,
+        fetchLimit: Int,
+        offset: Int
+    ): Triple<String, Array<String>, Boolean> {
         val args = mutableListOf<String>()
         val queryTerm = term.trim()
         val fts = queryTerm.codePointCount(0, queryTerm.length) >= 3
         val browsingAll = queryTerm.isEmpty() && emotion == null && speaker == null
-        val fetchLimit = if (minTokens > 0) 320 else 100
         val sql = buildString {
             if (browsingAll) {
                 append(
@@ -656,13 +669,48 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
             append("ORDER BY ")
             if (fts) append("bm25(transcript_fts),")
             append("a.start_epoch_ms DESC,t.utterance_index LIMIT $fetchLimit")
+            if (offset > 0) append(" OFFSET $offset")
         }
-        return readable().rawQuery(sql, args.toTypedArray()).use { c ->
-            val textIdx = c.getColumnIndexOrThrow("text")
-            val fullIdx = c.getColumnIndexOrThrow("full_text")
-            val startIdx = c.getColumnIndexOrThrow("start_offset_ms")
-            buildList {
-                while (c.moveToNext() && size < 100) {
+        return Triple(sql, args.toTypedArray(), browsingAll)
+    }
+
+    fun timeline(
+        term: String, source: String?, emotion: String?, anchor: String?,
+        speaker: String? = null, cell: String? = null, inspirationOnly: Boolean = false,
+        fromMs: Long = 0L, untilMs: Long = Long.MAX_VALUE, pinnedOnly: Boolean = false,
+        minTokens: Int = 0
+    ): List<Triple<SegmentRecord, String, Long>> = timelinePage(
+        term = term, source = source, emotion = emotion, anchor = anchor, speaker = speaker,
+        cell = cell, inspirationOnly = inspirationOnly, fromMs = fromMs, untilMs = untilMs,
+        pinnedOnly = pinnedOnly, minTokens = minTokens, rawOffset = 0, pageSize = 100
+    ).items
+
+    fun timelinePage(
+        term: String, source: String?, emotion: String?, anchor: String?,
+        speaker: String? = null, cell: String? = null, inspirationOnly: Boolean = false,
+        fromMs: Long = 0L, untilMs: Long = Long.MAX_VALUE, pinnedOnly: Boolean = false,
+        minTokens: Int = 0, rawOffset: Int = 0, pageSize: Int = 50
+    ): TimelinePage {
+        require(rawOffset >= 0 && pageSize > 0)
+        val collected = ArrayList<Triple<SegmentRecord, String, Long>>(pageSize)
+        var cursorOffset = rawOffset
+        var offsetAfterLast = rawOffset
+        var foundMore = false
+        val batchSize = maxOf(pageSize * 3, 180)
+        while (!foundMore) {
+            val (sql, args, browsingAll) = buildTimelineSql(
+                term = term, source = source, emotion = emotion, anchor = anchor, speaker = speaker,
+                cell = cell, inspirationOnly = inspirationOnly, fromMs = fromMs, untilMs = untilMs,
+                pinnedOnly = pinnedOnly, fetchLimit = batchSize, offset = cursorOffset
+            )
+            var rowsInBatch = 0
+            readable().rawQuery(sql, args).use { c ->
+                val textIdx = c.getColumnIndexOrThrow("text")
+                val fullIdx = c.getColumnIndexOrThrow("full_text")
+                val startIdx = c.getColumnIndexOrThrow("start_offset_ms")
+                while (c.moveToNext()) {
+                    rowsInBatch++
+                    cursorOffset++
                     val record = c.toRecord()
                     val snippet = c.getString(textIdx).orEmpty()
                     val fullText = c.getString(fullIdx).orEmpty()
@@ -671,10 +719,22 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
                         if (TranscriptTextMetrics.count(candidate) < minTokens) continue
                     }
                     val displayText = snippet.ifBlank { fullText.take(120) }
-                    add(Triple(record, displayText, c.getLong(startIdx)))
+                    if (collected.size < pageSize) {
+                        collected.add(Triple(record, displayText, c.getLong(startIdx)))
+                        offsetAfterLast = cursorOffset
+                    } else {
+                        foundMore = true
+                        break
+                    }
                 }
             }
+            if (foundMore || rowsInBatch < batchSize) break
         }
+        return TimelinePage(
+            items = collected,
+            nextRawOffset = if (foundMore) offsetAfterLast else cursorOffset,
+            hasMore = foundMore
+        )
     }
 
     fun anchors(): List<String> = readable().rawQuery(

@@ -17,3 +17,4 @@
 -keep class com.melonhu.echovault.crypto.EvidenceAnchorManager { *; }
 -keep class com.melonhu.echovault.core.ai.SearchNative { *; }
 -keep class com.melonhu.echovault.core.ai.LocalLlmEngine { *; }
+-keep class com.melonhu.echovault.core.ai.LocalLlmEngine$StreamListener { *; }

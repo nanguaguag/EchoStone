@@ -369,7 +369,7 @@ private fun StepMagiskModule(
 
     Text("安装 Magisk / KSU 特权模块", style = MaterialTheme.typography.headlineSmall)
     Text(
-        "刷入特权模块后，回响之石将作为系统 priv-app 运行，解锁开机直启录制、双路通话录制与后台保活能力。",
+        "刷入后解锁开机直启、双路通话录制与后台保活。",
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
@@ -387,15 +387,15 @@ private fun StepMagiskModule(
     ) {
         if (magiskReady) {
             InlineStatusBanner(
-                message = "检测到 Magisk / KernelSU 特权模块已生效，全部系统级采集权限就绪。",
+                message = "特权模块已生效。",
                 icon = Icons.Outlined.Check,
                 tone = BadgeTone.Success
             )
         } else {
             Text(
-                "1. 点击下方按钮将刷机包导出至系统「下载 (Downloads)」目录。\n" +
-                    "2. 打开 Magisk / KernelSU / APatch → 模块 → 从本地安装。\n" +
-                    "3. 选中 EchoStone-magisk-*.zip 刷入并重启手机（如需隐身与网络通话接管，请在 LSPosed 102 勾选系统框架、系统界面及通话应用）。",
+                "1. 导出刷机包至 Downloads。\n" +
+                    "2. 在 Magisk / KSU / APatch 本地安装并重启。\n" +
+                    "3. 如需隐身或通话接管，在 LSPosed 勾选系统框架、系统界面及通话应用。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -433,7 +433,7 @@ private fun StepMagiskModule(
                 )
             }
             Text(
-                "未刷入模块也可先点击「下一步」体验基础功能，后续随时可在设置顶部卡片导出模块。",
+                "未刷入也可先点击下一步，后续可在设置中导出。",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -469,7 +469,7 @@ private fun StepWelcome() {
             textAlign = TextAlign.Center
         )
         Text(
-            text = "你的私人离线声学记忆保险库，安静记录、随时回听。",
+            text = "私人离线声学记忆保险库。",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
@@ -477,11 +477,11 @@ private fun StepWelcome() {
     }
     Spacer(Modifier.height(8.dp))
     TonalSectionCard {
-        WelcomePillar(Icons.Outlined.GraphicEq, "全天候无感记录", "自动过滤静音与环境底噪，外放与通话智能避让")
+        WelcomePillar(Icons.Outlined.GraphicEq, "无感静默记录", "过滤静音与底噪，外放和通话智能避让")
         VaultDivider()
-        WelcomePillar(Icons.Outlined.Lock, "100% 离线硬件加密", "录音与文字全部留在本机，绝不上传第三方云端")
+        WelcomePillar(Icons.Outlined.Lock, "100% 本地硬件加密", "录音与文字留在本机，不上传第三方云端")
         VaultDivider()
-        WelcomePillar(Icons.Outlined.Delete, "隐私随时由你掌控", "支持随时一键抹除近 15 分钟，或仅用内存 30 分钟回溯")
+        WelcomePillar(Icons.Outlined.Delete, "隐私随时可控", "一键抹除近 15 分钟，或仅用 30 分钟内存回溯")
     }
 }
 
@@ -528,7 +528,7 @@ private fun StepPermissions(
 
     Text("开启基础权限", style = MaterialTheme.typography.headlineMedium)
     Text(
-        "仅申请录音和后台保活所需的最少权限，所有数据留在本地。",
+        "仅申请录音与后台保活所需权限。",
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
@@ -608,9 +608,9 @@ private fun StepModeChoice(
     onSelectRamMode: (Boolean) -> Unit,
     onToggleSpeaker: (Boolean) -> Unit
 ) {
-    Text("选择你的记录方式", style = MaterialTheme.typography.headlineMedium)
+    Text("选择记录方式", style = MaterialTheme.typography.headlineMedium)
     Text(
-        "随时可在「设置 → 采集与场景」中切换。",
+        "后续可在「设置 → 采集与场景」切换。",
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
@@ -618,7 +618,7 @@ private fun StepModeChoice(
     ModeChoiceCard(
         title = "24 小时静默记录",
         badge = "推荐",
-        subtitle = "自动过滤静音与噪音，本地加密滚动保留 30 天，随时搜字回听。",
+        subtitle = "过滤静音与噪音，加密滚动留存 30 天。",
         selected = !ramMode,
         enabled = !diagnostics.serviceRunning,
         onClick = { onSelectRamMode(false) }
@@ -627,7 +627,7 @@ private fun StepModeChoice(
     ModeChoiceCard(
         title = "仅内存 30 分钟回溯",
         badge = null,
-        subtitle = "不自动写入硬盘，只在需要时手动将最近 30 分钟保存下来。",
+        subtitle = "不自动落盘，按需手动保存最近 30 分钟。",
         selected = ramMode,
         enabled = !diagnostics.serviceRunning,
         onClick = { onSelectRamMode(true) }
@@ -635,7 +635,7 @@ private fun StepModeChoice(
 
     if (diagnostics.serviceRunning) {
         InlineStatusBanner(
-            message = "当前录音守护正在运行，如需切换模式请先在首页暂停守护。",
+            message = "请先在首页暂停录音守护后再切换模式。",
             icon = Icons.Outlined.Info,
             tone = BadgeTone.Warning
         )
@@ -644,7 +644,7 @@ private fun StepModeChoice(
     TonalSectionCard {
         SettingSwitchRow(
             title = "外放媒体时自动暂停录音",
-            subtitle = "听音乐或刷视频外放时自动避让，戴耳机不受影响",
+            subtitle = "外放避让，戴耳机豁免",
             checked = diagnostics.speakerAntiPollutionEnabled,
             onCheckedChange = onToggleSpeaker,
             switchContentDescription = "外放时暂停录音"
@@ -714,14 +714,14 @@ private fun StepAdvancedAndModel(
 
     Text("离线转写与增强", style = MaterialTheme.typography.headlineMedium)
     Text(
-        "可现在准备核心离线转写引擎，也可以稍后在「设置 → AI 模型与同步」中下载。",
+        "可现在下载转写引擎，或稍后在设置中添加。",
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
 
     TonalSectionCard(
         title = "离线语音转写引擎 (SenseVoice)",
-        subtitle = "约 239 MB，下载后可在夜间自动把录音转为文字并支持课堂字幕。",
+        subtitle = "约 239 MB，支持离线转写与课堂字幕。",
         icon = Icons.Outlined.Memory,
         badge = {
             StatusBadge(
@@ -777,7 +777,7 @@ private fun StepAdvancedAndModel(
         if (timelineState.models[ModelManager.silero.name] != true) {
             VaultDivider()
             Text(
-                text = "提示：后续可在「设置 → AI 模型与同步」顺手下载 Silero 人声过滤小模型（2.2 MB），进一步减少杂音误切片。",
+                text = "可在「AI 模型与同步」加装 Silero 过滤模型 (2.2 MB)。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -786,8 +786,8 @@ private fun StepAdvancedAndModel(
 
     if (isPrivilegedUser) {
         TonalSectionCard(
-            title = "已检测到系统特权增强环境",
-            subtitle = "可启用本机专属隐身体验与更稳固的后台保活。",
+            title = "系统特权增强环境",
+            subtitle = "支持隐身与更稳固的后台保活",
             icon = Icons.Outlined.Lock
         ) {
             KeyValueRow("系统特权安装", if (diagnostics.privileges.systemInstall) "已生效" else "普通安装")
@@ -795,7 +795,7 @@ private fun StepAdvancedAndModel(
             VaultDivider()
             SettingSwitchRow(
                 title = "隐藏自身麦克风绿点",
-                subtitle = "仅隐藏回响之石自身指示点，不影响第三方应用",
+                subtitle = "仅隐藏本应用指示点",
                 checked = diagnostics.stealthMode,
                 onCheckedChange = onToggleStealth,
                 switchContentDescription = "隐藏自身麦克风绿点",
@@ -833,7 +833,7 @@ private fun StepReadySummary(
         }
         Text("一切就绪", style = MaterialTheme.typography.headlineMedium)
         Text(
-            "你可以立即开启静默守护，后续所有细项都在「设置」中整齐管理。",
+            "可立即开启记录，细节均可在设置中调整。",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center

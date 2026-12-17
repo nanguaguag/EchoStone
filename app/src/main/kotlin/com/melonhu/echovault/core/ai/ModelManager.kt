@@ -5,9 +5,21 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+import java.util.Properties
+import java.util.concurrent.ConcurrentHashMap
+
+internal fun optimalOnnxThreads(): Int {
+    val cores = Runtime.getRuntime().availableProcessors()
+    return when {
+        cores >= 8 -> 4
+        cores >= 4 -> 3
+        else -> 2
+    }.coerceAtMost(cores.coerceAtLeast(1))
+}
 
 internal data class ModelAsset(val name: String, val size: Long, val sha256: String)
 
@@ -24,10 +36,22 @@ internal class ModelManager(private val storage: StorageTierManager) {
 
     fun modelPath(asset: ModelAsset): String = File(storage.ceModelsDir(), asset.name).path
 
-    fun verified(asset: ModelAsset): File {
-        val file = File(storage.ceModelsDir(), asset.name)
-        if (file.length() != asset.size) throw IOException("Model unavailable")
+    fun verified(asset: ModelAsset, forceFull: Boolean = false): File {
+        val dir = storage.ceModelsDir()
+        val file = File(dir, asset.name)
+        if (!file.isFile || file.length() != asset.size) throw IOException("Model unavailable")
+        val fastKey = computeFastFingerprint(file, asset.sha256)
+        val cacheKey = "${file.path}::${asset.name}"
+        if (!forceFull) {
+            if (fastVerifyCache[cacheKey] == fastKey) return file
+            if (readPersistedFingerprint(dir, asset.name) == fastKey) {
+                fastVerifyCache[cacheKey] = fastKey
+                return file
+            }
+        }
         file.inputStream().use { verify(it, asset) }
+        fastVerifyCache[cacheKey] = fastKey
+        writePersistedFingerprint(dir, asset.name, fastKey)
         return file
     }
 
@@ -63,16 +87,96 @@ internal class ModelManager(private val storage: StorageTierManager) {
             "626b4a6678b86442240e33df819e00132d3ba7dddfe1cdc4fbb18e0a9615c62d")
         val assets = listOf(sense, tokens, silero, camp, ced, labels, bge, vocab, qwen) + kws
 
+        private const val VERIFY_CACHE_FILE = ".verified.cache"
+        private const val FAST_SAMPLE_BYTES = 65536
+        private val fastVerifyCache = ConcurrentHashMap<String, String>()
+        private val verifyCacheLock = Any()
+
+        internal fun invalidateCache(dir: File, asset: ModelAsset) {
+            val file = File(dir, asset.name)
+            fastVerifyCache.remove("${file.path}::${asset.name}")
+            synchronized(verifyCacheLock) {
+                val cacheFile = File(dir, VERIFY_CACHE_FILE)
+                if (!cacheFile.isFile) return
+                val props = Properties()
+                runCatching { cacheFile.inputStream().use { props.load(it) } }
+                if (props.remove(asset.name) != null) {
+                    runCatching {
+                        cacheFile.outputStream().use { props.store(it, null) }
+                    }
+                }
+            }
+        }
+
+        private fun computeFastFingerprint(file: File, expectedSha256: String): String {
+            val inode = runCatching { android.system.Os.stat(file.path).st_ino }.getOrDefault(0L)
+            val len = file.length()
+            val digest = MessageDigest.getInstance("SHA-256")
+            val buf = ByteArray(FAST_SAMPLE_BYTES)
+            RandomAccessFile(file, "r").use { raf ->
+                val headCount = minOf(len, FAST_SAMPLE_BYTES.toLong()).toInt()
+                if (headCount > 0) {
+                    raf.readFully(buf, 0, headCount)
+                    digest.update(buf, 0, headCount)
+                }
+                if (len > FAST_SAMPLE_BYTES.toLong()) {
+                    val tailCount = minOf(len - headCount, FAST_SAMPLE_BYTES.toLong()).toInt()
+                    if (tailCount > 0) {
+                        raf.seek(len - tailCount)
+                        raf.readFully(buf, 0, tailCount)
+                        digest.update(buf, 0, tailCount)
+                    }
+                }
+            }
+            val sampleHex = digest.digest().joinToString("") { "%02x".format(it) }
+            return "$inode:$len:${file.lastModified()}:$sampleHex:$expectedSha256"
+        }
+
+        private fun readPersistedFingerprint(dir: File, name: String): String? = synchronized(verifyCacheLock) {
+            val cacheFile = File(dir, VERIFY_CACHE_FILE)
+            if (!cacheFile.isFile) return null
+            val props = Properties()
+            return runCatching {
+                cacheFile.inputStream().use { props.load(it) }
+                props.getProperty(name)
+            }.getOrNull()
+        }
+
+        private fun writePersistedFingerprint(dir: File, name: String, value: String) = synchronized(verifyCacheLock) {
+            val cacheFile = File(dir, VERIFY_CACHE_FILE)
+            val props = Properties()
+            if (cacheFile.isFile) {
+                runCatching { cacheFile.inputStream().use { props.load(it) } }
+            }
+            props.setProperty(name, value)
+            runCatching {
+                val tmp = File(dir, "$VERIFY_CACHE_FILE.tmp")
+                tmp.outputStream().use { out ->
+                    props.store(out, null)
+                    out.fd.sync()
+                }
+                Files.move(tmp.toPath(), cacheFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
+        }
+
         @Synchronized
         fun importVerified(dir: File, asset: ModelAsset, source: () -> InputStream) {
             require(asset.name.matches(Regex("[a-z0-9_.-]+")) && !asset.name.startsWith("."))
+            dir.mkdirs()
+            invalidateCache(dir, asset)
             val part = File(dir, asset.name + ".import.part")
             try {
                 part.outputStream().use { out ->
                     source().use { verify(it, asset, out) }
                     out.fd.sync()
                 }
-                Files.move(part.toPath(), File(dir, asset.name).toPath(), StandardCopyOption.ATOMIC_MOVE)
+                val target = File(dir, asset.name)
+                Files.move(part.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
+                runCatching {
+                    val fp = computeFastFingerprint(target, asset.sha256)
+                    fastVerifyCache["${target.path}::${asset.name}"] = fp
+                    writePersistedFingerprint(dir, asset.name, fp)
+                }
             } finally {
                 part.delete()
             }
@@ -81,11 +185,19 @@ internal class ModelManager(private val storage: StorageTierManager) {
         @Synchronized
         fun commitPart(dir: File, asset: ModelAsset, checkActive: () -> Unit) {
             require(asset.name.matches(Regex("[a-z0-9_.-]+")) && !asset.name.startsWith("."))
+            dir.mkdirs()
+            invalidateCache(dir, asset)
             val part = File(dir, asset.name + ".part")
             try {
                 part.inputStream().use { verify(it, asset, checkActive = checkActive) }
                 checkActive()
-                Files.move(part.toPath(), File(dir, asset.name).toPath(), StandardCopyOption.ATOMIC_MOVE)
+                val target = File(dir, asset.name)
+                Files.move(part.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
+                runCatching {
+                    val fp = computeFastFingerprint(target, asset.sha256)
+                    fastVerifyCache["${target.path}::${asset.name}"] = fp
+                    writePersistedFingerprint(dir, asset.name, fp)
+                }
             } catch (invalid: IOException) {
                 part.delete()
                 throw invalid

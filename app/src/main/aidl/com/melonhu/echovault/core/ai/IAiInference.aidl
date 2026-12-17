@@ -2,6 +2,7 @@ package com.melonhu.echovault.core.ai;
 
 import android.os.ParcelFileDescriptor;
 import android.os.Bundle;
+import com.melonhu.echovault.core.ai.IAiStreamCallback;
 
 interface IAiInference {
     String transcribe(in ParcelFileDescriptor audio, in Bundle options);
@@ -19,4 +20,6 @@ interface IAiInference {
     String generateManual(String prompt, long requestId);
     float[] embedConfigured(in String[] texts, in Bundle options);
     String generateConfigured(String prompt, in Bundle options);
+    void prepareCaptions();
+    String generateForegroundStreaming(String prompt, long requestId, IAiStreamCallback callback);
 }

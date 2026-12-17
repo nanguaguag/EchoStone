@@ -83,8 +83,8 @@ internal fun DebugConsoleScreen(
                 },
                 action = {
                     HelpInfoButton(
-                        title = "录音守护与独立进程",
-                        body = "录音守护运行在独立后台进程，与主界面隔离。启用后自动根据外放播放、第三方通话、蓝牙设备和隐私静音区切换采集状态；可从系统下拉控制中心添加「录音守护」快捷磁贴一键启停。"
+                        title = "守护进程说明",
+                        body = "独立后台进程，自动依据外放、通话、蓝牙与静音区切换采集；可添加下拉快捷磁贴一键启停。"
                     )
                 }
             ) {
@@ -105,7 +105,7 @@ internal fun DebugConsoleScreen(
                 }
                 SettingSwitchRow(
                     title = "仅内存 30 分钟回溯模式",
-                    subtitle = "不自动落盘，按需手动保存最近 30 分钟",
+                    subtitle = "不自动落盘，按需手动保存",
                     blockerReason = ramBlocker,
                     checked = state.dashcam,
                     onCheckedChange = onDashcam,
@@ -135,31 +135,31 @@ internal fun DebugConsoleScreen(
             val hotwordBlocker = when {
                 state.pid <= 0 -> "正在连接录音守护进程"
                 hotwordMutuallyExcluded && state.preferHotword ->
-                    "已开启「低打扰通知」或「隐藏自身绿点」，与免唤醒麦互斥，当前实际使用标准麦克风"
+                    "低打扰或隐身已开启，当前使用标准麦"
                 hotwordMutuallyExcluded ->
-                    "需先关闭「低打扰通知」和「隐藏自身绿点」"
+                    "需先关闭低打扰和隐身绿点"
                 !state.privileges.notificationsGranted ->
-                    "未开启通知权限，无法激活 HOTWORD（当前将使用标准麦克风）"
+                    "需开启通知权限（当前用标准麦）"
                 !state.privileges.systemInstall ->
-                    "缺少系统特权时将自动回退普通麦克风"
+                    "缺少系统特权时自动回退标准麦"
                 else -> null
             }
             val hotwordReciprocalHint = if (state.preferHotword) {
-                "当前已开启「优先使用免唤醒麦 (HOTWORD)」，开启此项将互斥禁用 HOTWORD"
+                "与 HOTWORD 互斥，开启将关闭它"
             } else null
             TonalSectionCard(
                 title = "采集与防打扰",
                 icon = Icons.Outlined.Settings,
                 action = {
                     HelpInfoButton(
-                        title = "隐身与免唤醒麦说明",
-                        body = "「低打扰通知」会将前台常驻通知静音折叠到底部；「隐藏自身绿点」仅针对回响之石自身生效，不影响其他应用；「优先使用免唤醒麦 (HOTWORD)」更省电，但受系统限制需开启通知权限并关闭低打扰与隐身绿点，且依赖特权授权。"
+                        title = "防打扰与免唤醒麦",
+                        body = "「低打扰」静音折叠通知；「隐身绿点」仅隐藏本应用指示点；「HOTWORD」更省电，需通知权限与系统特权且互斥前两项。"
                     )
                 }
             ) {
                 SettingSwitchRow(
                     title = "外放时自动暂停录音",
-                    subtitle = "听音乐或看视频外放时避让，戴耳机自动豁免",
+                    subtitle = "外放避让，戴耳机豁免",
                     blockerReason = disconnectedBlocker,
                     checked = state.speakerAntiPollutionEnabled,
                     onCheckedChange = onToggleSpeakerAntiPollution,
@@ -179,7 +179,7 @@ internal fun DebugConsoleScreen(
                 VaultDivider()
                 SettingSwitchRow(
                     title = "隐藏自身麦克风绿点",
-                    subtitle = "仅隐藏本应用录音指示点（需 LSPosed）",
+                    subtitle = "仅隐藏本应用指示点 (LSPosed)",
                     blockerReason = disconnectedBlocker ?: hotwordReciprocalHint,
                     checked = state.stealthMode,
                     onCheckedChange = onToggleStealthMode,
@@ -202,7 +202,7 @@ internal fun DebugConsoleScreen(
         if (!sileroInstalled) {
             item {
                 com.melonhu.echovault.ui.components.InlineStatusBanner(
-                    message = "尚未安装 Silero 人声过滤小模型（2.2 MB），当前仅使用基础音量门限与 WebRTC 过滤；建议前往「AI 模型与同步」下载以减少杂音误切片。",
+                    message = "未安装 Silero 过滤模型 (2.2 MB)，建议下载以减少杂音误切片。",
                     tone = BadgeTone.Warning
                 )
                 OutlinedButton(
@@ -215,7 +215,7 @@ internal fun DebugConsoleScreen(
         item {
             TonalSectionCard(
                 title = "场景与静音区",
-                subtitle = "蓝牙优先、每周课表、隐私静音区与声音地图。",
+                subtitle = "蓝牙优先、课表、静音区与地图",
                 icon = Icons.Outlined.LocationOn,
                 action = {
                     OutlinedButton(
@@ -225,7 +225,7 @@ internal fun DebugConsoleScreen(
                 }
             ) {
                 Text(
-                    "可从系统下拉控制中心添加「录音守护」快捷磁贴，一键启停录音。",
+                    "可在控制中心添加「录音守护」快捷磁贴。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -235,7 +235,7 @@ internal fun DebugConsoleScreen(
         item {
             TonalSectionCard(
                 title = "抹除最近 15 分钟",
-                subtitle = "永久清除最近 15 分钟录音、收藏、文字及全部内存回溯。",
+                subtitle = "永久清除近 15 分钟记录与内存回溯",
                 icon = Icons.Outlined.Delete,
                 tone = VaultSurfaceTone.Error
             ) {

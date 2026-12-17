@@ -459,10 +459,20 @@ internal suspend fun executeOfflinePipeline(
         )
     }
     var stoppedByGuard = false
+    var asrInterrupted = false
+    var healthInterrupted = false
     var customFailureMessage: String? = null
     val maxPasses = if (stageFilter != null) 1 else 6
 
+    fun formatThroughputNote(prefix: String, audioMs: Long, wallMs: Long): String {
+        if (audioMs <= 0L || wallMs <= 200L) return prefix
+        val fps = ((audioMs * 50.0) / wallMs).toLong().coerceAtLeast(1L)
+        val rtf = String.format(java.util.Locale.US, "%.1f", audioMs.toDouble() / wallMs)
+        return "$prefix · ${fps} 帧/秒 (${rtf}x)"
+    }
+
     SqlcipherSegmentStore(app, storage).use { store ->
+        engine.withBatchSession {
         for (pass in 0 until maxPasses) {
             var didWorkThisPass = false
             for (stage in targets) {
@@ -528,6 +538,8 @@ internal suspend fun executeOfflinePipeline(
                     AiTaskStage.ASR -> if (models.installed(ModelManager.sense) && models.installed(ModelManager.tokens)) {
                         val failedIds = mutableSetOf<Long>()
                         var consecutiveFailures = 0
+                        var batchAudioMs = 0L
+                        val batchStartMs = android.os.SystemClock.elapsedRealtime()
                         while (shouldContinue()) {
                             if (!stagePolicyAllowed()) {
                                 stoppedByGuard = true
@@ -556,9 +568,26 @@ internal suspend fun executeOfflinePipeline(
                                     )
                                     if (res.isSuccess) {
                                         consecutiveFailures = 0
+                                        batchAudioMs += row.durationMs
+                                        val wallMs = android.os.SystemClock.elapsedRealtime() - batchStartMs
+                                        val remaining = store.pendingAsrCount()
+                                        if (remaining > 0) {
+                                            ManualAiCoordinator.setStageNote(
+                                                AiTaskStage.ASR,
+                                                formatThroughputNote("剩余 $remaining 条", batchAudioMs, wallMs)
+                                            )
+                                        } else {
+                                            ManualAiCoordinator.setStageNote(
+                                                AiTaskStage.ASR,
+                                                formatThroughputNote("已全部转写", batchAudioMs, wallMs)
+                                            )
+                                        }
                                     } else if (res.exceptionOrNull() is CorruptAudioException) {
                                         store.skipAsr(row.id)
                                         consecutiveFailures = 0
+                                    } else if (!stagePolicyAllowed()) {
+                                        stoppedByGuard = true
+                                        break
                                     } else {
                                         failedIds.add(row.id)
                                         consecutiveFailures++
@@ -570,8 +599,17 @@ internal suspend fun executeOfflinePipeline(
                                 ManualAiCoordinator.refresh(app, AiTaskStage.ASR)
                             }
                             if (stoppedByGuard || consecutiveFailures >= 3) {
-                                if (!manualBackground && consecutiveFailures >= 3) {
-                                    ManualAiCoordinator.markAutoStageBlocked(AiTaskStage.ASR, 5 * 60_000L)
+                                if (!stoppedByGuard && consecutiveFailures >= 3) {
+                                    asrInterrupted = true
+                                    val remaining = store.pendingAsrCount()
+                                    val note = if (remaining > 0) "转写中断（剩余 $remaining 条待重试）" else "转写异常中断"
+                                    ManualAiCoordinator.setStageNote(AiTaskStage.ASR, note)
+                                    if (stageFilter == AiTaskStage.ASR) {
+                                        customFailureMessage = note
+                                    }
+                                    if (!manualBackground) {
+                                        ManualAiCoordinator.markAutoStageBlocked(AiTaskStage.ASR, 5 * 60_000L)
+                                    }
                                 }
                                 break
                             }
@@ -582,6 +620,8 @@ internal suspend fun executeOfflinePipeline(
                         val phrase = app.getSharedPreferences("kws", 0).getString("phrase", "").orEmpty()
                         val blocked = mutableSetOf<String>()
                         var passes = 0
+                        var healthAudioMs = 0L
+                        val healthStartMs = android.os.SystemClock.elapsedRealtime()
                         while (shouldContinue() && passes < 16) {
                             if (!stagePolicyAllowed()) {
                                 stoppedByGuard = true
@@ -616,16 +656,30 @@ internal suspend fun executeOfflinePipeline(
                                     )
                                     store.health.commit(row.segmentUuid, result)
                                     healthSuccesses++
+                                    healthAudioMs += row.durationMs
+                                    val wallMs = android.os.SystemClock.elapsedRealtime() - healthStartMs
+                                    val snap = ManualAiCoordinator.refresh(app, AiTaskStage.HEALTH)
+                                    val rem = snap?.let { (it.healthTotal - it.healthDone).coerceAtLeast(0) } ?: 0
+                                    ManualAiCoordinator.setStageNote(
+                                        AiTaskStage.HEALTH,
+                                        formatThroughputNote(if (rem > 0) "剩余 $rem 条" else "已全部标注", healthAudioMs, wallMs)
+                                    )
                                 } catch (cancel: CancellationException) {
                                     throw cancel
                                 } catch (_: CorruptAudioException) {
                                     store.health.skipCorrupt(row.segmentUuid)
+                                    ManualAiCoordinator.refresh(app, AiTaskStage.HEALTH)
                                 } catch (_: Exception) {
+                                    if (!stagePolicyAllowed()) {
+                                        stoppedByGuard = true
+                                        break
+                                    }
                                     blocked.add(row.segmentUuid)
+                                    ManualAiCoordinator.refresh(app, AiTaskStage.HEALTH)
                                 }
-                                ManualAiCoordinator.refresh(app, AiTaskStage.HEALTH)
                             }
                             if (!manualBackground && !stoppedByGuard && healthSuccesses == 0 && blocked.size >= batch.size) {
+                                healthInterrupted = true
                                 ManualAiCoordinator.markAutoStageBlocked(AiTaskStage.HEALTH, 5 * 60_000L)
                             }
                             if (stoppedByGuard) break
@@ -764,10 +818,10 @@ internal suspend fun executeOfflinePipeline(
             val counts = ManualAiCoordinator.refresh(app)
             val morePending = counts != null && (
                 (models.installed(ModelManager.sense) && models.installed(ModelManager.tokens) &&
-                    counts.asrDone < counts.asrTotal &&
+                    counts.asrDone < counts.asrTotal && !asrInterrupted &&
                     (manualBackground || !ManualAiCoordinator.isAutoStageBlocked(AiTaskStage.ASR))) ||
                     (models.installed(ModelManager.ced) && models.installed(ModelManager.labels) &&
-                        counts.healthDone < counts.healthTotal &&
+                        counts.healthDone < counts.healthTotal && !healthInterrupted &&
                         (manualBackground || !ManualAiCoordinator.isAutoStageBlocked(AiTaskStage.HEALTH))) ||
                     (models.installed(ModelManager.bge) && models.installed(ModelManager.vocab) &&
                         counts.vectorDone < counts.vectorTotal &&
@@ -775,9 +829,20 @@ internal suspend fun executeOfflinePipeline(
                 )
             if (!morePending) break
         }
+        }
     }
 
-    val finalMsg = customFailureMessage ?: if (stoppedByGuard) "因设备温度或内存限制已暂停" else "离线处理已完成"
+    val finalMsg = customFailureMessage ?: when {
+        stoppedByGuard -> "因设备温度或内存限制已暂停"
+        asrInterrupted -> {
+            val left = runCatching {
+                SqlcipherSegmentStore(app, storage).use { it.pendingAsrCount() }
+            }.getOrDefault(0)
+            if (left > 0) "语音转写部分中断（剩余 $left 条），其余已安装阶段已处理" else "离线处理部分中断，请重试"
+        }
+        healthInterrupted -> "声音健康分析部分中断，请重试"
+        else -> "离线处理已完成"
+    }
     return PipelineRunOutcome(stoppedByGuard = stoppedByGuard, message = finalMsg)
 }
 

@@ -262,12 +262,12 @@ internal fun SettingsSubpage(
                             val policy = timelineState.transcriptionSettings
                             TonalSectionCard(
                                 title = "转录与运行策略",
-                                subtitle = "本地离线转录支持按习惯配置，不再强制等到凌晨或连接 Wi-Fi。",
+                                subtitle = "支持按习惯配置离线转写时机",
                                 icon = Icons.Outlined.Tune
                             ) {
                                 SettingSwitchRow(
                                     title = "插电时自动转录",
-                                    subtitle = "不限时段、不要求 Wi-Fi（冷归档上传仍保留 Wi-Fi 约束）",
+                                    subtitle = "不限时段与 Wi-Fi",
                                     checked = policy.transcribeOnCharging,
                                     onCheckedChange = {
                                         timelineVm.updateTranscriptionSettings(policy.copy(transcribeOnCharging = it))
@@ -277,7 +277,7 @@ internal fun SettingsSubpage(
                                 VaultDivider()
                                 SettingSwitchRow(
                                     title = "插电时仅熄屏后运行",
-                                    subtitle = "开启可避免边充电边使用手机时发热或卡顿",
+                                    subtitle = "避免边充边用发热卡顿",
                                     checked = policy.requireScreenOffWhenCharging,
                                     onCheckedChange = {
                                         timelineVm.updateTranscriptionSettings(policy.copy(requireScreenOffWhenCharging = it))
@@ -288,7 +288,7 @@ internal fun SettingsSubpage(
                                 VaultDivider()
                                 SettingSwitchRow(
                                     title = "打开 App 时自动转录",
-                                    subtitle = "回到前台自动开始，首页可随时取消，切后台自动停止",
+                                    subtitle = "前台运行，切后台自动暂停",
                                     checked = policy.autoTranscribeOnOpen,
                                     onCheckedChange = {
                                         timelineVm.updateTranscriptionSettings(policy.copy(autoTranscribeOnOpen = it))
@@ -313,7 +313,7 @@ internal fun SettingsSubpage(
                                         }
                                     }
                                     Text(
-                                        text = "未充电时电量高于所选阈值且温度正常才自动开始。",
+                                        text = "未充电时电量达标即自动运行。",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -651,9 +651,9 @@ private fun MagiskLsposedStatusCard(
                             Text("Magisk / KernelSU 特权模块", style = MaterialTheme.typography.labelLarge)
                             Text(
                                 text = if (magiskReady) {
-                                    "已以 priv-app 安装，通话录制与开机直启权限完整"
+                                    "系统特权就绪，通话录制与自启完整"
                                 } else {
-                                    "未刷入模块；导出 ZIP 后在 Magisk/KSU 本地安装并重启"
+                                    "未刷入模块，导出 ZIP 后在 Magisk/KSU 安装"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -713,9 +713,9 @@ private fun MagiskLsposedStatusCard(
                         if (!lsposed.bound) {
                             Text(
                                 text = if (lsposedActive) {
-                                    "已检测到系统框架心跳，但未绑定 LSPosed 102 服务；请升级至支持 libxposed API 101/102 的 LSPosed 以实时读取勾选列表。"
+                                    "未绑定 LSPosed 102 服务，请更新 LSPosed 以读取作用域。"
                                 } else {
-                                    "未检测到 LSPosed 102 服务连接。请在 LSPosed 管理器中启用「回响之石」并勾选系统框架、系统界面及所需通话应用。"
+                                    "未连接 LSPosed 102，请在管理器启用模块并勾选系统框架、系统界面及通话应用。"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant

@@ -275,8 +275,17 @@ internal class DigestStore(private val connection: () -> SQLiteDatabase) {
         }
     }
 
-    fun deleteClassroomNote(id: Long): Boolean =
-        connection().delete("classroom_notes", "id=?", arrayOf(id.toString())) == 1
+    fun deleteClassroomNote(id: Long): Boolean {
+        val db = connection()
+        db.beginTransaction()
+        try {
+            val deleted = db.delete("classroom_notes", "id=?", arrayOf(id.toString())) == 1
+            if (deleted) db.setTransactionSuccessful()
+            return deleted
+        } finally {
+            db.endTransaction()
+        }
+    }
 
     fun recentClassroomNotes(limit: Int = 10): List<ClassroomNote> = connection().rawQuery(
         "SELECT id,created_epoch_ms,title,transcript,outline_markdown,quiz_markdown " +

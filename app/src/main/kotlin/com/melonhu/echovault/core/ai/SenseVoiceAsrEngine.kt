@@ -35,6 +35,19 @@ internal class SenseVoiceAsrEngine(
     private val context: Context,
     private val storage: StorageTierManager
 ) : AsrEnginePort {
+    @Volatile
+    private var activeSession: IAiInference? = null
+
+    suspend fun <T> withBatchSession(block: suspend () -> T): T = bound { remote ->
+        val prev = activeSession
+        activeSession = remote
+        try {
+            block()
+        } finally {
+            activeSession = prev
+        }
+    }
+
     private fun enrichOptions(
         options: Bundle,
         foreground: Boolean,
@@ -301,12 +314,18 @@ internal class SenseVoiceAsrEngine(
     }
 
     internal suspend fun <T> bound(call: suspend (IAiInference) -> T): T {
+        val sessionRemote = activeSession
+        if (sessionRemote != null) {
+            if (sessionRemote.asBinder().isBinderAlive) return call(sessionRemote)
+            activeSession = null
+        }
         val connected = CompletableDeferred<IAiInference>()
         val connection = object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName, service: IBinder) {
                 connected.complete(IAiInference.Stub.asInterface(service))
             }
             override fun onServiceDisconnected(name: ComponentName) {
+                if (activeSession?.asBinder() === serviceOrNull(connected)) activeSession = null
                 connected.completeExceptionally(IOException("Inference disconnected"))
             }
             override fun onBindingDied(name: ComponentName) {
@@ -315,11 +334,14 @@ internal class SenseVoiceAsrEngine(
             override fun onNullBinding(name: ComponentName) {
                 connected.completeExceptionally(IOException("Inference null binding"))
             }
+            private fun serviceOrNull(d: CompletableDeferred<IAiInference>) =
+                if (d.isCompleted && !d.isCancelled) runCatching { d.getCompleted().asBinder() }.getOrNull() else null
         }
         val intent = Intent(context, AiInferenceService::class.java)
         check(context.bindService(intent, connection, Context.BIND_AUTO_CREATE))
         try {
-            return call(withTimeout(15000) { connected.await() })
+            val remote = withTimeout(15000) { connected.await() }
+            return call(remote)
         } finally {
             runCatching { context.unbindService(connection) }
         }

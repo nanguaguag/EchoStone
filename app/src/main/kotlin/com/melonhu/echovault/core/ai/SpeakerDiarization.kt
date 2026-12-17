@@ -188,16 +188,21 @@ internal class SpeakerClusters(private val profiles: List<Voice>, private val kn
     }
 }
 
-internal class SpeakerDiarization(manager: ModelManager, options: Bundle) : AutoCloseable {
+internal class SpeakerDiarization(
+    manager: ModelManager,
+    options: Bundle,
+    sharedExtractor: SpeakerEmbeddingExtractor? = null
+) : AutoCloseable {
     @Suppress("DEPRECATION")
     private val profiles = options.getParcelableArrayList<Bundle>("profiles").orEmpty().map {
         Voice(it.getString("name")!!, it.getBoolean("self"), normalize(it.getFloatArray("vector")!!))
     }
     private val knownOnly = options.getBoolean("knownOnly")
     private val clusters = SpeakerClusters(profiles, knownOnly)
-    private val extractor = if (manager.installed(ModelManager.camp)) {
+    private val ownsExtractor = sharedExtractor == null && manager.installed(ModelManager.camp)
+    private val extractor = sharedExtractor ?: if (manager.installed(ModelManager.camp)) {
         val model = manager.verified(ModelManager.camp)
-        SpeakerEmbeddingExtractor(null, SpeakerEmbeddingExtractorConfig(model.path, 2, false, "cpu"))
+        SpeakerEmbeddingExtractor(null, SpeakerEmbeddingExtractorConfig(model.path, optimalOnnxThreads(), false, "cpu"))
     } else null
     val windowSeconds get() = if (extractor == null) 20 else 4
 
@@ -329,7 +334,7 @@ internal class SpeakerDiarization(manager: ModelManager, options: Bundle) : Auto
     }
 
     override fun close() {
-        extractor?.release()
+        if (ownsExtractor) extractor?.release()
         profiles.forEach { it.embedding.fill(0f) }
     }
 }
