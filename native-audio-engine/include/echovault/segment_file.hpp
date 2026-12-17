@@ -18,6 +18,7 @@ public:
     bool write(std::span<const uint8_t> bytes) noexcept;
     bool overwrite() noexcept;
     bool close() noexcept;
+    static bool wipe_and_remove(const char* path) noexcept;
 
     [[nodiscard]] bool is_open() const noexcept { return fd_ >= 0; }
 

@@ -14,10 +14,10 @@ import java.time.LocalDate
 import java.time.ZoneOffset
 import java.util.UUID
 
-internal class TodoEvent(item: ActionItem) {
+internal class TodoEvent(item: ActionItem, suffix: String = "") {
     private val uuid = UUID.fromString(item.segmentUuid)
     private val offset = item.startOffsetMs.also { require(it >= 0) }
-    val key = "echovault-todo-$uuid-$offset"
+    val key = if (suffix.isEmpty()) "echovault-todo-$uuid-$offset" else "echovault-todo-$uuid-$offset-$suffix"
     val title = item.description.replace(Regex("""[\p{Cc}\p{Cf}]"""), " ").trim().take(200)
     val note = "echo://segment/$uuid/$offset"
     val start = LocalDate.parse(item.day).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
@@ -36,9 +36,9 @@ internal class CalendarTodoSync(private val context: Context) {
         }
     }
 
-    fun save(id: Long, items: List<ActionItem>) = synchronized(lock) {
+    fun save(id: Long, items: List<ActionItem>, contextItems: List<ActionItem> = items) = synchronized(lock) {
         check(calendars().any { it.first == id })
-        for (event in items.map(::TodoEvent).distinctBy { it.key }) {
+        for (event in buildEvents(items, contextItems).distinctBy { it.key }) {
             val values = ContentValues().apply {
                 put(E.CALENDAR_ID, id)
                 put(E.TITLE, event.title)
@@ -60,5 +60,29 @@ internal class CalendarTodoSync(private val context: Context) {
         }
     }
 
-    private companion object { val lock = Any() }
+    internal companion object {
+        private val lock = Any()
+
+        fun buildEvents(items: List<ActionItem>, contextItems: List<ActionItem> = items): List<TodoEvent> {
+            val orderedContext = if (contextItems.isEmpty()) items else contextItems
+            val firstBySlot = HashMap<Pair<String, Long>, ActionItem>()
+            orderedContext.forEach { entry ->
+                firstBySlot.putIfAbsent(entry.segmentUuid to entry.startOffsetMs, entry)
+            }
+            val seenUnsavedCounts = HashMap<Pair<String, Long>, Int>()
+            return items.map { item ->
+                val slot = item.segmentUuid to item.startOffsetMs
+                val first = firstBySlot[slot]
+                val isFirst = first != null && (first === item || (item.id > 0L && first.id == item.id))
+                val ordinal = seenUnsavedCounts.merge(slot, 1, Int::plus)!!
+                val suffix = when {
+                    isFirst && ordinal == 1 -> ""
+                    item.id > 0L -> "id${item.id}"
+                    ordinal > 1 -> "n$ordinal"
+                    else -> ""
+                }
+                TodoEvent(item, suffix)
+            }
+        }
+    }
 }

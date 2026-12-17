@@ -789,10 +789,55 @@ void test_shred_clears_completed_queue() {
 #endif
 }
 
+void test_batch6_flashback_restore_and_runtime_sleep_gate() {
+    echovault::PipelineConfig cfg{};
+    cfg.sample_rate_hz = 16000;
+    cfg.channels = 1;
+    cfg.pre_roll_seconds = 1;
+    cfg.energy_threshold_dbfs = -42.0f;
+    cfg.flashback_duration_ms = 1800000;
+    cfg.source_tag = "amb";
+    echovault::AudioPipeline pipeline;
+    EV_CHECK(pipeline.init(cfg), "Init pipeline with 30m flashback duration");
+    EV_CHECK(pipeline.update_mode("sos", 24000) == 0 &&
+             pipeline.config().flashback_duration_ms == 120000U,
+             "SOS mode temporarily caps flashback window to 120s");
+    EV_CHECK(pipeline.update_mode("amb", 32000) == 0 &&
+             pipeline.config().flashback_duration_ms == 1800000U,
+             "Leaving SOS restores base 30m flashback duration");
+
+    // -45 dBFS sine (~260 peak amplitude -> ~184 RMS): gated out at -42 dBFS, accepted at -48 dBFS.
+    const auto soft_tone = generate_sine(800.0, 16000, 260, 260.0);
+    EV_CHECK(pipeline.process_pcm(soft_tone, 1000) == 0 &&
+             !pipeline.stats().recording_active && pipeline.stats().frames_encoded == 0,
+             "-45 dBFS signal stays gated out at -42 dBFS");
+    EV_CHECK(pipeline.set_energy_threshold(-48.0f) == 0, "Runtime threshold update succeeds");
+    EV_CHECK(pipeline.process_pcm(soft_tone, 2000) == 0 &&
+             pipeline.stats().recording_active && pipeline.stats().frames_encoded > 0,
+             "Runtime -48 dBFS sleep threshold admits -45 dBFS signal");
+
+    // Wipe_and_remove handles non-existent and real files safely.
+    const auto wipe_dir = std::filesystem::temp_directory_path() / "echovault_wipe_test";
+    std::filesystem::remove_all(wipe_dir);
+    std::filesystem::create_directories(wipe_dir);
+    const auto wipe_file = wipe_dir / "secret.bin";
+    {
+        echovault::SegmentFile file;
+        EV_CHECK(file.open(wipe_file.string().c_str()), "Open temp file for wipe");
+        const std::array<uint8_t, 64> secret{'S', 'E', 'C', 'R', 'E', 'T'};
+        EV_CHECK(file.write(secret) && file.close(), "Write temp secret");
+    }
+    EV_CHECK(echovault::SegmentFile::wipe_and_remove(wipe_file.string().c_str()) &&
+             !std::filesystem::exists(wipe_file),
+             "wipe_and_remove overwrites and removes unpolled file");
+    std::filesystem::remove_all(wipe_dir);
+}
+
 int main() {
     test_rejected_vad_does_not_open_hangover();
     test_ambient_onset_confirmation_and_call_bypass();
     test_shred_clears_completed_queue();
+    test_batch6_flashback_restore_and_runtime_sleep_gate();
     test_memory_muxer();
     test_dsp_v4_enhancements();
     test_stateful_vad();

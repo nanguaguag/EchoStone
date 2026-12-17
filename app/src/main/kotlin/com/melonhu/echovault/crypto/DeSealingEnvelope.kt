@@ -83,7 +83,12 @@ internal class DeSealingEnvelope(private val publicFile: File) : HotVaultCryptoP
             mac.update("EchoDebug-DE-v1".toByteArray())
             mac.update(info)
             mac.update(1.toByte())
-            return ChunkedAesGcmCipher(SecretKeySpec(mac.doFinal(), "AES"))
+            val okm = mac.doFinal()
+            return try {
+                ChunkedAesGcmCipher(SecretKeySpec(okm, "AES"))
+            } finally {
+                okm.fill(0)
+            }
         }
     }
 }

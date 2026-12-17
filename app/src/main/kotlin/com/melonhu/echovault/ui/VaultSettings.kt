@@ -974,7 +974,15 @@ private fun EscrowButton(vm: TimelineViewModel?) {
     var message by remember { mutableStateOf<Pair<String, BadgeTone>?>(null) }
     var signal by remember { mutableStateOf<CancellationSignal?>(null) }
     var escrowed by remember { mutableStateOf<Boolean?>(null) }
-    DisposableEffect(Unit) { onDispose { signal?.cancel() } }
+    var active by remember { mutableStateOf(true) }
+    DisposableEffect(Unit) {
+        active = true
+        onDispose {
+            active = false
+            signal?.cancel()
+            signal = null
+        }
+    }
     LaunchedEffect(vm) {
         if (vm == null) {
             escrowed = withContext(Dispatchers.IO) {
@@ -991,22 +999,31 @@ private fun EscrowButton(vm: TimelineViewModel?) {
                     val keys = ColdKeyCustody(StorageTierManager.create(context), context)
                     keys to keys.prepareEscrow(vm == null)
                 }
+                if (!active || current.isCanceled || signal !== current) {
+                    if (signal === current) signal = null
+                    return@launch
+                }
                 val prompt = BiometricPrompt.Builder(activity).setTitle("验证身份以使用归档密钥")
-                    .setNegativeButton("取消", activity.mainExecutor) { _, _ -> signal = null }.build()
+                    .setNegativeButton("取消", activity.mainExecutor) { _, _ ->
+                        current.cancel()
+                        if (signal === current) signal = null
+                    }.build()
                 prompt.authenticate(
                     BiometricPrompt.CryptoObject(cipher),
                     current,
                     activity.mainExecutor,
                     object : BiometricPrompt.AuthenticationCallback() {
                         override fun onAuthenticationError(code: Int, error: CharSequence) {
-                            signal = null
+                            if (signal === current) signal = null
+                            if (!active || current.isCanceled) return
                             message = "生物识别验证未完成" to BadgeTone.Warning
                         }
                         override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                            if (current.isCanceled || result.cryptoObject?.cipher !== cipher) return
-                            signal = null
+                            if (signal === current) signal = null
+                            if (!active || current.isCanceled || result.cryptoObject?.cipher !== cipher) return
                             if (vm != null) vm.biometricPlay(cipher)
                             else scope.launch {
+                                if (!active || current.isCanceled) return@launch
                                 message = withContext(Dispatchers.IO) {
                                     runCatching { custody.finishEnrollment(cipher, words, password) }
                                         .fold(
@@ -1021,7 +1038,12 @@ private fun EscrowButton(vm: TimelineViewModel?) {
                         }
                     }
                 )
-            }.onFailure { signal = null; message = "硬件密钥不可用，请使用 24 词恢复" to BadgeTone.Warning }
+            }.onFailure {
+                if (signal === current) signal = null
+                if (active && !current.isCanceled) {
+                    message = "硬件密钥不可用，请使用 24 词恢复" to BadgeTone.Warning
+                }
+            }
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

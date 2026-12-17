@@ -35,15 +35,23 @@ internal class HotVaultKeyManager(
             if (publicFile.exists()) throw IOException("Missing CE keys")
             val pair = DeSealingEnvelope.newPair()
             val dek = ByteArray(32).also(SecureRandom()::nextBytes)
-            val payload = dek + pair.public.encoded + pair.private.encoded
+            val pubEncoded = pair.public.encoded
+            val privEncoded = pair.private.encoded
+            val payload = ByteArray(1 + dek.size + pubEncoded.size + privEncoded.size)
+            payload[0] = pubEncoded.size.toByte()
+            dek.copyInto(payload, 1)
+            pubEncoded.copyInto(payload, 1 + dek.size)
+            privEncoded.copyInto(payload, 1 + dek.size + pubEncoded.size)
             try {
                 cipher.init(Cipher.ENCRYPT_MODE, master)
                 atomicWrite(bundle) {
                     it.write(cipher.iv)
-                    it.write(cipher.doFinal(byteArrayOf(pair.public.encoded.size.toByte()) + payload))
+                    it.write(cipher.doFinal(payload))
                 }
             } finally {
                 payload.fill(0)
+                privEncoded.fill(0)
+                pubEncoded.fill(0)
                 dek.fill(0)
             }
         }
@@ -52,17 +60,20 @@ internal class HotVaultKeyManager(
         val unwrap = Cipher.getInstance("AES/GCM/NoPadding")
         unwrap.init(Cipher.DECRYPT_MODE, master, GCMParameterSpec(128, data, 0, 12))
         val plain = unwrap.doFinal(data, 12, data.size - 12)
+        val end = 33 + (plain[0].toInt() and 255)
+        val pub = plain.copyOfRange(33, end)
+        val privBytes = plain.copyOfRange(end, plain.size)
         try {
-            val end = 33 + (plain[0].toInt() and 255)
-            val pub = plain.copyOfRange(33, end)
             if (!publicFile.exists() || !publicFile.readBytes().contentEquals(pub)) {
                 atomicWrite(publicFile) { it.write(pub) }
             }
             val privateKey = KeyFactory.getInstance("EC")
-                .generatePrivate(PKCS8EncodedKeySpec(plain.copyOfRange(end, plain.size)))
+                .generatePrivate(PKCS8EncodedKeySpec(privBytes))
             Keys(ChunkedAesGcmCipher(SecretKeySpec(plain, 1, 32, "AES")), privateKey)
                 .also { if (!requireAuthentication) cached = it }
         } finally {
+            privBytes.fill(0)
+            pub.fill(0)
             plain.fill(0)
         }
     }

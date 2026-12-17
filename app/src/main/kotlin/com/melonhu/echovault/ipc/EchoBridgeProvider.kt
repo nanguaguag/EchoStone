@@ -225,6 +225,9 @@ class EchoBridgeProvider : ContentProvider() {
         private const val EXTRA_STEALTH_ENABLED = "stealth_enabled"
         private const val EXTRA_GUARDIAN_ACTIVE = "guardian_active"
 
+        fun appIdForUid(callingUid: Int): Int =
+            if (callingUid >= 0) callingUid % PER_USER_RANGE else -1
+
         fun allowsBridge(method: String, uid: Int) =
             method == METHOD_ACQUIRE_SYSTEM_BRIDGE && isAuthorizedSystemUid(uid)
 
@@ -236,14 +239,15 @@ class EchoBridgeProvider : ContentProvider() {
             requestedPackage: String
         ): Boolean {
             if (method != METHOD_ACQUIRE_VOIP_SINK) return false
-            if (callingUid < Process.FIRST_APPLICATION_UID) return false
+            val appId = appIdForUid(callingUid)
+            if (appId < Process.FIRST_APPLICATION_UID) return false
             if (!isValidVoipPackageName(requestedPackage)) return false
             if (requestedPackage !in enabledPackages) return false
             return requestedPackage in callerPackages
         }
 
         fun isAuthorizedSystemUid(callingUid: Int): Boolean =
-            callingUid >= 0 && callingUid % PER_USER_RANGE == Process.SYSTEM_UID
+            appIdForUid(callingUid) == Process.SYSTEM_UID
 
         fun isAuthorizedSystemUiPackages(packages: Array<String>?, isSystemPackage: Boolean): Boolean =
             isSystemPackage && packages?.any { it == SYSTEM_UI_PACKAGE } == true

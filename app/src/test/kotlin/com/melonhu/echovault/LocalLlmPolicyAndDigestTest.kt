@@ -90,6 +90,15 @@ class LocalLlmPolicyAndDigestTest {
         assertTrue(metric.speechRateCpm > 0)
         assertEquals(2, metric.interruptions)
         assertTrue(metric.coachingNote.isNotBlank())
+
+        // Cross-segment boundaries and unknown speakers must not trigger false interruption counts.
+        val crossSegmentTurns = listOf(
+            Utterance("seg-1", 0, 10000, 15000, "这一段话说完结束", speaker = "本人 · 我"),
+            Utterance("seg-2", 0, 100, 4000, "下一段话重新计时", speaker = "Speaker A"),
+            Utterance("seg-2", 1, 4100, 7000, "未识别路人插入", speaker = "未识别")
+        )
+        val cleanMetric = requireNotNull(CommunicationCoach.analyzeSegment("seg-mixed", "2026-12-13", crossSegmentTurns))
+        assertEquals(0, cleanMetric.interruptions)
     }
 
     @Test fun deleteSourceInvalidatesDigestAndActionItemsCascade() {

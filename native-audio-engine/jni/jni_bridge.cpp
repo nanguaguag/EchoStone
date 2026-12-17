@@ -136,6 +136,13 @@ Java_com_melonhu_echovault_audio_nativeengine_NativeAudioEngine_nativeSetMode(
     }
 }
 
+JNIEXPORT jint JNICALL
+Java_com_melonhu_echovault_audio_nativeengine_NativeAudioEngine_nativeSetEnergyThreshold(
+    JNIEnv*, jobject, jlong handle, jfloat energy_threshold_dbfs) {
+    auto* pipeline = from_handle(handle);
+    return pipeline ? pipeline->set_energy_threshold(energy_threshold_dbfs) : -1;
+}
+
 JNIEXPORT jobject JNICALL
 Java_com_melonhu_echovault_audio_nativeengine_NativeAudioEngine_nativePollCompletedSegment(
     JNIEnv* env, jobject, jlong handle) {

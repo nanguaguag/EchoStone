@@ -70,6 +70,7 @@ internal class ChunkedAesGcmCipher(private val key: SecretKey) {
         private var position = 0L
         private var cached = -1
         private var buffer = ByteArray(0)
+        @Volatile private var closed = false
 
         init {
             file.seek(base)
@@ -84,11 +85,13 @@ internal class ChunkedAesGcmCipher(private val key: SecretKey) {
         }
 
         fun seek(offset: Long) {
+            if (closed) throw IOException("Stream closed")
             require(offset in 0..length)
             position = offset
         }
 
         override fun read(bytes: ByteArray, off: Int, len: Int): Int {
+            if (closed) throw IOException("Stream closed")
             require(off >= 0 && len >= 0 && len <= bytes.size - off)
             if (len == 0) return 0
             if (position == length) return -1
@@ -98,7 +101,12 @@ internal class ChunkedAesGcmCipher(private val key: SecretKey) {
                 val iv = ByteArray(12).also(file::readFully)
                 val size = minOf(CHUNK.toLong(), length - index.toLong() * CHUNK).toInt()
                 val encrypted = ByteArray(size + 16).also(file::readFully)
-                val plain = cipher(Cipher.DECRYPT_MODE, header, index, iv).doFinal(encrypted)
+                val plain = try {
+                    cipher(Cipher.DECRYPT_MODE, header, index, iv).doFinal(encrypted)
+                } finally {
+                    encrypted.fill(0)
+                    iv.fill(0)
+                }
                 buffer.fill(0)
                 buffer = plain
                 cached = index
@@ -115,7 +123,11 @@ internal class ChunkedAesGcmCipher(private val key: SecretKey) {
             return if (read(byte) < 0) -1 else byte[0].toInt() and 255
         }
 
-        override fun close() = buffer.fill(0)
+        override fun close() {
+            closed = true
+            cached = -1
+            buffer.fill(0)
+        }
     }
 
     companion object {

@@ -13,7 +13,9 @@ internal object CommunicationCoach {
 
     fun analyzeSegment(segmentUuid: String, day: String, utterances: List<Utterance>): CoachMetric? {
         if (utterances.isEmpty()) return null
-        val ordered = utterances.sortedBy { it.startMs }
+        val ordered = utterances.sortedWith(
+            compareBy<Utterance> { it.segmentUuid }.thenBy { it.startMs }.thenBy { it.index }
+        )
         var fillers = 0
         var totalUnits = 0
         var speechMs = 0L
@@ -28,8 +30,11 @@ internal object CommunicationCoach {
             speechMs += (u.endMs - u.startMs).coerceAtLeast(100L)
             val previous = prev
             if (previous != null &&
+                previous.segmentUuid == u.segmentUuid &&
                 !previous.speaker.isNullOrBlank() &&
                 !u.speaker.isNullOrBlank() &&
+                previous.speaker != "未识别" &&
+                u.speaker != "未识别" &&
                 previous.speaker != u.speaker
             ) {
                 val gap = u.startMs - previous.endMs

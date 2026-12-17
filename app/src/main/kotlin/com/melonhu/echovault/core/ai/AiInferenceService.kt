@@ -145,6 +145,7 @@ internal class AiInferenceService : Service() {
     private fun abortInference() {
         lastBatchCancelElapsedMs.set(SystemClock.elapsedRealtime())
         cancelGeneration.incrementAndGet()
+        LocalLlmEngine.cancel()
         if (running.get() && foreground.get() == 0L && Application.getProcessName() == "$packageName:ai") {
             Process.killProcess(Process.myPid())
         }
@@ -167,6 +168,8 @@ internal class AiInferenceService : Service() {
     override fun onDestroy() {
         runCatching { live?.release() }
         live = null
+        runCatching { embedder?.close() }
+        embedder = null
         runCatching { LocalLlmEngine.release() }
         unregisterReceiver(powerChanged)
         super.onDestroy()
@@ -181,6 +184,8 @@ internal class AiInferenceService : Service() {
                         if (!running.get() && foreground.get() == 0L) {
                             runCatching { live?.release() }
                             live = null
+                            runCatching { embedder?.close() }
+                            embedder = null
                             runCatching { LocalLlmEngine.release() }
                         }
                     }
@@ -192,6 +197,10 @@ internal class AiInferenceService : Service() {
     }
 
     private var live: OfflineRecognizer? = null
+    private var embedder: TextEmbeddingEngine? = null
+
+    private fun acquireEmbedder(): TextEmbeddingEngine =
+        embedder ?: TextEmbeddingEngine(ModelManager(StorageTierManager.create(this))).also { embedder = it }
 
     private val binder = object : IAiInference.Stub() {
         @Synchronized
@@ -252,18 +261,20 @@ internal class AiInferenceService : Service() {
                 requireAiProcess()
                 require(texts.size in 1..32 && texts.all { it.length <= 2048 })
                 check(allowed())
-                val manager = ModelManager(StorageTierManager.create(this@AiInferenceService))
-                TextEmbeddingEngine(manager).use { engine ->
-                    val result = FloatArray(texts.size * 512)
-                    for ((i, text) in texts.withIndex()) {
-                        check(allowed())
-                        engine.encode(text).copyInto(result, i * 512)
-                    }
-                    result
+                val engine = acquireEmbedder()
+                val result = FloatArray(texts.size * 512)
+                for ((i, text) in texts.withIndex()) {
+                    check(allowed())
+                    engine.encode(text).copyInto(result, i * 512)
                 }
+                result
             } catch (_: Exception) {
+                runCatching { embedder?.close() }
+                embedder = null
                 FloatArray(0)
             } catch (_: LinkageError) {
+                runCatching { embedder?.close() }
+                embedder = null
                 FloatArray(0)
             } finally {
                 if (reqId != 0L) foreground.compareAndSet(reqId, 0L)
@@ -281,11 +292,14 @@ internal class AiInferenceService : Service() {
                 val trimmed = text.trim()
                 require(trimmed.length in 1..256)
                 check(AiBatchPolicy.interactiveForegroundEligible(this@AiInferenceService))
-                val manager = ModelManager(StorageTierManager.create(this@AiInferenceService))
-                TextEmbeddingEngine(manager).use { engine -> engine.encode(trimmed) }
+                acquireEmbedder().encode(trimmed)
             } catch (_: Exception) {
+                runCatching { embedder?.close() }
+                embedder = null
                 FloatArray(0)
             } catch (_: LinkageError) {
+                runCatching { embedder?.close() }
+                embedder = null
                 FloatArray(0)
             }
         }
@@ -353,6 +367,7 @@ internal class AiInferenceService : Service() {
         override fun cancelForeground(requestId: Long) {
             if (Binder.getCallingUid() == Process.myUid() && requestId != 0L) {
                 recordCancelledId(requestId)
+                LocalLlmEngine.cancel()
                 if (Application.getProcessName() == "$packageName:ai" && foreground.compareAndSet(requestId, 0)) {
                     Process.killProcess(Process.myPid())
                 }
@@ -492,7 +507,14 @@ internal class AiInferenceService : Service() {
                         var used = 0
                         var slice: FloatArray? = null
                         try {
-                            OpusStream.decode(input) { pcm, count ->
+                            OpusStream.decode(
+                                input,
+                                shouldContinue = {
+                                    checkAllowed()
+                                    used < sample.size
+                                }
+                            ) { pcm, count ->
+                                checkAllowed()
                                 var offset = 0
                                 if (skipped < skipTarget) {
                                     val skipNow = minOf(count.toLong(), skipTarget - skipped)
@@ -588,7 +610,12 @@ internal class AiInferenceService : Service() {
                     val row = SenseVoiceParser.parse(raw.text, raw.lang, raw.emotion, raw.event)
                     if (row.text.isNotEmpty() || row.event.isNotEmpty()) {
                         val first = raw.timestamps.firstOrNull()?.times(1000)?.toLong() ?: 0L
-                        val end = SenseVoiceParser.millis(start + count).coerceAtLeast(1L)
+                        val chunkEnd = SenseVoiceParser.millis(start + count).coerceAtLeast(1L)
+                        val lastTokenEnd = raw.timestamps.lastOrNull()?.let { sec ->
+                            (SenseVoiceParser.millis(start) + (sec * 1000f).toLong() + 300L)
+                                .coerceIn(SenseVoiceParser.millis(start) + first + 1L, chunkEnd)
+                        }
+                        val end = (lastTokenEnd ?: chunkEnd).coerceAtLeast(1L)
                         val begin = (SenseVoiceParser.millis(start) + first).coerceIn(0L, end - 1)
                         result.put(JSONObject().put("start", begin).put("end", end).put("text", row.text)
                             .put("speaker", speaker).put("language", row.language).put("emotion", row.emotion).put("events", row.event))

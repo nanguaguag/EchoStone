@@ -20,6 +20,20 @@ class CalendarAndAnalyticsTest {
         assertFalse(event.title.contains('\n'))
     }
 
+    @Test fun sameUtteranceMultipleTodosHaveDistinctKeys() {
+        val first = ActionItem(10, date.toString(), todo.segmentUuid, 20, "发送周报")
+        val second = ActionItem(11, date.toString(), todo.segmentUuid, 20, "预约复查")
+        val all = listOf(first, second)
+        val builtAll = CalendarTodoSync.buildEvents(all, all)
+        assertEquals(2, builtAll.size)
+        assertNotEquals(builtAll[0].key, builtAll[1].key)
+
+        // Even when only the 2nd item is selected for export, its key stays distinct from slot #1.
+        val onlySecond = CalendarTodoSync.buildEvents(listOf(second), all)
+        assertEquals(builtAll[1].key, onlySecond.single().key)
+        assertNotEquals(builtAll[0].key, onlySecond.single().key)
+    }
+
     @Test fun escapedNote() {
         val md = VaultNote.render(todo.day, "<script>\n---\n## v1.2-note ![x](y)", listOf(todo), emptyList(), null)
         assertTrue(md.startsWith("---\ndate: 2026-12-12\nsource: EchoStone\n---\n"))

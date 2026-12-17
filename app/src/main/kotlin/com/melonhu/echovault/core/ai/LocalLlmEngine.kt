@@ -85,6 +85,7 @@ internal object LlmPolicy {
 internal object LocalLlmEngine {
     init { System.loadLibrary("echovault_llm") }
     private external fun generateBytes(path: String, prompt: ByteArray): ByteArray?
+    private external fun cancelGenerate()
     private external fun releaseModel()
 
     private const val PREF_VERIFY_CACHE = "model_verify_cache"
@@ -182,6 +183,10 @@ internal object LocalLlmEngine {
         val path = verifiedModelPath(context, manager)
         check(LlmPolicy.manualEligible(context))
         return checkNotNull(generateBytes(path, prompt.encodeToByteArray())).decodeToString()
+    }
+
+    fun cancel() {
+        runCatching { cancelGenerate() }
     }
 
     fun release() {

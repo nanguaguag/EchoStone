@@ -3,6 +3,7 @@
 #include <llama.h>
 #include <sys/stat.h>
 #include <algorithm>
+#include <atomic>
 #include <climits>
 #include <cstdint>
 #include <memory>
@@ -20,6 +21,13 @@ std::string g_model_path;
 int64_t g_model_size = -1;
 int64_t g_model_mtime = -1;
 llama_model* g_model = nullptr;
+std::atomic<bool> g_cancel_requested{false};
+std::atomic<uint64_t> g_cancel_epoch{0};
+
+bool is_cancelled(uint64_t start_epoch) noexcept {
+    return g_cancel_requested.load(std::memory_order_acquire) ||
+           g_cancel_epoch.load(std::memory_order_acquire) != start_epoch;
+}
 
 void init_backend_once() {
     static const bool initialized = [] {
@@ -100,19 +108,46 @@ bool tokenize_prompt(const llama_vocab* vocab, std::string_view prompt, std::vec
 }
 
 size_t utf8_safe_len(std::string_view text, size_t max_bytes) {
-    if (text.size() <= max_bytes) return text.size();
-    size_t end = max_bytes;
-    while (end > 0 && (static_cast<unsigned char>(text[end]) & 0xC0) == 0x80) --end;
-    return end;
+    const size_t limit = std::min(text.size(), max_bytes);
+    size_t i = 0;
+    while (i < limit) {
+        const unsigned char lead = static_cast<unsigned char>(text[i]);
+        size_t len = 1;
+        if ((lead & 0x80) == 0x00) {
+            len = 1;
+        } else if ((lead & 0xE0) == 0xC0) {
+            len = 2;
+        } else if ((lead & 0xF0) == 0xE0) {
+            len = 3;
+        } else if ((lead & 0xF8) == 0xF0) {
+            len = 4;
+        } else {
+            break;
+        }
+        if (i + len > limit) break;
+        bool valid_cont = true;
+        for (size_t k = 1; k < len; ++k) {
+            if ((static_cast<unsigned char>(text[i + k]) & 0xC0) != 0x80) {
+                valid_cont = false;
+                break;
+            }
+        }
+        if (!valid_cont) break;
+        i += len;
+    }
+    return i;
 }
 
-std::optional<std::string> generate(const char* path, const std::string& prompt) {
+std::optional<std::string> generate(const char* path, const std::string& prompt, uint64_t start_epoch) {
     std::lock_guard<std::mutex> guard(g_model_mutex);
+    if (is_cancelled(start_epoch)) return std::nullopt;
+    g_cancel_requested.store(false, std::memory_order_release);
     llama_model* model = acquire_model_locked(path);
     if (!model) {
         __android_log_print(ANDROID_LOG_WARN, kLogTag, "llama_model_load_from_file failed");
         return std::nullopt;
     }
+    if (is_cancelled(start_epoch)) return std::nullopt;
     const unsigned hw = std::thread::hardware_concurrency();
     const int n_threads = (hw >= 8) ? 4 : (hw >= 4 ? 3 : 2);
     auto params = llama_context_default_params();
@@ -128,11 +163,16 @@ std::optional<std::string> generate(const char* path, const std::string& prompt)
         return std::nullopt;
     }
     const auto* vocab = llama_model_get_vocab(model);
+    if (!vocab) {
+        __android_log_print(ANDROID_LOG_WARN, kLogTag, "llama_model_get_vocab returned null");
+        return std::nullopt;
+    }
     std::vector<llama_token> tokens;
     if (!tokenize_prompt(vocab, prompt, tokens) || tokens.empty() || tokens.size() > 1536) {
         __android_log_print(ANDROID_LOG_WARN, kLogTag, "tokenize_prompt failed: tokens=%zu", tokens.size());
         return std::nullopt;
     }
+    if (is_cancelled(start_epoch)) return std::nullopt;
     if (llama_decode(ctx.get(), llama_batch_get_one(tokens.data(), static_cast<int32_t>(tokens.size())))) {
         __android_log_print(ANDROID_LOG_WARN, kLogTag, "prompt llama_decode failed: tokens=%zu", tokens.size());
         return std::nullopt;
@@ -141,18 +181,23 @@ std::optional<std::string> generate(const char* path, const std::string& prompt)
     auto chain_params = llama_sampler_chain_default_params();
     std::unique_ptr<llama_sampler, decltype(&llama_sampler_free)> sampler(
         llama_sampler_chain_init(chain_params), llama_sampler_free);
-    if (!sampler) {
-        __android_log_print(ANDROID_LOG_WARN, kLogTag, "llama_sampler_chain_init failed");
+    auto* penalties = llama_sampler_init_penalties(64, 1.1f, 0.0f, 0.0f);
+    auto* greedy = llama_sampler_init_greedy();
+    if (!sampler || !penalties || !greedy) {
+        if (penalties) llama_sampler_free(penalties);
+        if (greedy) llama_sampler_free(greedy);
+        __android_log_print(ANDROID_LOG_WARN, kLogTag, "llama_sampler initialization failed");
         return std::nullopt;
     }
-    llama_sampler_chain_add(sampler.get(), llama_sampler_init_penalties(64, 1.1f, 0.0f, 0.0f));
-    llama_sampler_chain_add(sampler.get(), llama_sampler_init_greedy());
+    llama_sampler_chain_add(sampler.get(), penalties);
+    llama_sampler_chain_add(sampler.get(), greedy);
 
     std::string out;
     std::vector<char> piece(256);
     for (int i = 0; i < 320; ++i) {
+        if (is_cancelled(start_epoch)) return std::nullopt;
         auto token = llama_sampler_sample(sampler.get(), ctx.get(), -1);
-        if (llama_vocab_is_eog(vocab, token)) return out;
+        if (llama_vocab_is_eog(vocab, token)) break;
         int n = llama_token_to_piece(vocab, token, piece.data(), static_cast<int32_t>(piece.size()), 0, false);
         if (n < 0) {
             if (n == INT32_MIN) break;
@@ -169,11 +214,14 @@ std::optional<std::string> generate(const char* path, const std::string& prompt)
             break;
         }
         out.append(piece.data(), static_cast<size_t>(n));
+        if (is_cancelled(start_epoch)) return std::nullopt;
         if (llama_decode(ctx.get(), llama_batch_get_one(&token, 1))) {
             __android_log_print(ANDROID_LOG_WARN, kLogTag, "step llama_decode stopped at token=%d", i);
             break;
         }
     }
+    if (is_cancelled(start_epoch)) return std::nullopt;
+    out.resize(utf8_safe_len(out, 16384));
     return out;
 }
 } // namespace
@@ -188,10 +236,21 @@ Java_com_melonhu_echovault_core_ai_LocalLlmEngine_generateBytes(
         std::string prompt(static_cast<size_t>(size), ' ');
         env->GetByteArrayRegion(input, 0, size, reinterpret_cast<jbyte*>(prompt.data()));
         if (env->ExceptionCheck()) return nullptr;
-        auto release = [=](const char* p) { env->ReleaseStringUTFChars(file, p); };
-        std::unique_ptr<const char, decltype(release)> path(env->GetStringUTFChars(file, nullptr), release);
-        if (!path || env->ExceptionCheck()) return nullptr;
-        const auto out = generate(path.get(), prompt);
+        const char* raw_path = env->GetStringUTFChars(file, nullptr);
+        if (!raw_path || env->ExceptionCheck()) {
+            if (raw_path) env->ReleaseStringUTFChars(file, raw_path);
+            return nullptr;
+        }
+        std::string model_path;
+        try {
+            model_path.assign(raw_path);
+        } catch (...) {
+            env->ReleaseStringUTFChars(file, raw_path);
+            throw;
+        }
+        env->ReleaseStringUTFChars(file, raw_path);
+        const uint64_t start_epoch = g_cancel_epoch.load(std::memory_order_acquire);
+        const auto out = generate(model_path.c_str(), prompt, start_epoch);
         if (!out) return nullptr;
         auto result = env->NewByteArray(static_cast<jsize>(out->size()));
         if (!result || env->ExceptionCheck()) return nullptr;
@@ -203,6 +262,12 @@ Java_com_melonhu_echovault_core_ai_LocalLlmEngine_generateBytes(
     } catch (...) {
         return nullptr;
     }
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_melonhu_echovault_core_ai_LocalLlmEngine_cancelGenerate(JNIEnv*, jobject) {
+    g_cancel_epoch.fetch_add(1, std::memory_order_acq_rel);
+    g_cancel_requested.store(true, std::memory_order_release);
 }
 
 extern "C" JNIEXPORT void JNICALL

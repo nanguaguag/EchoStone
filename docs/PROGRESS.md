@@ -4,6 +4,35 @@
 
 ## Current Status
 
+### Batch 6: Native C++20 DSP / JNI Hardening, Edge Leaks & Dead-Code Cleanup · 2026-12-17
+
+1. **C++20 DSP & JNI Hardening (`audio_pipeline.hpp`, `audio_pipeline.cpp`, `energy_gate.hpp`, `segment_file.hpp`, `segment_file.cpp`, `jni_bridge.cpp`, `llm.cpp`, `vec_distance.c`, `NativeAudioEngine.kt`, `NativeCaptureSink.kt`, `LocalLlmEngine.kt`, `OpusStream.kt`, `SenseVoiceAsrEngine.kt`, `AiInferenceService.kt`)**:
+   - Hardened `AudioPipeline` (`src/audio_pipeline.cpp`): `break` immediately on pre-roll write failures (skipping live split encode), applied `SoftAgc` chronologically across pre-roll frames before the live frame to eliminate first-frame loudness jumps, preserved `base_flashback_duration_ms_` so `"sos"` only temporarily caps flashback to 120s without permanently locking non-SOS modes, zero-overwrote unpolled completed files in `shred_recent_and_reset()` via `SegmentFile::wipe_and_remove()`, added runtime sleep `-48 dBFS` / `-42 dBFS` threshold switching (`set_energy_threshold()` -> `NativeAudioEngine.nativeSetEnergyThreshold()` -> `NativeCaptureSink`), and removed dead `old_bitrate`.
+   - Added `EINTR` retry loop on `::fsync()` in `platform/segment_file.cpp` and shared `overwrite_fd()` / `wipe_and_remove()` (`O_NOFOLLOW`).
+   - Hardened `jni/llm.cpp`: added cooperative `std::atomic<bool>` / `std::atomic<uint64_t>` cancellation (`LocalLlmEngine.cancel()` -> `cancelGenerate()` checked in `AiInferenceService.abortInference()` and `cancelForeground()`), released `ReleaseStringUTFChars` immediately after copying model path before running `generate()`, hardened `utf8_safe_len()` and invoked it after the 320-token loop to prevent dangling UTF-8 lead/continuation bytes, and verified non-null `vocab` + `penalties`/`greedy` samplers before `llama_sampler_chain_add`.
+   - Guarded `vec_distance.c` `echo_cosine()` with `!left || !right || dimensions == 0` and `!isfinite(norm_a) || !isfinite(norm_b)` ahead of threshold comparisons.
+   - Fixed `SenseVoiceAsrEngine` `createReliablePipe()` cancellation-window FD leak (closing `read`/`write` in `finally`), added `onBindingDied`/`onNullBinding`, cached and reused `TextEmbeddingEngine` in `AiInferenceService` (released in `onTrimMemory`/`onDestroy` and reset on error), added early stop + `checkAllowed()` during `enroll` (`OpusStream.decode(..., shouldContinue)`), and bounded chunk end timestamps in `recognize()`.
+2. **Edge Leaks, Crypto/IPC Hardening & Dead-Code Cleanup (`CalendarTodoSync.kt`, `BriefingSync.kt`, `CommunicationCoach.kt`, `TimelineViewModel.kt`, `VaultSettings.kt`, `ChunkedAesGcmCipher.kt`, `HotVaultKeyManager.kt`, `DeSealingEnvelope.kt`, `EchoBridgeProvider.kt`, `ShredReceiver.kt`, `DebugConsoleScreen.kt`, `SettingsHub.kt`, `scripts/verify_v4_device.sh`)**:
+   - Disambiguated multi-todo keys sharing the same `(segmentUuid, startOffsetMs)` in `CalendarTodoSync.buildEvents()`, guarded `CommunicationCoach.analyzeSegment()` against cross-segment boundaries and `"未识别"` placeholder speakers, closed `TimelineViewModel` database store safely after cancelling & joining active playback/detail/watcher/download tasks on `Dispatchers.IO`, and added active/cancellation guards in `EscrowButton`.
+   - Made `ChunkedAesGcmCipher.Reader` fail with `IOException` after `close()` while wiping temp decrypt buffers, zeroed temporary key/envelope byte arrays in `HotVaultKeyManager` and `DeSealingEnvelope`, normalized multi-user AppID (`appIdForUid`) in `EchoBridgeProvider.allowsVoipCaller()`, and bounded `ShredReceiver.goAsync()` with an 8s timeout.
+   - Removed dead parameters from `DebugConsoleScreen` / `SettingsHub` and unused `ForegroundAsrProgress` / `foregroundAsr` from `TimelineViewModel`, and updated `scripts/verify_v4_device.sh` to respect caller-provided `JAVA_HOME`.
+3. **Final Verification (`bash scripts/verify_v4_device.sh`, `task-1087`)**:
+   ```text
+   1/1 Test #1: echovault_dsp_host_tests ......... Passed 0.08 sec (ECHOVAULT_HAS_OPUS=1)
+   app [139, 0, 0, 0]
+   xposed-module [21, 0, 0, 0]
+   PASS Xposed runtime
+   PASS arm64-v8a 21432112 bytes, 8 libraries, signature, identity, ZIP and Xposed (EchoDebug)
+   PASS x86_64 23321776 bytes, 8 libraries, signature, identity, ZIP and Xposed (EchoDebug)
+   PASS arm64-v8a 21435760 bytes, 8 libraries, signature, identity, ZIP and Xposed (com.melonhu.echovault)
+   PASS module 34145337 bytes (+8 pre-extracted libs in system/priv-app/EchoVault/lib/arm64/)
+   PENDING_DEVICE no device accessed during host checks
+   ```
+
+Status — All 6 remediation & refactoring batches (`Batch 1`–`Batch 6`) completed and host-verified cleanly. Ready for optional real-device deployment & inspection via `bash scripts/verify_v4_device.sh --inspect <SERIAL>`.
+
+---
+
 ### Batch 5: Sound Map Performance, Core UI Polish, Insights, Memo, Evidence, Custody & SOS · 2026-12-17
 
 1. **Sound Map `SlippyTileCache` & `BuiltInSoundMapCanvas` (`SoundMapScreen.kt`, `TimelineViewModel.kt`, `PlaceSampler.kt`)**:

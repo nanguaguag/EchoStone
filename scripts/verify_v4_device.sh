@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export JAVA_HOME=/Users/huzongyao/.jenv/versions/21.0.10
-export PATH="$JAVA_HOME/bin:$PATH"
+default_java_home=/Users/huzongyao/.jenv/versions/21.0.10
+if [ -z "${JAVA_HOME:-}" ] && [ -d "$default_java_home" ]; then
+    export JAVA_HOME="$default_java_home"
+fi
+if [ -n "${JAVA_HOME:-}" ]; then
+    export PATH="$JAVA_HOME/bin:$PATH"
+fi
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
 pkg=com.melonhu.echovault
 module=app/build/outputs/magisk/EchoVault-magisk-0.4.0-v4.zip

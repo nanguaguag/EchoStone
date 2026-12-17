@@ -8,6 +8,7 @@
 #include "echovault/opus_encoder.hpp"
 #include "echovault/ram_flashback_ring.hpp"
 #include "echovault/ring_buffer.hpp"
+#include "echovault/segment_file.hpp"
 #include "echovault/vad_interface.hpp"
 
 #include <array>
@@ -87,6 +88,7 @@ public:
     int shred_recent_and_reset() noexcept;
     int flush_segment() noexcept;
     int update_mode(std::string source_tag, int bitrate_bps);
+    int set_energy_threshold(float threshold_dbfs) noexcept;
     int set_ram_flashback_mode(bool enabled, std::size_t max_ram_bytes);
     // Runs on the pipeline owner, outside PCM ingestion.
     bool freeze_flashback(const std::string& output_path) const;
@@ -142,6 +144,7 @@ private:
     std::size_t completed_count_ = 0;
 
     PipelineStats stats_{};
+    uint32_t base_flashback_duration_ms_ = RamFlashbackRing::kDefaultDurationMs;
     bool initialized_ = false;
 };
 

@@ -56,8 +56,9 @@ bool AudioPipeline::init(const PipelineConfig& config,
     flush_segment();
     initialized_ = false;
     config_ = config;
+    base_flashback_duration_ms_ = config.flashback_duration_ms;
     if (config_.source_tag == "sos") {
-        config_.flashback_duration_ms = std::min(config_.flashback_duration_ms, 120000U);
+        config_.flashback_duration_ms = std::min(base_flashback_duration_ms_, 120000U);
     }
     frame_sample_count_ = static_cast<std::size_t>(samples_ms / 1000) * config_.channels;
     hpf_.configure(config_.sample_rate_hz, config_.hpf_cutoff_hz);
@@ -171,10 +172,7 @@ bool AudioPipeline::process_single_frame(std::span<int16_t> frame_pcm,
         ++stats_.frames_gated_out;
         return closed;
     }
-    if (ambient && config_.channels == 1 && (config_.enable_agc || config_.bitrate_bps == 32000)) {
-        agc_.process(frame_pcm);
-    }
-
+    const bool apply_agc = ambient && config_.channels == 1 && (config_.enable_agc || config_.bitrate_bps == 32000);
     bool ok = true;
     if (!recording) {
         consecutive_candidate_frames_ = 0;
@@ -182,13 +180,25 @@ bool AudioPipeline::process_single_frame(std::span<int16_t> frame_pcm,
         const auto frames = static_cast<int64_t>(preroll / frame_sample_count_);
         auto epoch_ms = std::max<int64_t>(0, frame_epoch_ms - frames * config_.frame_ms);
         for (std::size_t pos = 0; pos < preroll; pos += frame_sample_count_) {
-            const auto pre_frame = std::span<const int16_t>(pre_roll_scratch_).subspan(pos, frame_sample_count_);
-            ok = encode_and_mux_frame(pre_frame, epoch_ms) && ok;
+            const auto pre_frame = std::span<int16_t>(pre_roll_scratch_).subspan(pos, frame_sample_count_);
+            if (apply_agc) {
+                agc_.process(pre_frame);
+            }
+            if (!encode_and_mux_frame(pre_frame, epoch_ms)) {
+                ok = false;
+                break;
+            }
             epoch_ms += config_.frame_ms;
         }
         ring_buffer_.clear();
+        if (!ok) {
+            return false;
+        }
     }
-    return encode_and_mux_frame(frame_pcm, frame_epoch_ms) && ok;
+    if (apply_agc) {
+        agc_.process(frame_pcm);
+    }
+    return encode_and_mux_frame(frame_pcm, frame_epoch_ms);
 }
 
 bool AudioPipeline::encode_and_mux_frame(std::span<const int16_t> pcm_frame,
@@ -293,7 +303,7 @@ int AudioPipeline::shred_recent_and_reset() noexcept {
     while (completed_count_ != 0) {
         auto& event = completed_[completed_head_];
         if (event.file_path[0] != '\0') {
-            if (std::remove(event.file_path.data()) != 0) removed = false;
+            if (!SegmentFile::wipe_and_remove(event.file_path.data())) removed = false;
         }
         for (volatile char& ch : event.file_path) ch = '\0';
         for (volatile char& ch : event.source_tag) ch = '\0';
@@ -341,20 +351,27 @@ int AudioPipeline::update_mode(std::string source_tag, int bitrate_bps) {
     if (!initialized_ || !valid_source_tag(source_tag)) {
         return -1;
     }
-    const int old_bitrate = config_.bitrate_bps;
     if (config_.source_tag != source_tag && flush_segment() != 0) {
         return -2;
     }
     if (!encoder_->set_bitrate(bitrate_bps)) {
         return -2;
     }
-    (void)old_bitrate;
-    if (source_tag == "sos") {
-        config_.flashback_duration_ms = std::min(config_.flashback_duration_ms, 120000U);
-    }
+    config_.flashback_duration_ms = source_tag == "sos"
+        ? std::min(base_flashback_duration_ms_, 120000U)
+        : base_flashback_duration_ms_;
     config_.source_tag = std::move(source_tag);
     if (config_.bitrate_bps != bitrate_bps) agc_.reset();
     config_.bitrate_bps = bitrate_bps;
+    return 0;
+}
+
+int AudioPipeline::set_energy_threshold(float threshold_dbfs) noexcept {
+    if (!initialized_) {
+        return -1;
+    }
+    config_.energy_threshold_dbfs = threshold_dbfs;
+    energy_gate_.set_threshold_dbfs(threshold_dbfs);
     return 0;
 }
 

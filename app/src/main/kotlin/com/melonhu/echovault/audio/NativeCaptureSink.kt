@@ -13,11 +13,13 @@ internal class NativeCaptureSink private constructor(
     private val publisher: SegmentPublisher,
     private val contextAnchors: ContextAnchorProvider,
     private val controls: CaptureControls.Owner,
-    private val peer: PeerMetadata?
+    private val peer: PeerMetadata?,
+    initialSleep: Boolean
 ) : PcmCaptureSink, AutoCloseable {
     var sos: SosBuffer? = null
     var kws: KwsTriggerDetector? = null
     private val pendingScene = java.util.concurrent.atomic.AtomicReference<Scene?>()
+    private var lastSleepThresholdApplied = initialSleep
     private var firstBurst = true
     private var lastStats = LongArray(5)
 
@@ -34,6 +36,11 @@ internal class NativeCaptureSink private constructor(
         pendingScene.getAndSet(null)?.let { updated ->
             publisher.sleep = updated.sleep
             NativeAudioEngine.nativeSetMode(handle, sourceTag, updated.bitrate)
+            if (updated.sleep != lastSleepThresholdApplied) {
+                if (NativeAudioEngine.nativeSetEnergyThreshold(handle, if (updated.sleep) -48.0f else -42.0f) == 0) {
+                    lastSleepThresholdApplied = updated.sleep
+                }
+            }
         }
         sos?.feed(buffer, length, timestampMs)
         kws?.feedPcm16(buffer, length)
@@ -140,7 +147,15 @@ internal class NativeCaptureSink private constructor(
                 NativeAudioEngine.nativeDestroy(handle)
                 return null
             }
-            return NativeCaptureSink(handle, sourceTag, publisher, contextAnchors, CaptureControls.Owner(ramOnly), peer)
+            return NativeCaptureSink(
+                handle,
+                sourceTag,
+                publisher,
+                contextAnchors,
+                CaptureControls.Owner(ramOnly),
+                peer,
+                initialSleep = scene?.sleep == true
+            )
         }
     }
 }

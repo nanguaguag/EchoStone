@@ -69,6 +69,8 @@ internal object NativeAudioEngine {
 
     external fun nativeSetMode(handle: Long, sourceTag: String, bitrateBps: Int): Int
 
+    external fun nativeSetEnergyThreshold(handle: Long, energyThresholdDbfs: Float): Int
+
     external fun nativePollCompletedSegment(handle: Long): NativeCompletedSegment?
 
     external fun nativeSetRamFlashbackMode(handle: Long, enabled: Boolean, maxRamBytes: Int): Int

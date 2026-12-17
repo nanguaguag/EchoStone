@@ -221,7 +221,7 @@ internal fun BriefingSync(items: List<ActionItem>, beforePicker: () -> Unit) {
                                 val approved = items.filter { it.id in selected }
                                 calendars = emptyList()
                                 execute {
-                                    CalendarTodoSync(app).save(id, approved)
+                                    CalendarTodoSync(app).save(id, approved, items)
                                     "已写入 ${approved.size} 条待办至「$label」"
                                 }
                             },

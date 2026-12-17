@@ -45,12 +45,6 @@ internal data class SearchFilters(
         anchor == null && speaker == null && cell == null && !inspirationOnly && !pinnedOnly
 }
 
-internal data class ForegroundAsrProgress(
-    val done: Int,
-    val total: Int,
-    val running: Boolean
-)
-
 internal data class TimelineState(
     val filters: SearchFilters = SearchFilters(),
     val hits: List<Triple<SegmentRecord, String, Long>> = emptyList(),
@@ -72,7 +66,6 @@ internal data class TimelineState(
     val kwsPhrase: String = "",
     val wifiOnlyDownload: Boolean = true,
     val transcriptionSettings: TranscriptionSettings = TranscriptionSettings(),
-    val foregroundAsr: ForegroundAsrProgress? = null,
     val aiPipeline: AiPipelineState = AiPipelineState()
 ) {
     fun withFlags(id: Long, flags: Int) =
@@ -894,11 +887,28 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
     }
 
     override fun onCleared() {
-        playback?.cancel()
-        foregroundWatcherJob?.cancel()
+        val activeJobs = listOfNotNull(playback, detail, foregroundWatcherJob)
+        activeJobs.forEach { it.cancel() }
+        val (runningDownloads, conns) = synchronized(downloadLock) {
+            val jobs = downloadJobs.values.toList()
+            val netConns = activeConnections.values.toList()
+            downloadJobs.clear()
+            activeConnections.clear()
+            pausedPayloads.clear()
+            jobs to netConns
+        }
+        runningDownloads.forEach { it.cancel() }
         ManualAiCoordinator.pauseAutoForeground(userInitiated = false)
-        if (storeLazy.isInitialized()) {
-            CoroutineScope(Dispatchers.IO).launch { runCatching { store.close() } }
+        if (storeLazy.isInitialized() || conns.isNotEmpty() || activeJobs.isNotEmpty() || runningDownloads.isNotEmpty()) {
+            val dbStore = if (storeLazy.isInitialized()) store else null
+            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                conns.forEach { runCatching { it.disconnect() } }
+                activeJobs.forEach { runCatching { it.join() } }
+                runningDownloads.forEach { runCatching { it.join() } }
+                if (dbStore != null) {
+                    runCatching { dbStore.close() }
+                }
+            }
         }
     }
 }

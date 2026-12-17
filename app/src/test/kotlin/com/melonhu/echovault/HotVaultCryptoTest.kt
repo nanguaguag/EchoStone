@@ -123,4 +123,17 @@ class HotVaultCryptoTest {
         assertEquals(com.melonhu.echovault.storage.StorageTier.CE_HOT_VAULT, updated.storageTier)
         assertEquals(ceTarget.length(), updated.sizeBytes)
     }
+
+    @Test
+    fun readerThrowsIoExceptionAfterClose() {
+        val file = temp.newFile()
+        file.outputStream().use { cipher.seal(bytes.inputStream(), bytes.size.toLong(), it) }
+        RandomAccessFile(file, "r").use { fd ->
+            val reader = cipher.open(fd)
+            assertTrue(reader.read(ByteArray(16)) > 0)
+            reader.close()
+            assertThrows(IOException::class.java) { reader.read(ByteArray(16)) }
+            assertThrows(IOException::class.java) { reader.seek(0L) }
+        }
+    }
 }

@@ -184,10 +184,6 @@ internal fun SettingsSubpage(
                         onToggleMinimalNotification = actions.onToggleMinimalNotification,
                         onPreferHotword = actions.onPreferHotword,
                         onToggleStealthMode = actions.onToggleStealthMode,
-                        onRunNativeSmoke = actions.onRunNativeSmoke,
-                        onRunRamFreeze = actions.onRunRamFreeze,
-                        onRequestPermissions = actions.onRequestPermissions,
-                        onOpenUsageAccess = actions.onOpenUsageAccess,
                         navigate = { target ->
                             when (target) {
                                 2 -> onRouteChange(SettingsRoute.SECURITY)
@@ -195,7 +191,6 @@ internal fun SettingsSubpage(
                                 else -> onRouteChange(SettingsRoute.SYSTEM)
                             }
                         },
-                        onReview = actions.onOpenSos,
                         onDashcam = actions.onDashcam,
                         onFreeze = actions.onFreeze,
                         onShred = onRequestShred,

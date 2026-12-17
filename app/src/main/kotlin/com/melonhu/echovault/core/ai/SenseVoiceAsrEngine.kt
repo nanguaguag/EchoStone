@@ -309,13 +309,19 @@ internal class SenseVoiceAsrEngine(
             override fun onServiceDisconnected(name: ComponentName) {
                 connected.completeExceptionally(IOException("Inference disconnected"))
             }
+            override fun onBindingDied(name: ComponentName) {
+                connected.completeExceptionally(IOException("Inference binding died"))
+            }
+            override fun onNullBinding(name: ComponentName) {
+                connected.completeExceptionally(IOException("Inference null binding"))
+            }
         }
         val intent = Intent(context, AiInferenceService::class.java)
         check(context.bindService(intent, connection, Context.BIND_AUTO_CREATE))
         try {
             return call(withTimeout(15000) { connected.await() })
         } finally {
-            context.unbindService(connection)
+            runCatching { context.unbindService(connection) }
         }
     }
 
@@ -342,49 +348,54 @@ internal class SenseVoiceAsrEngine(
     ): String = bound { remote ->
         coroutineScope {
             val (read, write) = ParcelFileDescriptor.createReliablePipe()
-            val writer = async(Dispatchers.IO) {
-                ParcelFileDescriptor.AutoCloseOutputStream(write).use { output ->
-                    if (file.name.endsWith(".opus.enc")) {
-                        RandomAccessFile(file, "r").use { fd ->
-                            storage.keys().audio.open(fd).use { it.copyTo(output) }
+            try {
+                val writer = async(Dispatchers.IO) {
+                    ParcelFileDescriptor.AutoCloseOutputStream(write).use { output ->
+                        if (file.name.endsWith(".opus.enc")) {
+                            RandomAccessFile(file, "r").use { fd ->
+                                storage.keys().audio.open(fd).use { it.copyTo(output) }
+                            }
+                        } else {
+                            require(file.name.endsWith(".opus"))
+                            file.inputStream().use { it.copyTo(output) }
                         }
-                    } else {
-                        require(file.name.endsWith(".opus"))
-                        file.inputStream().use { it.copyTo(output) }
                     }
                 }
-            }
-            val request = async(Dispatchers.IO) { read.use { remote.transcribe(it, options) } }
-            val result = try {
-                while (!request.isCompleted) {
-                    delay(250)
-                    check(allowed())
+                val request = async(Dispatchers.IO) { read.use { remote.transcribe(it, options) } }
+                val result = try {
+                    while (!request.isCompleted) {
+                        delay(250)
+                        check(allowed())
+                    }
+                    request.await()
+                } finally {
+                    if (!request.isCompleted) {
+                        withContext(NonCancellable + Dispatchers.IO) {
+                            if (foreground && requestId != 0L) runCatching { remote.cancelForeground(requestId) }
+                            else runCatching { remote.cancelBatch() }
+                        }
+                    }
                 }
-                request.await()
+                if (result == "corrupt") {
+                    writer.cancel()
+                    val writerError = runCatching { writer.await() }.exceptionOrNull()
+                    currentCoroutineContext().ensureActive()
+                    if (writerError is AEADBadTagException) throw writerError
+                    throw CorruptAudioException()
+                }
+                if (result.isNullOrEmpty()) {
+                    writer.cancel()
+                    val writerError = runCatching { writer.await() }.exceptionOrNull()
+                    currentCoroutineContext().ensureActive()
+                    if (writerError is AEADBadTagException) throw writerError
+                    throw IOException("No inference response")
+                }
+                writer.await()
+                result
             } finally {
-                if (!request.isCompleted) {
-                    withContext(NonCancellable + Dispatchers.IO) {
-                        if (foreground && requestId != 0L) runCatching { remote.cancelForeground(requestId) }
-                        else runCatching { remote.cancelBatch() }
-                    }
-                }
+                runCatching { read.close() }
+                runCatching { write.close() }
             }
-            if (result == "corrupt") {
-                writer.cancel()
-                val writerError = runCatching { writer.await() }.exceptionOrNull()
-                currentCoroutineContext().ensureActive()
-                if (writerError is AEADBadTagException) throw writerError
-                throw CorruptAudioException()
-            }
-            if (result.isNullOrEmpty()) {
-                writer.cancel()
-                val writerError = runCatching { writer.await() }.exceptionOrNull()
-                currentCoroutineContext().ensureActive()
-                if (writerError is AEADBadTagException) throw writerError
-                throw IOException("No inference response")
-            }
-            writer.await()
-            result
         }
     }
 }

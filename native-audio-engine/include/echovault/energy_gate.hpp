@@ -28,6 +28,7 @@ public:
 
     void configure(float threshold_dbfs, int frame_ms, int hangover_ms,
                    int sample_rate_hz = 16000, int channels = 1, ZcrBounds bounds = {}) noexcept;
+    void set_threshold_dbfs(float threshold_dbfs) noexcept { threshold_dbfs_ = threshold_dbfs; }
     void reset() noexcept;
 
     [[nodiscard]] EnergyMetrics evaluate(std::span<const int16_t> pcm_frame, bool voiced = true,

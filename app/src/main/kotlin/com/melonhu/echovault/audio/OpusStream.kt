@@ -6,7 +6,12 @@ import java.io.InputStream
 
 /** EchoVault muxer profile: complete 20 ms packets, one logical stream, mono or stereo. */
 internal object OpusStream {
-    fun decode(source: InputStream, skipPackets: Long = 0, consume: (FloatArray, Int) -> Unit) {
+    fun decode(
+        source: InputStream,
+        skipPackets: Long = 0,
+        shouldContinue: () -> Boolean = { true },
+        consume: (FloatArray, Int) -> Unit
+    ) {
         check(NativeAudioEngine.ensureLoaded())
         val input = DataInputStream(source.buffered())
         val header = ByteArray(27)
@@ -19,8 +24,13 @@ internal object OpusStream {
         var channels = 0
         var skip = 0
         var handle = 0L
+        var stopped = false
         try {
             do {
+                if (!shouldContinue()) {
+                    stopped = true
+                    break
+                }
                 input.readFully(header)
                 require(header.decodeToString(0, 4) == "OggS" && header[4].toInt() == 0)
                 require(header[5].toInt() and 1 == 0)
@@ -43,6 +53,11 @@ internal object OpusStream {
                         }
                         1 -> require(size >= 8 && packet.decodeToString(0, 8) == "OpusTags")
                         else -> {
+                            if (!shouldContinue()) {
+                                stopped = true
+                                size = 0
+                                break
+                            }
                             if (discard > 0) {
                                 discard--
                                 size = 0
@@ -56,13 +71,19 @@ internal object OpusStream {
                                     else (decoded[2 * j] + decoded[2 * j + 1]) * 0.5f
                             }
                             if (offset < 320) consume(mono, 320 - offset)
+                            if (!shouldContinue()) {
+                                stopped = true
+                                size = 0
+                                break
+                            }
                         }
                     }
                     size = 0
                 }
+                if (stopped) break
                 require(size == 0)
             } while (header[5].toInt() and 4 == 0)
-            require(index > 2 && input.read() == -1)
+            require(index > 2 && (stopped || input.read() == -1))
         } finally {
             if (handle != 0L) NativeAudioEngine.nativeDecoderDestroy(handle)
             mono.fill(0f)
