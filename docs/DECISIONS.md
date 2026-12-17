@@ -32,7 +32,7 @@
 * **Consequences**: Works across enforcing SELinux on Android 10–16 without custom SEPolicy patches, eliminates `system_server` ClassLoader pollution, and prevents forged SOS triggers from untrusted apps.
 
 ## ADR-005: Xposed Framework API Selection — Standard Xposed API 82
-* **Status**: `ACCEPTED` *(Confirmed at Checkpoint 1)*
+* **Status**: `SUPERSEDED BY ADR-025` *(Originally confirmed at Checkpoint 1; migrated to `libxposed` API 102 in V4)*
 * **Context**: Hooks must run inside `system_server` (V2 SOS) and VoIP apps (V3) across original LSPosed, LSPosed_mod, JingMatrix LSPosed, and ReLSPosed on Android 10–16.
 * **Decision**: Use **Standard Xposed API 82 (`de.robv.android.xposed:api:82`)** wrapped with tiny Kotlin inline helpers inside `:xposed-module`, rather than `YukiHook 1.5.x` (`yukihook-core` + `KavaRef` + `KSP`) or `libxposed` API 100+.
 * **Rationale**: API 82 works universally across every legacy and modern LSPosed fork, adds near-zero footprint inside `system_server`, avoids KSP/AGP friction, and can be swapped inside `:xposed-module` later without changing `:app` or AIDL contracts.
@@ -201,3 +201,19 @@ ECHOVAULT_ENABLE_FVAD=OFF retains energy/ZCR and existing L3. Ship the license w
    - `ColdArchiveWorker` (`AiBatchPolicy.eligibleStrict`) keeps `Charging + Screen Off +
      Unmetered Wi-Fi + thermal < SEVERE`. `LlmPolicy.eligible` keeps `Charging + Screen Off +
      thermal < SEVERE + >= 7.5 GB RAM` (no Wi-Fi requirement).
+
+## ADR-025 — V4 Owner-Approved Policy Relaxations & Baseline Sync (owner confirmed 2026-12-16)
+
+Codifies the owner-approved V4 baseline and red-line relaxations already reflected in the codebase, superseding conflicting V1/V2 constraints in ADR-002, ADR-005, and `AGENTS.md`:
+
+1. **Unified Sequential Foreground & Manual Background Offline AI (`ManualAiCoordinator` + `ManualAiBatchService`)**:
+   - `AUTO_FOREGROUND` (triggered on app open when `autoTranscribeOnOpen = true` and reactively as new segments arrive) is permitted to run **all installed offline stages sequentially** (`SPEAKER -> ASR -> HEALTH -> VECTOR -> DIGEST`, including `Qwen2.5-3B`), provided every stage enforces `unlocked + interactive + (charging || battery >= minBatteryPercentOnOpen) + thermal < SEVERE + !lowMemory` (plus `>= 7.5 GB RAM` for `Qwen 3B`) and pauses cleanly when backgrounded.
+   - `MANUAL_BACKGROUND` (explicit user start via `ManualAiBatchService`, `foregroundServiceType="dataSync"`) is permitted to continue running selected or all installed stages across background/screen-off transitions, while strictly enforcing `unlocked + thermal < SEVERE + !lowMemory` (plus `>= 7.5 GB RAM` for `Qwen 3B`).
+   - Unattended scheduled `NightlyAiBatchWorker` Qwen 3B digests retain `charging + screen-off + unlocked + thermal < SEVERE + !lowMemory + >= 7.5 GB RAM` (no Wi-Fi required), and `ColdArchiveWorker` retains strict `Charging + Screen Off / Idle + Unmetered Wi-Fi + thermal < SEVERE`.
+   - Interactive `Classroom` live captions, `Exobrain RAG`, and `embedQuery` MUST enforce `unlocked + interactive + thermal < SEVERE + !lowMemory` (plus `>= 7.5 GB RAM` for `Qwen 3B`).
+2. **Sound Map Default Online OSM Street Tiles (`SoundMapScreen.kt`)**:
+   - Passive/last-known encrypted local coordinates (`lat_e5`/`lon_e5`, `place_coords`, Schema v11 — zero active GPS polling) and default-on OpenStreetMap street tiles (`DEFAULT_SOUND_MAP_STREET_TILES = true`, default zoom `17f` ~74 m scale, cached locally in `cacheDir/osm_tiles/` with an in-map toggle to offline spatial view) are explicitly approved by the owner.
+   - Local tile caches (in-memory and `cacheDir/osm_tiles/`) MUST remain bounded, request-deduplicated, and completely wiped during `DuressWipeManager.executeDuressWipe()`.
+3. **Modern `libxposed` API 102, `compileSdk = 37`, & 30 MB APK Budget (Supersedes ADR-005, updates ADR-002)**:
+   - `:xposed-module` uses `io.github.libxposed:api:102.0.0` + `service:102.0.0` (`META-INF/xposed/{module.prop,java_init.list,scope.list}`, `minApiVersion=101`, `targetApiVersion=102`) with runtime dependencies strictly restricted to `kotlin-stdlib` + `annotations`.
+   - Build baseline uses `compileSdk = 37` (`android.suppressUnsupportedCompileSdk=37`, required by `libxposed:service:102.0.0`), `targetSdk = 35`, `minSdk = 29`, `JDK 21`, and per-ABI APK cap `<= 30,000,000` bytes.

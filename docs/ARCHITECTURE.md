@@ -1,6 +1,6 @@
 # EchoStone System Architecture (SSOT)
 
-* **Document Status**: Engineering Single Source of Truth (v1.1)
+* **Document Status**: Engineering Single Source of Truth (v1.2 — synced to V4 `0.4.0-v4` / ADR-025)
 * **Target Platform**: Android 10 – 16 (`API 29` – `API 36`) on rooted devices (`Magisk` / `KernelSU` / `APatch` + `LSPosed`)
 * **Core Paradigm**: `Privileged System Base (priv-app)` + `Real-Time Native Acoustic Engine (C++20 / NDK)` + `Minimal Scope Xposed Hooks (LSPosed)` + `Deferred Offline AI Pipeline (V2/V3)`
 
@@ -13,7 +13,7 @@
 | **ApplicationId** | `com.melonhu.echovault` | Production only. V2 uses `echoInstallId=com.melonhu.echodebug` for ordinary installs. Production ID kept consistent with `privapp-permissions-echovault.xml`. |
 | **minSdk** | `29` (Android 10) | Required for `AudioPlaybackCapture` (V3), scoped DE/CE storage APIs, and modern `InCallService` + `VOICE_CALL` compatibility. |
 | **targetSdk** | `35` (Android 15) *(Recommended)* | Stable modern behavior baseline; avoids Android 16 strict enforcement surprises in V1 while honoring Android 15 FGS & 16KB rules. |
-| **compileSdk** | `36` (Android 16) | Compiles cleanly against latest Android 16 SDK headers installed locally (`android-36`). |
+| **compileSdk** | `37` (`android.suppressUnsupportedCompileSdk=37`) | Required by `io.github.libxposed:service:102.0.0` (ADR-025); `targetSdk` remains `35` for stable runtime behavior. |
 | **AGP / Gradle Wrapper** | `AGP 8.13.0` / `Gradle 8.13` | Avoids AGP 9.0 DSL breaking changes (`BaseExtension` removal) against third-party Xposed/KSP plugins while supporting Kotlin 2.3. |
 | **Kotlin / JVM Toolchain** | `Kotlin 2.3.0`, **JDK 21** | Gradle toolchain pinned to JDK 21 to prevent local system JDK 26 shim incompatibility. |
 | **Global UI Standard** | **Latest Material 3** (`Compose BOM 2025.12.00` / `material3 1.4.x`) | Mandatory global UI standard with dynamic color (`Build.VERSION_CODES.S+`), M3 surface hierarchy, and zero Material 2 fallback. |
@@ -37,7 +37,7 @@
           | (JNI: DirectByteBuffer + opaque handle)      ^ (UID-verified Binder via Provider)
           v                                              |
 +---------------------------------------+  +-------------------------------------------+
-| :native-audio-engine (C++20 / NDK)    |  | :xposed-module (Standard Xposed API 82)   |
+| :native-audio-engine (C++20 / NDK)    |  | :xposed-module (libxposed API 102)        |
 |  [echovault_dsp] (Pure C++20, Host)   |  |  • SystemServerHook (V2: 5x power SOS;    |
 |   -> BiquadHpf (120Hz 2nd-order)      |  |    V1: safe identity & IPC ping shell)    |
 |   -> EnergyGate (RMS dBFS + ZCR)      |  |  • VoipAudioHook (V3: VoIP capture bypass;|
@@ -406,7 +406,7 @@ speaker identity. Similarity scores are heuristics and must never authenticate a
 
 ### V3-07 acoustic events & live KWS
 
-NightlyAiBatchWorker paginates pendingHealth() in :ai under charging/screen-off/Wi-Fi gates,
+`NightlyAiBatchWorker` paginates `pendingHealth()` in `:ai` under `TranscriptionPrefs` charging gates (ADR-024/ADR-025),
 computing AudioSet 527 snore/bruxism/cough/sneeze/breathing-gap counts plus nominal >85 dB SPL
 exposure_ms in SQLCipher v10. Optional live KWS (KwsTriggerDetector + SherpaLiveKwsBackend) runs
 with a pre-allocated float scratch buffer on already-captured NativeCaptureSink PCM bursts (no
@@ -420,12 +420,7 @@ fusion over SQLCipher + sqlite-vec. libonnxruntime.so is loaded once with RTLD_N
 
 ### V3-09 local LLM, coaching & classroom
 
-Unattended daily digests run in :ai under charging + screen-off + unlocked + unmetered Wi-Fi +
->=7.5 GB RAM + !lowMemory with a session-cached llama.cpp model and repetition penalty, persisting
-digest_action_items (with .ics/.md export) and deterministic CommunicationCoach metrics. Foreground
-Classroom mode yields :guardian via IGuardianControl.setClassroomMicActive(true/false), captures
-live SenseVoice captions, persists classroom_notes, and generates post-class outlines/quizzes via
-explicit user-triggered generateForeground().
+Unattended daily digests run in `:ai` under `charging + screen-off + unlocked + thermal < SEVERE + >= 7.5 GB RAM + !lowMemory` (no Wi-Fi required per ADR-024; see also ADR-025 for foreground auto-pipeline and manual `dataSync` runs) with a session-cached `llama.cpp` model and repetition penalty, persisting `digest_action_items` (with `.ics`/`.md` export) and deterministic `CommunicationCoach` metrics. Foreground Classroom mode yields `:guardian` via `IGuardianControl.acquireClassroomMic`/`releaseClassroomMic`, captures live SenseVoice captions, persists `classroom_notes`, and generates post-class outlines/quizzes via explicit user-triggered `generateForeground()`.
 
 ### V3-10 application surface
 

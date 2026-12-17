@@ -369,7 +369,7 @@ calls run on I/O workers. The binding timeout does not interrupt in-flight Binde
   `requestRamFreeze`, `setSosEnabled`, `setMinimalNotification` (live-refreshes FGS
   notification channel `echovault_guardian_minimal` vs `echovault_guardian`),
   `setStealthMode`, `stopAndWipeForDuress()`, `setVoipHookPackages(String[])`,
-  `getVoipHookPackages()`, `setLiveKwsPhrase(String)`, and `setClassroomMicActive(boolean)`
+  `getVoipHookPackages()`, `setLiveKwsPhrase(String)`, `acquireClassroomMic(IBinder)` / `releaseClassroomMic(IBinder)` (Binder death-recipient lease), and `notifyScenesUpdated()`
   target the guardian owner.
 * `ISystemBridge.aidl` appends UID-1000-verified `isAntiKillProtected()` and
   `isStealthModeEnabled()`. `EchoBridgeProvider` also exposes `query_stealth_state`
@@ -539,7 +539,7 @@ user-started background digest: unlocked + thermal < SEVERE + >=7.5 GB RAM + !lo
 generateForeground (explicit user classroom outline/quiz: interactive + non-severe thermal +
 >=7.5 GB RAM) share a session-cached llama.cpp model with repetition penalty, freed by
 finishGenerate()/onDestroy().
-Classroom mode yields :guardian mic via IGuardianControl.setClassroomMicActive(true/false).
+Classroom mode yields `:guardian` mic via `IGuardianControl.acquireClassroomMic(owner)` / `releaseClassroomMic(owner)`.
 `IAiInference.transcribe` additionally accepts `manual = true` in its options `Bundle` for explicit
 background runs managed by `ManualAiBatchService`. `MagiskModuleExporter.exportToDownloads(context)`
 packages `assets/magisk_template/` + `applicationInfo.sourceDir` into `MediaStore.Downloads` as
