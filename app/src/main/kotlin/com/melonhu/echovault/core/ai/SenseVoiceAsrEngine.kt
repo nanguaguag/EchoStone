@@ -4,8 +4,10 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.os.Bundle
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import com.melonhu.echovault.core.ports.AsrEnginePort
 import com.melonhu.echovault.storage.SqlcipherSegmentStore
 import com.melonhu.echovault.storage.StorageTierManager
@@ -13,18 +15,19 @@ import com.melonhu.echovault.storage.Utterance
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.delay
-import javax.crypto.AEADBadTagException
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
+import javax.crypto.AEADBadTagException
 
 internal class CorruptAudioException : IOException()
 
@@ -32,6 +35,29 @@ internal class SenseVoiceAsrEngine(
     private val context: Context,
     private val storage: StorageTierManager
 ) : AsrEnginePort {
+    private fun enrichOptions(
+        options: Bundle,
+        foreground: Boolean,
+        manual: Boolean,
+        requestId: Long,
+        settings: TranscriptionSettings = TranscriptionPrefs.load(context)
+    ): Bundle = options.apply {
+        settings.putInto(this)
+        putLong("submittedAtMs", SystemClock.elapsedRealtime())
+        if (manual) {
+            putBoolean("manual", true)
+            putBoolean("foreground", false)
+            putLong("requestId", requestId)
+        } else if (foreground) {
+            putBoolean("foreground", true)
+            putBoolean("manual", false)
+            putLong("requestId", requestId)
+        } else {
+            putBoolean("foreground", false)
+            putBoolean("manual", false)
+        }
+    }
+
     override suspend fun transcribeSegment(opusFilePath: String): Result<Unit> =
         transcribeSegment(opusFilePath, foreground = false, requestId = 0L)
 
@@ -41,10 +67,11 @@ internal class SenseVoiceAsrEngine(
         requestId: Long,
         manual: Boolean = false
     ): Result<Unit> = withContext(Dispatchers.IO) {
+        val settings = TranscriptionPrefs.load(context)
         fun allowed() = when {
             manual -> AiBatchPolicy.manualBackgroundEligible(context)
-            foreground -> AiBatchPolicy.foregroundAsrEligible(context)
-            else -> AiBatchPolicy.eligible(context)
+            foreground -> AiBatchPolicy.foregroundAsrEligible(context, settings)
+            else -> AiBatchPolicy.eligible(context, settings)
         }
         try {
             storage.requireCeAvailable()
@@ -55,16 +82,20 @@ internal class SenseVoiceAsrEngine(
             val relative = file.relativeTo(root).invariantSeparatorsPath
             SqlcipherSegmentStore(context, storage).use { store ->
                 val uuid = store.uuidForPath(relative) ?: throw IOException("Missing segment")
-                val known = context.getSharedPreferences("speaker", 0).getBoolean("knownOnly", false)
-                val options = store.speakers.options(known).apply {
-                    if (manual) {
-                        putBoolean("manual", true)
-                        putLong("requestId", requestId)
-                    } else if (foreground) {
-                        putBoolean("foreground", true)
-                        putLong("requestId", requestId)
-                    }
+                val speakerPrefs = context.getSharedPreferences("speaker", 0)
+                val knownRequested = speakerPrefs.getBoolean("knownOnly", false)
+                val profiles = store.speakers.list()
+                val effectiveKnown = knownRequested && profiles.isNotEmpty()
+                if (knownRequested && profiles.isEmpty()) {
+                    speakerPrefs.edit().putBoolean("knownOnly", false).apply()
                 }
+                val options = enrichOptions(
+                    store.speakers.options(effectiveKnown, profiles),
+                    foreground = foreground,
+                    manual = manual,
+                    requestId = requestId,
+                    settings = settings
+                )
                 val results = JSONArray(infer(file, options, foreground || manual, requestId, ::allowed))
                 val rows = List(results.length()) { i ->
                     val row = results.getJSONObject(i)
@@ -95,28 +126,28 @@ internal class SenseVoiceAsrEngine(
         requestId: Long = 0L,
         manual: Boolean = false
     ): FloatArray {
+        val settings = TranscriptionPrefs.load(context)
         fun allowed() = when {
             manual -> AiBatchPolicy.manualBackgroundEligible(context)
-            foreground -> AiBatchPolicy.foregroundAsrEligible(context)
-            else -> AiBatchPolicy.eligible(context)
+            foreground -> AiBatchPolicy.foregroundAsrEligible(context, settings)
+            else -> AiBatchPolicy.eligible(context, settings)
         }
         check(allowed())
         val root = storage.ceAudioRoot().canonicalFile
         require(file.canonicalFile.parentFile?.parentFile == root && file.name.endsWith(".opus.enc"))
-        val options = android.os.Bundle().apply {
-            putBoolean("enroll", true)
-            if (endMs > startMs) {
-                putLong("startMs", startMs.coerceAtLeast(0L))
-                putLong("endMs", endMs)
-            }
-            if (manual) {
-                putBoolean("manual", true)
-                putLong("requestId", requestId)
-            } else if (foreground) {
-                putBoolean("foreground", true)
-                putLong("requestId", requestId)
-            }
-        }
+        val options = enrichOptions(
+            Bundle().apply {
+                putBoolean("enroll", true)
+                if (endMs > startMs) {
+                    putLong("startMs", startMs.coerceAtLeast(0L))
+                    putLong("endMs", endMs)
+                }
+            },
+            foreground = foreground,
+            manual = manual,
+            requestId = requestId,
+            settings = settings
+        )
         val values = JSONArray(infer(file, options, foreground || manual, requestId, ::allowed))
         require(values.length() in 1..1024)
         return FloatArray(values.length()) { values.getDouble(it).toFloat() }
@@ -127,7 +158,12 @@ internal class SenseVoiceAsrEngine(
         foreground: Boolean = true,
         requestId: Long = 0L
     ): Result<List<Utterance>> = withContext(Dispatchers.IO) {
-        fun allowed() = if (foreground) AiBatchPolicy.foregroundAsrEligible(context) else AiBatchPolicy.eligible(context)
+        val settings = TranscriptionPrefs.load(context)
+        fun allowed() = if (foreground) {
+            AiBatchPolicy.foregroundAsrEligible(context, settings)
+        } else {
+            AiBatchPolicy.eligible(context, settings)
+        }
         try {
             storage.requireCeAvailable()
             check(allowed())
@@ -143,14 +179,17 @@ internal class SenseVoiceAsrEngine(
                         put(org.json.JSONObject().put("index", t.index).put("start", t.startMs).put("end", t.endMs))
                     }
                 }
-                val options = store.speakers.options(knownOnly = false).apply {
-                    putBoolean("relabel", true)
-                    putString("ranges", ranges.toString())
-                    if (foreground) {
-                        putBoolean("foreground", true)
-                        putLong("requestId", requestId)
-                    }
-                }
+                val profiles = store.speakers.list()
+                val options = enrichOptions(
+                    store.speakers.options(knownOnly = false, profiles = profiles).apply {
+                        putBoolean("relabel", true)
+                        putString("ranges", ranges.toString())
+                    },
+                    foreground = foreground,
+                    manual = false,
+                    requestId = requestId,
+                    settings = settings
+                )
                 val raw = infer(file, options, foreground, requestId, ::allowed)
                 val parsed = JSONArray(raw)
                 val updates = buildMap {
@@ -175,43 +214,64 @@ internal class SenseVoiceAsrEngine(
         file: File,
         sleep: Boolean,
         phrase: String,
+        foreground: Boolean = false,
         manual: Boolean = false,
         requestId: Long = 0L
     ): JSONArray {
-        fun allowed() = if (manual) AiBatchPolicy.manualBackgroundEligible(context) else AiBatchPolicy.eligible(context)
+        val settings = TranscriptionPrefs.load(context)
+        fun allowed() = when {
+            manual -> AiBatchPolicy.manualBackgroundEligible(context)
+            foreground -> AiBatchPolicy.foregroundAsrEligible(context, settings)
+            else -> AiBatchPolicy.eligible(context, settings)
+        }
         check(allowed())
         require(file.canonicalFile.parentFile?.parentFile == storage.ceAudioRoot().canonicalFile)
-        val options = android.os.Bundle().apply {
-            putBoolean("health", true)
-            putBoolean("sleep", sleep)
-            putString("phrase", phrase)
-            if (manual) {
-                putBoolean("manual", true)
-                putLong("requestId", requestId)
-            }
-        }
-        return JSONArray(infer(file, options, manual, requestId, ::allowed))
+        val options = enrichOptions(
+            Bundle().apply {
+                putBoolean("health", true)
+                putBoolean("sleep", sleep)
+                putString("phrase", phrase)
+            },
+            foreground = foreground,
+            manual = manual,
+            requestId = requestId,
+            settings = settings
+        )
+        return JSONArray(infer(file, options, foreground || manual, requestId, ::allowed))
     }
 
-    suspend fun embed(texts: List<String>, manual: Boolean = false, requestId: Long = 0L): FloatArray = withContext(Dispatchers.IO) {
-        fun allowed() = if (manual) AiBatchPolicy.manualBackgroundEligible(context) else AiBatchPolicy.eligible(context)
+    suspend fun embed(
+        texts: List<String>,
+        foreground: Boolean = false,
+        manual: Boolean = false,
+        requestId: Long = 0L
+    ): FloatArray = withContext(Dispatchers.IO) {
+        val settings = TranscriptionPrefs.load(context)
+        fun allowed() = when {
+            manual -> AiBatchPolicy.manualBackgroundEligible(context)
+            foreground -> AiBatchPolicy.foregroundAsrEligible(context, settings)
+            else -> AiBatchPolicy.eligible(context, settings)
+        }
         check(allowed())
+        val options = enrichOptions(Bundle(), foreground = foreground, manual = manual, requestId = requestId, settings = settings)
         bound { remote ->
-            val payload = texts.map { it.take(2048) }.toTypedArray()
-            val request = async(Dispatchers.IO) {
-                if (manual) remote.embedManual(payload, requestId) else remote.embed(payload)
-            }
-            try {
-                while (!request.isCompleted) {
-                    delay(250)
-                    check(allowed())
+            coroutineScope {
+                val payload = texts.map { it.take(2048) }.toTypedArray()
+                val request = async(Dispatchers.IO) {
+                    remote.embedConfigured(payload, options)
                 }
-                request.await().also { check(it.size == texts.size * 512 && allowed()) }
-            } finally {
-                if (!request.isCompleted) {
-                    withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
-                        if (manual && requestId != 0L) runCatching { remote.cancelForeground(requestId) }
-                        else runCatching { remote.cancelBatch() }
+                try {
+                    while (!request.isCompleted) {
+                        delay(250)
+                        check(allowed())
+                    }
+                    request.await().also { check(it.size == texts.size * 512 && allowed()) }
+                } finally {
+                    if (!request.isCompleted) {
+                        withContext(NonCancellable + Dispatchers.IO) {
+                            if ((foreground || manual) && requestId != 0L) runCatching { remote.cancelForeground(requestId) }
+                            else runCatching { remote.cancelBatch() }
+                        }
                     }
                 }
             }
@@ -220,9 +280,10 @@ internal class SenseVoiceAsrEngine(
 
     suspend fun generateManual(prompt: String, requestId: Long): String = withContext(Dispatchers.IO) {
         check(LlmPolicy.manualEligible(context))
+        val options = enrichOptions(Bundle(), foreground = false, manual = true, requestId = requestId)
         bound { remote ->
             coroutineScope {
-                val request = async(Dispatchers.IO) { remote.generateManual(prompt, requestId) }
+                val request = async(Dispatchers.IO) { remote.generateConfigured(prompt, options) }
                 try {
                     while (!request.isCompleted) {
                         delay(300)
@@ -230,7 +291,7 @@ internal class SenseVoiceAsrEngine(
                     }
                     request.await().also { check(it.isNotBlank()) }
                 } finally {
-                    withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
+                    withContext(NonCancellable + Dispatchers.IO) {
                         if (!request.isCompleted && requestId != 0L) runCatching { remote.cancelForeground(requestId) }
                         runCatching { remote.finishGenerate() }
                     }
@@ -266,14 +327,15 @@ internal class SenseVoiceAsrEngine(
         }
     }
 
-    suspend fun privateWindows(file: File, options: android.os.Bundle): String {
+    suspend fun privateWindows(file: File, options: Bundle): String {
         options.putBoolean("audioPrivacy", true)
+        enrichOptions(options, foreground = false, manual = false, requestId = 0L)
         return infer(file, options)
     }
 
     private suspend fun infer(
         file: File,
-        options: android.os.Bundle,
+        options: Bundle,
         foreground: Boolean = false,
         requestId: Long = 0L,
         allowed: () -> Boolean = { AiBatchPolicy.eligible(context) }
@@ -301,7 +363,7 @@ internal class SenseVoiceAsrEngine(
                 request.await()
             } finally {
                 if (!request.isCompleted) {
-                    withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
+                    withContext(NonCancellable + Dispatchers.IO) {
                         if (foreground && requestId != 0L) runCatching { remote.cancelForeground(requestId) }
                         else runCatching { remote.cancelBatch() }
                     }
@@ -310,12 +372,14 @@ internal class SenseVoiceAsrEngine(
             if (result == "corrupt") {
                 writer.cancel()
                 val writerError = runCatching { writer.await() }.exceptionOrNull()
+                currentCoroutineContext().ensureActive()
                 if (writerError is AEADBadTagException) throw writerError
                 throw CorruptAudioException()
             }
             if (result.isNullOrEmpty()) {
                 writer.cancel()
                 val writerError = runCatching { writer.await() }.exceptionOrNull()
+                currentCoroutineContext().ensureActive()
                 if (writerError is AEADBadTagException) throw writerError
                 throw IOException("No inference response")
             }

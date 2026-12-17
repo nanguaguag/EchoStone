@@ -7,15 +7,49 @@ import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.BatteryManager
+import android.os.Bundle
 import android.os.PowerManager
 import android.os.UserManager
+import kotlinx.coroutines.sync.Mutex
+
+internal object OfflineAiPipelineLock {
+    val mutex = Mutex()
+}
 
 internal data class TranscriptionSettings(
     val transcribeOnCharging: Boolean = true,
     val requireScreenOffWhenCharging: Boolean = false,
     val autoTranscribeOnOpen: Boolean = true,
     val minBatteryPercentOnOpen: Int = 20
-)
+) {
+    fun putInto(bundle: Bundle): Bundle = bundle.apply {
+        putBoolean(KEY_BUNDLE_PRESENT, true)
+        putBoolean(KEY_BUNDLE_ON_CHARGING, transcribeOnCharging)
+        putBoolean(KEY_BUNDLE_REQUIRE_SCREEN_OFF, requireScreenOffWhenCharging)
+        putBoolean(KEY_BUNDLE_ON_OPEN, autoTranscribeOnOpen)
+        putInt(KEY_BUNDLE_MIN_BATTERY, minBatteryPercentOnOpen.coerceIn(10, 80))
+    }
+
+    fun toBundle(): Bundle = putInto(Bundle())
+
+    companion object {
+        private const val KEY_BUNDLE_PRESENT = "cfg_present"
+        private const val KEY_BUNDLE_ON_CHARGING = "cfg_on_charging"
+        private const val KEY_BUNDLE_REQUIRE_SCREEN_OFF = "cfg_require_screen_off"
+        private const val KEY_BUNDLE_ON_OPEN = "cfg_on_open"
+        private const val KEY_BUNDLE_MIN_BATTERY = "cfg_min_battery"
+
+        fun fromBundle(bundle: Bundle): TranscriptionSettings? {
+            if (!bundle.getBoolean(KEY_BUNDLE_PRESENT, false)) return null
+            return TranscriptionSettings(
+                transcribeOnCharging = bundle.getBoolean(KEY_BUNDLE_ON_CHARGING, true),
+                requireScreenOffWhenCharging = bundle.getBoolean(KEY_BUNDLE_REQUIRE_SCREEN_OFF, false),
+                autoTranscribeOnOpen = bundle.getBoolean(KEY_BUNDLE_ON_OPEN, true),
+                minBatteryPercentOnOpen = bundle.getInt(KEY_BUNDLE_MIN_BATTERY, 20).coerceIn(10, 80)
+            )
+        }
+    }
+}
 
 internal object TranscriptionPrefs {
     private const val PREF_NAME = "transcription_prefs"
@@ -56,9 +90,10 @@ internal object AiBatchPolicy {
         wifi: Boolean,
         ready: Boolean,
         requireScreenOff: Boolean = true,
-        requireWifi: Boolean = true
+        requireWifi: Boolean = true,
+        lowMemory: Boolean = false
     ) = unlocked && charging && plugged && (!requireScreenOff || !interactive) &&
-        thermal in 0 until PowerManager.THERMAL_STATUS_SEVERE && (!requireWifi || wifi) && ready
+        thermal in 0 until PowerManager.THERMAL_STATUS_SEVERE && !lowMemory && (!requireWifi || wifi) && ready
 
     fun foregroundAsrPermits(
         unlocked: Boolean,
@@ -71,9 +106,32 @@ internal object AiBatchPolicy {
     ) = unlocked && interactive && thermal in 0 until PowerManager.THERMAL_STATUS_SEVERE &&
         !lowMemory && (charging || batteryPercent >= minBatteryPercent)
 
+    fun interactiveForegroundPermits(
+        unlocked: Boolean,
+        interactive: Boolean,
+        thermal: Int,
+        lowMemory: Boolean
+    ) = unlocked && interactive && thermal in 0 until PowerManager.THERMAL_STATUS_SEVERE && !lowMemory
+
+    /** Interactive foreground gate (Exobrain RAG, Classroom captions, embedQuery). */
+    fun interactiveForegroundEligible(context: Context): Boolean = runCatching {
+        val unlocked = context.getSystemService(UserManager::class.java)?.isUserUnlocked == true
+        val power = context.getSystemService(PowerManager::class.java) ?: return false
+        val info = ActivityManager.MemoryInfo()
+        context.getSystemService(ActivityManager::class.java)?.getMemoryInfo(info) ?: return false
+        interactiveForegroundPermits(
+            unlocked = unlocked,
+            interactive = power.isInteractive,
+            thermal = power.currentThermalStatus,
+            lowMemory = info.lowMemory
+        )
+    }.getOrDefault(false)
+
     /** Strict policy for remote cold-archive upload and unattended heavy jobs. */
     fun eligibleStrict(context: Context, requireWifi: Boolean = true): Boolean = runCatching {
         val power = requireNotNull(context.getSystemService(PowerManager::class.java))
+        val info = ActivityManager.MemoryInfo()
+        context.getSystemService(ActivityManager::class.java)?.getMemoryInfo(info) ?: return false
         val wifi = if (requireWifi) {
             val network = requireNotNull(context.getSystemService(ConnectivityManager::class.java))
             val caps = network.getNetworkCapabilities(network.activeNetwork) ?: return false
@@ -90,17 +148,19 @@ internal object AiBatchPolicy {
             wifi = wifi,
             ready = true,
             requireScreenOff = true,
-            requireWifi = requireWifi
+            requireWifi = requireWifi,
+            lowMemory = info.lowMemory
         )
     }.getOrDefault(false)
 
     /** Local charging transcription/indexing policy: no time-of-day or Wi-Fi restriction. */
-    fun eligible(context: Context): Boolean = runCatching {
+    fun eligible(context: Context, settings: TranscriptionSettings = TranscriptionPrefs.load(context)): Boolean = runCatching {
         val unlocked = context.getSystemService(UserManager::class.java)?.isUserUnlocked == true
         if (!unlocked) return false
-        val settings = TranscriptionPrefs.load(context)
         if (!settings.transcribeOnCharging) return false
         val power = requireNotNull(context.getSystemService(PowerManager::class.java))
+        val info = ActivityManager.MemoryInfo()
+        context.getSystemService(ActivityManager::class.java)?.getMemoryInfo(info) ?: return false
         val battery = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         permits(
             unlocked = true,
@@ -111,15 +171,18 @@ internal object AiBatchPolicy {
             wifi = true,
             ready = true,
             requireScreenOff = settings.requireScreenOffWhenCharging,
-            requireWifi = false
+            requireWifi = false,
+            lowMemory = info.lowMemory
         )
     }.getOrDefault(false)
 
-    /** Foreground app-open transcription gate (user-cancellable, thermal/RAM/battery protected). */
-    fun foregroundAsrEligible(context: Context): Boolean = runCatching {
+    /** Foreground app-open transcription/pipeline gate (user-cancellable, thermal/RAM/battery protected). */
+    fun foregroundAsrEligible(
+        context: Context,
+        settings: TranscriptionSettings = TranscriptionPrefs.load(context)
+    ): Boolean = runCatching {
         val unlocked = context.getSystemService(UserManager::class.java)?.isUserUnlocked == true
         if (!unlocked) return false
-        val settings = TranscriptionPrefs.load(context)
         val power = requireNotNull(context.getSystemService(PowerManager::class.java))
         val info = ActivityManager.MemoryInfo()
         context.getSystemService(ActivityManager::class.java)?.getMemoryInfo(info) ?: return false

@@ -94,7 +94,7 @@ internal class SpeakerClusters(private val profiles: List<Voice>, private val kn
 
     fun assign(sample: FloatArray?): String? {
         if (sample == null) return if (knownOnly) null else "未识别"
-        val unit = normalize(sample)
+        val unit = runCatching { normalize(sample) }.getOrNull() ?: return if (knownOnly) null else "未识别"
         fun cosine(other: FloatArray): Double {
             if (unit.size != other.size) return -1.0
             return unit.indices.sumOf { unit[it].toDouble() * other[it] }
@@ -203,6 +203,7 @@ internal class SpeakerDiarization(manager: ModelManager, options: Bundle) : Auto
 
     init {
         check(extractor != null || !knownOnly)
+        check(!knownOnly || profiles.isNotEmpty())
     }
 
     fun maskPlan(input: java.io.InputStream, guard: () -> Unit): String {
@@ -320,7 +321,7 @@ internal class SpeakerDiarization(manager: ModelManager, options: Bundle) : Auto
         return try {
             stream.acceptWaveform(voiced, 16000)
             stream.inputFinished()
-            if (engine.isReady(stream)) normalize(engine.compute(stream)) else null
+            if (engine.isReady(stream)) runCatching { normalize(engine.compute(stream)) }.getOrNull() else null
         } finally {
             if (voiced !== samples) voiced.fill(0f)
             stream.release()

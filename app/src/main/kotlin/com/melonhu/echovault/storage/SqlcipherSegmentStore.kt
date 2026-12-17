@@ -642,6 +642,26 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
     fun privacyCandidates(after: Long) =
         query("$PRIVACY_FILTER AND id>?", arrayOf(after.toString()), "id", "32")
 
+    fun markPrivacyReviewed(row: SegmentRecord, profiles: List<Voice>) {
+        val db = writable()
+        db.beginTransaction()
+        try {
+            val values = ContentValues().apply {
+                put("flags", row.flags or SegmentRecord.FLAG_REDACTED)
+            }
+            val where = "$PRIVACY_FILTER AND segment_uuid=? AND flags=? AND size_bytes=? AND relative_path=?"
+            val args = arrayOf(row.segmentUuid, row.flags.toString(), row.sizeBytes.toString(), row.relativePath)
+            val current = speakers.list()
+            val unchanged = current.isNotEmpty() && current.size == profiles.size &&
+                current.zip(profiles).all { (a, b) -> a.label == b.label && a.embedding.contentEquals(b.embedding) }
+            if (unchanged && db.update(TABLE, values, where, args) == 1) {
+                db.setTransactionSuccessful()
+            }
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     fun commitPrivacy(row: SegmentRecord, path: String, bytes: Long, profiles: List<Voice>, publish: () -> Unit) {
         val db = writable()
         db.beginTransaction()
@@ -792,7 +812,7 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
                         val schema = context.assets.open("segment_schema.sql").bufferedReader().use { it.readText() }
                         schemaStatements(schema).forEach { db.execSQL(it) }
                         if (legacy.exists()) importRows(legacy, db)
-                        db.version = 11
+                        db.version = 12
                         db.setTransactionSuccessful()
                     } finally {
                         db.endTransaction()
@@ -803,7 +823,7 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
             }
             val db = connect(target, key)
             try {
-                if (db.version in 2..10) {
+                if (db.version in 2..11) {
                     db.beginTransaction()
                     try {
                         val schema = context.assets.open("segment_schema.sql").bufferedReader().use { it.readText() }
@@ -825,6 +845,9 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
                         if (!hasColumn("audio_segments", "lon_e5")) {
                             db.execSQL("ALTER TABLE audio_segments ADD COLUMN lon_e5 INTEGER")
                         }
+                        if (!hasColumn("daily_digest", "updated_epoch_ms")) {
+                            db.execSQL("ALTER TABLE daily_digest ADD COLUMN updated_epoch_ms INTEGER NOT NULL DEFAULT 0")
+                        }
                         db.execSQL("DROP VIEW IF EXISTS daily_health_metrics")
                         db.execSQL(
                             "CREATE VIEW daily_health_metrics AS " +
@@ -833,13 +856,13 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
                                 "coalesce(sum(exposure_ms), 0) AS exposure_ms " +
                                 "FROM health_events JOIN audio_segments USING(segment_uuid) WHERE (flags & 4)=0 GROUP BY day"
                         )
-                        db.version = 11
+                        db.version = 12
                         db.setTransactionSuccessful()
                     } finally {
                         db.endTransaction()
                     }
                 }
-                if (db.version != 11) throw IOException("Unsupported encrypted schema")
+                if (db.version != 12) throw IOException("Unsupported encrypted schema")
                 if (legacy.exists() && !LegacyDatabase.deleteDatabase(legacy)) {
                     throw IOException("Legacy database cleanup failed")
                 }

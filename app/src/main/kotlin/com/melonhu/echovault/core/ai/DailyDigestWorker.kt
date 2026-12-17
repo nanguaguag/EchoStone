@@ -1,6 +1,8 @@
 package com.melonhu.echovault.core.ai
 
 import android.content.Context
+import android.os.Bundle
+import android.os.SystemClock
 import com.melonhu.echovault.core.ports.LlmSummarizerPort
 import com.melonhu.echovault.storage.ActionItem
 import com.melonhu.echovault.storage.DigestStore
@@ -9,7 +11,9 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
@@ -67,7 +71,7 @@ internal object DigestFormat {
     }
 
     private val action = Regex("""^(?:[-*]\s*)?\*{0,2}待办\[(\d+)]\*{0,2}[：:\s]*(.+)$""")
-    private val headerPrefix = Regex("""^(?:[-*]\s*)?\*{0,2}(摘要|要点|自测)[：:]\*{0,2}\s*(.+)$""")
+    private val headerLine = Regex("""^(?:[-*#]+\s*)?\*{0,2}(摘要|要点|自测)\*{0,2}\s*[：:]\s*\*{0,2}(.*)$""")
 
     fun parseChunk(day: String, answer: String, rows: List<Source>): ParsedChunkDigest {
         val rawLines = answer.trim().lines().map { it.trim() }.filter { it.isNotEmpty() }
@@ -75,20 +79,14 @@ internal object DigestFormat {
         val actions = mutableListOf<ActionItem>()
         val rendered = mutableListOf<String>()
         var hasSummary = false
+        var pendingSection: String? = null
+        var currentSection: String? = null
         for (raw in rawLines) {
             val line = raw.take(500).replace('<', '＜').replace('(', '（')
-            val head = headerPrefix.matchEntire(line)
-            if (head != null) {
-                val label = head.groupValues[1]
-                val body = head.groupValues[2].trim()
-                if (body.isNotEmpty()) {
-                    if (label == "摘要") hasSummary = true
-                    rendered.add("$label：$body")
-                }
-                continue
-            }
             val match = action.matchEntire(line)
             if (match != null) {
+                pendingSection = null
+                currentSection = null
                 val source = rows.getOrNull(match.groupValues[1].toIntOrNull() ?: -1) ?: continue
                 val desc = match.groupValues[2].trim()
                 if (desc.isEmpty()) continue
@@ -101,6 +99,31 @@ internal object DigestFormat {
                     )
                 )
                 rendered.add("- [ ] $desc [回听](echo://segment/${source.uuid}/${source.offset})")
+                continue
+            }
+            val head = headerLine.matchEntire(line)
+            if (head != null) {
+                val label = head.groupValues[1]
+                val body = head.groupValues[2].trim()
+                currentSection = label
+                if (body.isNotEmpty()) {
+                    pendingSection = null
+                    if (label == "摘要") hasSummary = true
+                    rendered.add("$label：$body")
+                } else {
+                    pendingSection = label
+                }
+                continue
+            }
+            val sec = currentSection
+            if (sec != null) {
+                if (pendingSection != null) {
+                    if (pendingSection == "摘要") hasSummary = true
+                    rendered.add("$pendingSection：")
+                    pendingSection = null
+                }
+                if (sec == "摘要") hasSummary = true
+                rendered.add(line)
             }
         }
         if (!hasSummary && rendered.isEmpty()) {
@@ -156,18 +179,30 @@ internal class DailyDigestWorker(
     }
 
     override suspend fun summarizeDay(dateIso: String): Result<String> =
-        summarizeDay(dateIso, manual = false, nextRequestId = { 0L })
+        summarizeDay(dateIso, foreground = false, manual = false, nextRequestId = { 0L })
 
     suspend fun summarizeDay(
         dateIso: String,
+        foreground: Boolean = false,
         manual: Boolean,
         nextRequestId: () -> Long,
         onChunkProgress: ((done: Int, total: Int) -> Unit)? = null
     ): Result<String> = withContext(Dispatchers.IO) {
-        fun allowed() = if (manual) LlmPolicy.manualEligible(context) else LlmPolicy.eligible(context)
+        val settings = TranscriptionPrefs.load(context)
+        val foregroundAuto = foreground && !manual
+        fun allowed() = when {
+            manual -> LlmPolicy.manualEligible(context)
+            foregroundAuto -> LlmPolicy.foregroundAutoEligible(context, settings)
+            else -> LlmPolicy.eligible(context)
+        }
+        fun denyReason() = LlmPolicy.ineligibleReason(
+            context,
+            requireInteractive = foregroundAuto,
+            settings = if (foregroundAuto) settings else null
+        )
         try {
             if (!allowed()) {
-                val reason = LlmPolicy.ineligibleReason(context, requireInteractive = false) ?: "当前电源或内存条件不满足"
+                val reason = denyReason() ?: "当前电源或内存条件不满足"
                 return@withContext Result.failure(IllegalStateException(reason))
             }
             val day = LocalDate.parse(dateIso)
@@ -190,51 +225,65 @@ internal class DailyDigestWorker(
             }
             val body = StringBuilder("# $dateIso · 自动摘要（请核对原文）\n")
             val allActions = mutableListOf<ActionItem>()
+            val succeededRows = mutableListOf<Source>()
             var generatedChunks = 0
             var failureReason: String? = null
             engine.bound { remote ->
                 try {
-                    for ((chunkIdx, chunk) in selectedChunks.withIndex()) {
-                        if (!allowed()) {
-                            failureReason = LlmPolicy.ineligibleReason(context, requireInteractive = false) ?: "温控或内存受限已暂停"
-                            break
-                        }
-                        onChunkProgress?.invoke(chunkIdx, selectedChunks.size)
-                        val reqId = if (manual) nextRequestId() else 0L
-                        val request = async(Dispatchers.IO) {
-                            if (manual) remote.generateManual(DigestFormat.prompt(chunk), reqId)
-                            else remote.generate(DigestFormat.prompt(chunk))
-                        }
-                        try {
-                            while (!request.isCompleted) {
-                                delay(250)
-                                if (!allowed()) {
-                                    failureReason = LlmPolicy.ineligibleReason(context, requireInteractive = false) ?: "温控或内存受限已暂停"
-                                    break
+                    coroutineScope {
+                        for ((chunkIdx, chunk) in selectedChunks.withIndex()) {
+                            if (!allowed()) {
+                                failureReason = denyReason() ?: "温控或内存受限已暂停"
+                                break
+                            }
+                            onChunkProgress?.invoke(chunkIdx, selectedChunks.size)
+                            val reqId = if (manual || foregroundAuto) nextRequestId() else 0L
+                            val options = Bundle().apply {
+                                settings.putInto(this)
+                                putLong("submittedAtMs", SystemClock.elapsedRealtime())
+                                putBoolean("manual", manual)
+                                putBoolean("foreground", foregroundAuto)
+                                if (reqId != 0L) putLong("requestId", reqId)
+                            }
+                            val request = async(Dispatchers.IO) {
+                                remote.generateConfigured(DigestFormat.prompt(chunk), options)
+                            }
+                            try {
+                                while (!request.isCompleted) {
+                                    delay(250)
+                                    if (!allowed()) {
+                                        failureReason = denyReason() ?: "温控或内存受限已暂停"
+                                        break
+                                    }
+                                }
+                                if (failureReason != null) break
+                                val raw = request.await()
+                                if (raw.isNotBlank()) {
+                                    val parsed = DigestFormat.parseChunk(dateIso, raw, chunk)
+                                    body.append("\n").append(parsed.markdown).append("\n")
+                                    allActions.addAll(parsed.actions)
+                                    succeededRows.addAll(chunk)
+                                    generatedChunks++
+                                } else {
+                                    failureReason = "Qwen 3B 推理未返回内容，请检查模型文件或设备内存"
+                                }
+                            } finally {
+                                if (!request.isCompleted) {
+                                    request.cancel()
+                                    withContext(NonCancellable + Dispatchers.IO) {
+                                        if ((manual || foregroundAuto) && reqId != 0L) {
+                                            runCatching { remote.cancelForeground(reqId) }
+                                        } else {
+                                            runCatching { remote.cancelBatch() }
+                                        }
+                                    }
                                 }
                             }
-                            if (failureReason != null) break
-                            val raw = request.await()
-                            if (raw.isNotBlank()) {
-                                val parsed = DigestFormat.parseChunk(dateIso, raw, chunk)
-                                body.append("\n").append(parsed.markdown).append("\n")
-                                allActions.addAll(parsed.actions)
-                                generatedChunks++
-                            } else {
-                                failureReason = "Qwen 3B 推理未返回内容，请检查模型文件或设备内存"
-                            }
-                        } finally {
-                            if (!request.isCompleted) {
-                                withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
-                                    if (manual && reqId != 0L) runCatching { remote.cancelForeground(reqId) }
-                                    else runCatching { remote.cancelBatch() }
-                                }
-                            }
+                            onChunkProgress?.invoke(chunkIdx + 1, selectedChunks.size)
                         }
-                        onChunkProgress?.invoke(chunkIdx + 1, selectedChunks.size)
                     }
                 } finally {
-                    withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
+                    withContext(NonCancellable + Dispatchers.IO) {
                         runCatching { remote.finishGenerate() }
                     }
                 }
@@ -242,8 +291,14 @@ internal class DailyDigestWorker(
             if (generatedChunks == 0) {
                 return@withContext Result.failure(IllegalStateException(failureReason ?: "Qwen 3B 摘要生成失败"))
             }
-            val usedRows = selectedChunks.flatten()
-            store.save(dateIso, body.toString(), usedRows, allActions)
+            if (generatedChunks < selectedChunks.size) {
+                if (!store.hasDigest(dateIso)) {
+                    store.save(dateIso, body.toString(), succeededRows, allActions, updatedEpochMs = -1L)
+                }
+                val partialErr = failureReason ?: "Qwen 3B 仅完成部分分段（$generatedChunks/${selectedChunks.size}）"
+                return@withContext Result.failure(IllegalStateException(partialErr))
+            }
+            store.save(dateIso, body.toString(), succeededRows, allActions, updatedEpochMs = System.currentTimeMillis())
             Result.success(body.toString())
         } catch (cancel: CancellationException) {
             throw cancel

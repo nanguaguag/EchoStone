@@ -55,9 +55,10 @@ class AudioPrivacyRedactorTest {
                 $update
                 COMMIT;
                 SELECT segment_uuid,flags,size_bytes FROM audio_segments WHERE size_bytes!=10;
+                SELECT count(*) FROM audio_segments WHERE $PRIVACY_FILTER AND segment_uuid='a';
             """.trimIndent())
         }
-        assertEquals("60\na|${SegmentRecord.FLAG_REDACTED}|24", proc.inputStream.bufferedReader().readText().trim())
+        assertEquals("60\na|${SegmentRecord.FLAG_REDACTED}|24\n0", proc.inputStream.bufferedReader().readText().trim())
         assertEquals(0, proc.waitFor())
     }
 }

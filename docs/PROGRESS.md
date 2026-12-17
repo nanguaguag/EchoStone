@@ -4,6 +4,37 @@
 
 ## Current Status
 
+### Batch 2: Offline AI Pipeline State Machine, Cross-Process Policy & Hardware Gates (`ADR-025`) · 2026-12-17
+
+1. **Cross-Process Policy Single Source of Truth & `ACTION_SCREEN_ON` Guard (`AiBatchPolicy.kt`, `AiInferenceService.kt`, `IAiInference.aidl`, `LocalLlmEngine.kt`, `SenseVoiceAsrEngine.kt`)**:
+   - Carried `TranscriptionSettings` (`transcribeOnCharging`, `requireScreenOffWhenCharging`, `minBatteryPercentOnOpen`) and `submittedAtMs`/`requestId` across Binder via `options` `Bundle` (`embedConfigured`, `generateConfigured`, `transcribe`), eliminating stale `:ai` cross-process `MODE_PRIVATE` `SharedPreferences` reads.
+   - Restricted `AiInferenceService.powerChanged` `ACTION_SCREEN_ON` aborts strictly to tasks requiring screen-off (`syncCold`, `generate`, or `requireScreenOffWhenCharging == true`), stopping spurious aborts when charging with screen on; also checked `requiresCharging` on `ACTION_POWER_DISCONNECTED`.
+   - Enforced `Binder.getCallingUid() == Process.myUid()` first on every Binder method (closing input PFD on failure), added `UserManager.isUserUnlocked`, `thermal < SEVERE`, `!lowMemory`, and `:ai` process checks to `caption()`/`eligible()`/`eligibleStrict()`/`foregroundEligible()`/`embedQuery()`, and passed unified `foreground = !manualBackground, manual = manualBackground` across `HEALTH`, `VECTOR`, and `DIGEST` stages.
+2. **Offline AI Mutual Exclusion, Cancellation & Anti-Spin Cooldown (`OfflineAiPipelineLock`, `NightlyAiBatchWorker.kt`, `ManualAiBatchService.kt`, `TimelineViewModel.kt`, `AiInferenceService.kt`)**:
+   - Serialized `NightlyAiBatchWorker`, `AUTO_FOREGROUND`, and `MANUAL_BACKGROUND` via `OfflineAiPipelineLock.mutex` and removed duplicate `"charging-asr-now"` work enqueueing; added `DuressWipeManager.isDuressTripped()` early guard and handled `ForegroundServiceStartNotAllowedException`/`SecurityException` in `ManualAiBatchService.start()`.
+   - Fixed `@Synchronized` Binder queue cancellation loss via monotonic `cancelGeneration` + `cancelledIds` and moved `LocalLlmEngine.release()` into `synchronized(binder)` inside `onTrimMemory()`.
+   - Fixed `ManualAiCoordinator.autoJob` / `ManualAiBatchService.activeJob` lifecycle races, premature `stopSelf()`, `ACTION_PAUSE` self-cancellation of `refresh()`, startup `runMode` window, `CancellationException` propagation, and added per-session stage block/cooldown tracking (`hasUnblockedAutoWork()`, cleared on settings/model changes or manual start) to eliminate infinite 5s auto-pipeline restarts when e.g. Qwen 3B is installed on `< 7.5 GB` RAM.
+3. **Diarization, Digest Schema v12 & Redactor Hardening (`SpeakerDiarization.kt`, `SenseVoiceAsrEngine.kt`, `DigestStore.kt`, `segment_schema.sql`, `SqlcipherSegmentStore.kt`, `DailyDigestWorker.kt`, `LocalLlmEngine.kt`, `AudioPrivacyRedactor.kt`)**:
+   - Auto-downgraded `knownOnly` when 0 speaker profiles exist (`check(!knownOnly || profiles.isNotEmpty())`), wrapped `normalize()` in `runCatching`, and covered NaN/zero resilience in `SpeakerClusters`.
+   - Upgraded SQLCipher schema to v12 (`daily_digest.updated_epoch_ms`), compared digest freshness against latest non-deleted transcripts (`(a.flags & 4)=0`), scanned 7-day pending digest/coaching gaps, parsed multi-line `要点：`/`自测：`/`摘要：` outputs in `DigestFormat.parseChunk()`, wrapped chunk requests in `coroutineScope`, tracked only `succeededRows`, and stopped reporting partial digest failures as success.
+   - Strengthened GGUF verify cache (`Os.stat().st_ino` + head/tail 64 KB fingerprint + cache invalidation on Qwen reinstall/delete) and marked confirmed all-authorized segments reviewed (`FLAG_REDACTED`) with per-segment error isolation in `AudioPrivacyRedactor`.
+4. **Verification (`bash scripts/verify_v4_device.sh`, `task-324`)**:
+   ```text
+   1/1 Test #1: echovault_dsp_host_tests ......... Passed 0.08 sec (ECHOVAULT_HAS_OPUS=1)
+   app [129, 0, 0, 0]
+   xposed-module [17, 0, 0, 0]
+   PASS Xposed runtime
+   PASS arm64-v8a 21347956 bytes, 8 libraries, signature, identity, ZIP and Xposed (EchoDebug)
+   PASS x86_64 23237572 bytes, 8 libraries, signature, identity, ZIP and Xposed (EchoDebug)
+   PASS arm64-v8a 21348276 bytes, 8 libraries, signature, identity, ZIP and Xposed (com.melonhu.echovault)
+   PASS module 21020524 bytes
+   PENDING_DEVICE no device accessed during host checks
+   ```
+
+Next focus — Batch 3: Magisk `/system/priv-app` native library packaging & SQLCipher storage lock/query integrity.
+
+---
+
 ### Batch 1: Security Boundaries, AppLock/Disguise Bypass Prevention, Duress Wipe & Recent Shredder · 2026-12-17
 
 1. **External Jump Suppression & AppLock/Disguise Boundary (`AppLockGate.kt`, `MainActivity.kt`, `AppNavigator.kt`, `SosActivity.kt`, `VaultSettings.kt`, `MemoryScreen.kt`, `DeveloperDiagnosticsSheet.kt`, `Briefing.kt`, `BriefingSync.kt`, `EvidenceActions.kt`, `SceneSettings.kt`)**:

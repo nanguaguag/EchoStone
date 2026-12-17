@@ -17,4 +17,6 @@ interface IAiInference {
     oneway void cancelForeground(long requestId);
     float[] embedManual(in String[] texts, long requestId);
     String generateManual(String prompt, long requestId);
+    float[] embedConfigured(in String[] texts, in Bundle options);
+    String generateConfigured(String prompt, in Bundle options);
 }

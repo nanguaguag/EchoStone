@@ -1,26 +1,41 @@
 package com.melonhu.echovault.core.ai
 
-import android.app.Service
-import android.os.Bundle
-import com.melonhu.echovault.core.sync.ColdRemote
-import com.melonhu.echovault.core.sync.Destination
 import android.app.Application
+import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
-import android.content.IntentFilter
-import android.os.Process
-import androidx.core.content.ContextCompat
-import java.io.EOFException
-import java.util.concurrent.atomic.AtomicBoolean
 import android.content.Intent
+import android.content.IntentFilter
+import android.os.Binder
+import android.os.Bundle
 import android.os.ParcelFileDescriptor
+import android.os.Process
+import android.os.SystemClock
+import androidx.core.content.ContextCompat
 import com.k2fsa.sherpa.onnx.OfflineRecognizer
 import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
 import com.melonhu.echovault.audio.OpusStream
+import com.melonhu.echovault.core.sync.ColdRemote
+import com.melonhu.echovault.core.sync.Destination
 import com.melonhu.echovault.storage.StorageTierManager
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.EOFException
 import java.io.InputStream
+import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+
+internal fun shouldAbortOnPowerBroadcast(
+    action: String?,
+    requiresCharging: Boolean,
+    requiresScreenOff: Boolean
+): Boolean = when (action) {
+    Intent.ACTION_POWER_DISCONNECTED -> requiresCharging
+    Intent.ACTION_SCREEN_ON -> requiresScreenOff
+    else -> false
+}
 
 internal data class ParsedSpeech(val text: String, val language: String, val emotion: String, val event: String)
 
@@ -97,20 +112,50 @@ internal object SpeechChunker {
 
 /** Bound-only service. Remote AIDL calls execute on a Binder worker in :ai. */
 internal class AiInferenceService : Service() {
-    private val foreground = java.util.concurrent.atomic.AtomicLong()
+    private val foreground = AtomicLong()
     private val running = AtomicBoolean()
-    private val batchCancelled = AtomicBoolean()
+    private val cancelGeneration = AtomicLong(0L)
+    private val lastBatchCancelElapsedMs = AtomicLong(0L)
+    private val cancelledIds = Collections.newSetFromMap(ConcurrentHashMap<Long, Boolean>())
+    @Volatile private var activeTaskRequiresCharging = false
+    @Volatile private var activeTaskRequiresScreenOff = false
+
     private val powerChanged = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) = abortInference()
+        override fun onReceive(context: Context, intent: Intent) {
+            if (shouldAbortOnPowerBroadcast(intent.action, activeTaskRequiresCharging, activeTaskRequiresScreenOff)) {
+                abortInference()
+            }
+        }
+    }
+
+    private fun recordCancelledId(id: Long) {
+        if (id == 0L) return
+        if (cancelledIds.size >= 256) cancelledIds.clear()
+        cancelledIds.add(id)
+    }
+
+    private fun isCancelled(reqId: Long, submittedAtMs: Long, startCancelGen: Long): Boolean {
+        if (reqId != 0L && reqId in cancelledIds) return true
+        if (reqId == 0L && submittedAtMs > 0L && submittedAtMs <= lastBatchCancelElapsedMs.get()) return true
+        return cancelGeneration.get() != startCancelGen
     }
 
     // The native decoder cannot interrupt an in-flight ONNX call. Only this dedicated
     // child process may terminate itself. The app retains all pending database rows.
     private fun abortInference() {
-        batchCancelled.set(true)
+        lastBatchCancelElapsedMs.set(SystemClock.elapsedRealtime())
+        cancelGeneration.incrementAndGet()
         if (running.get() && foreground.get() == 0L && Application.getProcessName() == "$packageName:ai") {
             Process.killProcess(Process.myPid())
         }
+    }
+
+    private fun requireSameUid() {
+        check(Binder.getCallingUid() == Process.myUid()) { "Unauthorized IPC caller" }
+    }
+
+    private fun requireAiProcess() {
+        check(Application.getProcessName() == "$packageName:ai") { "Invalid inference process" }
     }
 
     override fun onCreate() {
@@ -136,10 +181,8 @@ internal class AiInferenceService : Service() {
                         if (!running.get() && foreground.get() == 0L) {
                             runCatching { live?.release() }
                             live = null
+                            runCatching { LocalLlmEngine.release() }
                         }
-                    }
-                    if (!running.get() && foreground.get() == 0L) {
-                        runCatching { LocalLlmEngine.release() }
                     }
                 }, "EchoVault-AiTrim").apply { isDaemon = true }.start()
             } else {
@@ -153,19 +196,22 @@ internal class AiInferenceService : Service() {
     private val binder = object : IAiInference.Stub() {
         @Synchronized
         override fun syncCold(sealedFile: ParcelFileDescriptor, options: Bundle): Boolean {
-            batchCancelled.set(false)
+            requireSameUid()
+            val submittedAtMs = options.getLong("submittedAtMs", 0L)
+            val startGen = cancelGeneration.get()
+            activeTaskRequiresCharging = true
+            activeTaskRequiresScreenOff = true
             running.set(true)
             return try {
                 ParcelFileDescriptor.AutoCloseInputStream(sealedFile).use { input ->
-                    check(android.os.Binder.getCallingUid() == Process.myUid())
-                    check(Application.getProcessName() == "$packageName:ai")
-                    check(!batchCancelled.get())
+                    requireAiProcess()
+                    check(!isCancelled(0L, submittedAtMs, startGen))
                     val destination = Destination(
                         options.getString("base")!!, options.getString("user")!!,
                         options.getString("password")!!, options.getString("region")!!
                     )
                     ColdRemote(destination) {
-                        check(!batchCancelled.get() && AiBatchPolicy.eligibleStrict(this@AiInferenceService))
+                        check(!isCancelled(0L, submittedAtMs, startGen) && AiBatchPolicy.eligibleStrict(this@AiInferenceService))
                     }.upload(
                         options.getString("key")!!, options.getLong("size"), options.getByteArray("digest")!!, input
                     )
@@ -175,23 +221,42 @@ internal class AiInferenceService : Service() {
                 false
             } finally {
                 running.set(false)
+                activeTaskRequiresCharging = false
+                activeTaskRequiresScreenOff = false
             }
         }
 
         @Synchronized
-        override fun embed(texts: Array<String>): FloatArray {
-            batchCancelled.set(false)
+        override fun embed(texts: Array<String>): FloatArray = embedConfigured(texts, Bundle())
+
+        @Synchronized
+        override fun embedConfigured(texts: Array<String>, options: Bundle): FloatArray {
+            requireSameUid()
+            val isForeground = options.getBoolean("foreground", false)
+            val isManual = options.getBoolean("manual", false)
+            val reqId = if (isForeground || isManual) options.getLong("requestId", 0L) else 0L
+            val submittedAtMs = options.getLong("submittedAtMs", 0L)
+            val startGen = cancelGeneration.get()
+            val settings = TranscriptionSettings.fromBundle(options) ?: TranscriptionPrefs.load(this@AiInferenceService)
+            fun allowed(): Boolean = when {
+                isCancelled(reqId, submittedAtMs, startGen) -> false
+                isManual -> AiBatchPolicy.manualBackgroundEligible(this@AiInferenceService)
+                isForeground -> AiBatchPolicy.foregroundAsrEligible(this@AiInferenceService, settings)
+                else -> AiBatchPolicy.eligible(this@AiInferenceService, settings)
+            }
+            if (reqId != 0L) foreground.set(reqId)
+            activeTaskRequiresCharging = !isManual && !isForeground
+            activeTaskRequiresScreenOff = !isManual && !isForeground && settings.requireScreenOffWhenCharging
             running.set(true)
             return try {
-                check(android.os.Binder.getCallingUid() == Process.myUid())
-                check(Application.getProcessName() == "$packageName:ai")
+                requireAiProcess()
                 require(texts.size in 1..32 && texts.all { it.length <= 2048 })
-                check(!batchCancelled.get() && AiBatchPolicy.eligible(this@AiInferenceService))
+                check(allowed())
                 val manager = ModelManager(StorageTierManager.create(this@AiInferenceService))
                 TextEmbeddingEngine(manager).use { engine ->
                     val result = FloatArray(texts.size * 512)
                     for ((i, text) in texts.withIndex()) {
-                        check(!batchCancelled.get() && AiBatchPolicy.eligible(this@AiInferenceService))
+                        check(allowed())
                         engine.encode(text).copyInto(result, i * 512)
                     }
                     result
@@ -201,23 +266,21 @@ internal class AiInferenceService : Service() {
             } catch (_: LinkageError) {
                 FloatArray(0)
             } finally {
+                if (reqId != 0L) foreground.compareAndSet(reqId, 0L)
                 running.set(false)
+                activeTaskRequiresCharging = false
+                activeTaskRequiresScreenOff = false
             }
         }
 
         @Synchronized
         override fun embedQuery(text: String): FloatArray {
+            requireSameUid()
             return try {
-                check(android.os.Binder.getCallingUid() == Process.myUid())
-                check(Application.getProcessName() == "$packageName:ai")
+                requireAiProcess()
                 val trimmed = text.trim()
                 require(trimmed.length in 1..256)
-                val power = getSystemService(android.os.PowerManager::class.java)
-                val memory = android.app.ActivityManager.MemoryInfo()
-                getSystemService(android.app.ActivityManager::class.java)?.getMemoryInfo(memory)
-                check(power != null && power.isInteractive &&
-                    power.currentThermalStatus < android.os.PowerManager.THERMAL_STATUS_SEVERE &&
-                    !memory.lowMemory)
+                check(AiBatchPolicy.interactiveForegroundEligible(this@AiInferenceService))
                 val manager = ModelManager(StorageTierManager.create(this@AiInferenceService))
                 TextEmbeddingEngine(manager).use { engine -> engine.encode(trimmed) }
             } catch (_: Exception) {
@@ -228,32 +291,54 @@ internal class AiInferenceService : Service() {
         }
 
         @Synchronized
-        override fun generate(prompt: String): String {
-            batchCancelled.set(false)
+        override fun generate(prompt: String): String = generateConfigured(prompt, Bundle())
+
+        @Synchronized
+        override fun generateConfigured(prompt: String, options: Bundle): String {
+            requireSameUid()
+            val isForeground = options.getBoolean("foreground", false)
+            val isManual = options.getBoolean("manual", false)
+            val reqId = if (isForeground || isManual) options.getLong("requestId", 0L) else 0L
+            val submittedAtMs = options.getLong("submittedAtMs", 0L)
+            val startGen = cancelGeneration.get()
+            val settings = TranscriptionSettings.fromBundle(options) ?: TranscriptionPrefs.load(this@AiInferenceService)
+            if (reqId != 0L) foreground.set(reqId)
+            activeTaskRequiresCharging = !isManual && !isForeground
+            activeTaskRequiresScreenOff = !isManual && !isForeground
             running.set(true)
             return try {
-                check(android.os.Binder.getCallingUid() == Process.myUid())
-                check(Application.getProcessName() == "$packageName:ai")
-                check(!batchCancelled.get() && LlmPolicy.eligible(this@AiInferenceService))
+                requireAiProcess()
+                check(!isCancelled(reqId, submittedAtMs, startGen))
                 val manager = ModelManager(StorageTierManager.create(this@AiInferenceService))
-                LocalLlmEngine.run(this@AiInferenceService, manager, prompt)
-            } catch (_: Exception) {
+                when {
+                    isManual -> LocalLlmEngine.runManual(this@AiInferenceService, manager, prompt)
+                    isForeground -> LocalLlmEngine.runForegroundAuto(this@AiInferenceService, manager, prompt, settings)
+                    else -> LocalLlmEngine.run(this@AiInferenceService, manager, prompt)
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("EchoVaultAi", "generateConfigured failed: ${e.javaClass.simpleName}")
                 ""
-            } catch (_: LinkageError) {
+            } catch (e: LinkageError) {
+                android.util.Log.w("EchoVaultAi", "generateConfigured linkage failed: ${e.javaClass.simpleName}")
                 ""
             } finally {
+                if (reqId != 0L) foreground.compareAndSet(reqId, 0L)
                 running.set(false)
+                activeTaskRequiresCharging = false
+                activeTaskRequiresScreenOff = false
             }
         }
 
         @Synchronized
         override fun generateForeground(prompt: String, requestId: Long): String {
-            check(android.os.Binder.getCallingUid() == Process.myUid())
+            requireSameUid()
+            if (requestId in cancelledIds) return ""
             foreground.set(requestId)
+            activeTaskRequiresCharging = false
+            activeTaskRequiresScreenOff = false
             return try {
-                check(android.os.Binder.getCallingUid() == Process.myUid())
-                check(Application.getProcessName() == "$packageName:ai")
-                check(LlmPolicy.foregroundEligible(this@AiInferenceService))
+                requireAiProcess()
+                check(requestId !in cancelledIds && LlmPolicy.foregroundEligible(this@AiInferenceService))
                 val manager = ModelManager(StorageTierManager.create(this@AiInferenceService))
                 LocalLlmEngine.runForeground(this@AiInferenceService, manager, prompt)
             } catch (_: Exception) {
@@ -261,130 +346,121 @@ internal class AiInferenceService : Service() {
             } catch (_: LinkageError) {
                 ""
             } finally {
-                foreground.set(0)
+                foreground.compareAndSet(requestId, 0L)
             }
         }
 
         override fun cancelForeground(requestId: Long) {
-            if (android.os.Binder.getCallingUid() == Process.myUid() && requestId != 0L &&
-                Application.getProcessName() == "$packageName:ai" && foreground.compareAndSet(requestId, 0)
-            ) Process.killProcess(Process.myPid())
-        }
-
-        @Synchronized
-        override fun embedManual(texts: Array<String>, requestId: Long): FloatArray {
-            check(android.os.Binder.getCallingUid() == Process.myUid())
-            if (requestId != 0L) foreground.set(requestId)
-            running.set(true)
-            return try {
-                check(Application.getProcessName() == "$packageName:ai")
-                require(texts.size in 1..32 && texts.all { it.length <= 2048 })
-                check(AiBatchPolicy.manualBackgroundEligible(this@AiInferenceService))
-                val manager = ModelManager(StorageTierManager.create(this@AiInferenceService))
-                TextEmbeddingEngine(manager).use { engine ->
-                    val result = FloatArray(texts.size * 512)
-                    for ((i, text) in texts.withIndex()) {
-                        check(AiBatchPolicy.manualBackgroundEligible(this@AiInferenceService))
-                        engine.encode(text).copyInto(result, i * 512)
-                    }
-                    result
+            if (Binder.getCallingUid() == Process.myUid() && requestId != 0L) {
+                recordCancelledId(requestId)
+                if (Application.getProcessName() == "$packageName:ai" && foreground.compareAndSet(requestId, 0)) {
+                    Process.killProcess(Process.myPid())
                 }
-            } catch (_: Exception) {
-                FloatArray(0)
-            } catch (_: LinkageError) {
-                FloatArray(0)
-            } finally {
-                if (requestId != 0L) foreground.compareAndSet(requestId, 0L)
-                running.set(false)
             }
         }
 
         @Synchronized
-        override fun generateManual(prompt: String, requestId: Long): String {
-            check(android.os.Binder.getCallingUid() == Process.myUid())
-            if (requestId != 0L) foreground.set(requestId)
-            running.set(true)
-            return try {
-                check(Application.getProcessName() == "$packageName:ai")
-                check(LlmPolicy.manualEligible(this@AiInferenceService))
-                val manager = ModelManager(StorageTierManager.create(this@AiInferenceService))
-                LocalLlmEngine.runManual(this@AiInferenceService, manager, prompt)
-            } catch (e: Exception) {
-                android.util.Log.w("EchoVaultAi", "generateManual failed: ${e.javaClass.simpleName}")
-                ""
-            } catch (e: LinkageError) {
-                android.util.Log.w("EchoVaultAi", "generateManual linkage failed: ${e.javaClass.simpleName}")
-                ""
-            } finally {
-                if (requestId != 0L) foreground.compareAndSet(requestId, 0L)
-                running.set(false)
-            }
-        }
+        override fun embedManual(texts: Array<String>, requestId: Long): FloatArray =
+            embedConfigured(
+                texts,
+                Bundle().apply {
+                    putBoolean("manual", true)
+                    putLong("requestId", requestId)
+                }
+            )
+
+        @Synchronized
+        override fun generateManual(prompt: String, requestId: Long): String =
+            generateConfigured(
+                prompt,
+                Bundle().apply {
+                    putBoolean("manual", true)
+                    putLong("requestId", requestId)
+                }
+            )
 
         @Synchronized
         override fun finishGenerate() {
-            check(android.os.Binder.getCallingUid() == Process.myUid())
+            requireSameUid()
             LocalLlmEngine.release()
         }
 
         @Synchronized
         override fun finishCaptions() {
-            check(android.os.Binder.getCallingUid() == Process.myUid())
+            requireSameUid()
             live?.release()
             live = null
         }
 
         @Synchronized
         override fun caption(samples: FloatArray): String {
-            check(android.os.Binder.getCallingUid() == Process.myUid())
-            require(samples.size == 48000)
-            val context = this@AiInferenceService
-            check(context.getSystemService(android.os.PowerManager::class.java)?.isInteractive == true)
-            val recognizer = live ?: run {
-                val manager = ModelManager(StorageTierManager.create(context))
-                val config = OfflineRecognizerConfig().apply {
-                    modelConfig.senseVoice.model = manager.verified(ModelManager.sense).path
-                    modelConfig.tokens = manager.verified(ModelManager.tokens).path
-                    modelConfig.numThreads = 2
-                    modelConfig.modelType = "sense_voice"
-                    modelConfig.debug = false
-                }
-                OfflineRecognizer(null, config).also { live = it }
-            }
-            val stream = recognizer.createStream()
+            requireSameUid()
             return try {
-                stream.acceptWaveform(samples, 16000)
-                recognizer.decode(stream)
-                SenseVoiceParser.parse(recognizer.getResult(stream).text).text.take(1024)
+                requireAiProcess()
+                require(samples.size == 48000)
+                val context = this@AiInferenceService
+                check(AiBatchPolicy.interactiveForegroundEligible(context))
+                val recognizer = live ?: run {
+                    val manager = ModelManager(StorageTierManager.create(context))
+                    val config = OfflineRecognizerConfig().apply {
+                        modelConfig.senseVoice.model = manager.verified(ModelManager.sense).path
+                        modelConfig.tokens = manager.verified(ModelManager.tokens).path
+                        modelConfig.numThreads = 2
+                        modelConfig.modelType = "sense_voice"
+                        modelConfig.debug = false
+                    }
+                    OfflineRecognizer(null, config).also { live = it }
+                }
+                val stream = recognizer.createStream()
+                try {
+                    stream.acceptWaveform(samples, 16000)
+                    recognizer.decode(stream)
+                    SenseVoiceParser.parse(recognizer.getResult(stream).text).text.take(1024)
+                } finally {
+                    stream.release()
+                }
+            } catch (_: Exception) {
+                ""
+            } catch (_: LinkageError) {
+                ""
             } finally {
-                stream.release()
                 samples.fill(0f)
             }
         }
 
         override fun cancelBatch() {
-            if (android.os.Binder.getCallingUid() == Process.myUid()) abortInference()
+            if (Binder.getCallingUid() == Process.myUid()) abortInference()
         }
 
         @Synchronized
         override fun transcribe(audio: ParcelFileDescriptor, options: Bundle): String {
+            try {
+                requireSameUid()
+            } catch (e: Throwable) {
+                runCatching { audio.close() }
+                throw e
+            }
             val isForeground = options.getBoolean("foreground", false)
             val isManual = options.getBoolean("manual", false)
             val reqId = if (isForeground || isManual) options.getLong("requestId", 0L) else 0L
-            if (!isForeground && !isManual) batchCancelled.set(false)
+            val submittedAtMs = options.getLong("submittedAtMs", 0L)
+            val startGen = cancelGeneration.get()
+            val settings = TranscriptionSettings.fromBundle(options) ?: TranscriptionPrefs.load(this@AiInferenceService)
             if (reqId != 0L) foreground.set(reqId)
+            activeTaskRequiresCharging = !isManual && !isForeground
+            activeTaskRequiresScreenOff = !isManual && !isForeground && settings.requireScreenOffWhenCharging
             running.set(true)
             fun checkAllowed() {
+                check(!isCancelled(reqId, submittedAtMs, startGen))
                 when {
                     isManual -> check(AiBatchPolicy.manualBackgroundEligible(this@AiInferenceService))
-                    isForeground -> check(AiBatchPolicy.foregroundAsrEligible(this@AiInferenceService))
-                    else -> check(!batchCancelled.get() && AiBatchPolicy.eligible(this@AiInferenceService))
+                    isForeground -> check(AiBatchPolicy.foregroundAsrEligible(this@AiInferenceService, settings))
+                    else -> check(AiBatchPolicy.eligible(this@AiInferenceService, settings))
                 }
             }
             return try {
                 ParcelFileDescriptor.AutoCloseInputStream(audio).use { input ->
-                    check(android.os.Binder.getCallingUid() == Process.myUid())
-                    check(Application.getProcessName() == "$packageName:ai")
+                    requireAiProcess()
                     checkAllowed()
                     val manager = ModelManager(StorageTierManager.create(this@AiInferenceService))
                     if (options.getBoolean("audioPrivacy")) {
@@ -467,6 +543,8 @@ internal class AiInferenceService : Service() {
             } finally {
                 if (reqId != 0L) foreground.compareAndSet(reqId, 0L)
                 running.set(false)
+                activeTaskRequiresCharging = false
+                activeTaskRequiresScreenOff = false
                 stopSelf()
             }
         }
@@ -478,7 +556,7 @@ internal class AiInferenceService : Service() {
         input: InputStream,
         recognizer: OfflineRecognizer,
         speakers: SpeakerDiarization,
-        checkAllowed: () -> Unit = { check(!batchCancelled.get() && AiBatchPolicy.eligible(this)) }
+        checkAllowed: () -> Unit
     ): String {
         val result = JSONArray()
         val hasDiarization = speakers.windowSeconds < 10

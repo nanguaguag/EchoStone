@@ -20,10 +20,13 @@ import com.melonhu.echovault.storage.StorageTierManager
 import com.melonhu.echovault.ui.MainActivity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -31,6 +34,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.time.Instant
@@ -93,8 +97,11 @@ internal object ManualAiCoordinator {
     val state: StateFlow<AiPipelineState> = mutable.asStateFlow()
 
     private val stageNoteOverrides = ConcurrentHashMap<AiTaskStage, String>()
+    private val blockedAutoStagesUntilMs = ConcurrentHashMap<AiTaskStage, Long>()
     private val reqSeq = AtomicLong(4_000_000L)
+    private val autoSeq = AtomicLong(0L)
     private val autoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val autoJobLock = Any()
 
     @Volatile private var autoJob: Job? = null
     @Volatile private var userPausedAutoSession: Boolean = false
@@ -107,16 +114,47 @@ internal object ManualAiCoordinator {
 
     fun clearStageNotes() = stageNoteOverrides.clear()
 
+    fun markAutoStageBlocked(stage: AiTaskStage, cooldownMs: Long) {
+        val until = if (cooldownMs == Long.MAX_VALUE) {
+            Long.MAX_VALUE
+        } else {
+            System.currentTimeMillis() + cooldownMs.coerceAtLeast(0L)
+        }
+        blockedAutoStagesUntilMs[stage] = until
+    }
+
+    fun clearBlockedAutoStages(stage: AiTaskStage? = null) {
+        if (stage == null) {
+            blockedAutoStagesUntilMs.clear()
+        } else {
+            blockedAutoStagesUntilMs.remove(stage)
+        }
+    }
+
+    fun isAutoStageBlocked(stage: AiTaskStage, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val until = blockedAutoStagesUntilMs[stage] ?: return false
+        if (until == Long.MAX_VALUE || nowMs < until) return true
+        blockedAutoStagesUntilMs.remove(stage, until)
+        return false
+    }
+
+    fun hasUnblockedAutoWork(nowMs: Long = System.currentTimeMillis()): Boolean =
+        mutable.value.stages.any { it.installed && it.total > it.done && !isAutoStageBlocked(it.stage, nowMs) }
+
     fun resetAutoSessionPause() {
         userPausedAutoSession = false
+        clearBlockedAutoStages()
     }
 
     fun isUserPausedThisSession(): Boolean = userPausedAutoSession
 
     suspend fun stopForDuress(timeoutMs: Long = 3_000L): Boolean {
-        val active = autoJob
-        autoJob = null
+        autoSeq.incrementAndGet()
+        val active = synchronized(autoJobLock) {
+            autoJob.also { autoJob = null }
+        }
         active?.cancel()
+        clearBlockedAutoStages()
         updateRunning(
             running = false,
             runMode = AiPipelineRunMode.IDLE,
@@ -130,8 +168,10 @@ internal object ManualAiCoordinator {
 
     fun pauseAutoForeground(userInitiated: Boolean) {
         if (userInitiated) userPausedAutoSession = true
-        val active = autoJob
-        autoJob = null
+        autoSeq.incrementAndGet()
+        val active = synchronized(autoJobLock) {
+            autoJob.also { autoJob = null }
+        }
         active?.cancel()
         if (mutable.value.runMode == AiPipelineRunMode.AUTO_FOREGROUND) {
             updateRunning(
@@ -150,60 +190,105 @@ internal object ManualAiCoordinator {
         val current = mutable.value
         if (current.runMode == AiPipelineRunMode.MANUAL_BACKGROUND && current.running) return
         if (!force && userPausedAutoSession) return
-        if (autoJob?.isActive == true) return
-        autoJob = autoScope.launch {
-            try {
-                val storage = StorageTierManager.create(app)
-                if (storage.currentTier() != StorageTier.CE_HOT_VAULT) return@launch
-                refresh(app)
-                val settings = TranscriptionPrefs.load(app)
-                if (!settings.autoTranscribeOnOpen) return@launch
-                if (!AiBatchPolicy.foregroundAsrEligible(app)) return@launch
-                if (mutable.value.totalPendingInstalled <= 0) return@launch
-                clearStageNotes()
-                val outcome = executeOfflinePipeline(
-                    app = app,
-                    stageFilter = null,
-                    manualBackground = false,
-                    shouldContinue = { isActive && mutable.value.runMode != AiPipelineRunMode.MANUAL_BACKGROUND },
-                    onStageUpdate = { stage, message ->
-                        updateRunning(
-                            running = true,
-                            runMode = AiPipelineRunMode.AUTO_FOREGROUND,
-                            paused = false,
-                            activeStage = stage,
-                            statusMessage = message
-                        )
-                        refresh(app, stage)
+        if (force) clearBlockedAutoStages()
+        val launchInfo: Pair<Long, Job>? = synchronized(autoJobLock) {
+            val prev = autoJob
+            if (prev?.isActive == true) {
+                null
+            } else {
+                val mySeq = autoSeq.incrementAndGet()
+                val job = autoScope.launch(start = CoroutineStart.LAZY) {
+                    var thisJob: Job? = null
+                    try {
+                        thisJob = currentCoroutineContext()[Job]
+                        val storage = StorageTierManager.create(app)
+                        if (storage.currentTier() != StorageTier.CE_HOT_VAULT) return@launch
+                        refresh(app)
+                        val settings = TranscriptionPrefs.load(app)
+                        if (!settings.autoTranscribeOnOpen) return@launch
+                        if (!AiBatchPolicy.foregroundAsrEligible(app, settings)) return@launch
+                        if (!hasUnblockedAutoWork()) return@launch
+                        OfflineAiPipelineLock.mutex.withLock {
+                            if (autoSeq.get() != mySeq) return@withLock
+                            val snap = mutable.value
+                            if (snap.runMode == AiPipelineRunMode.MANUAL_BACKGROUND && snap.running) return@withLock
+                            if (!AiBatchPolicy.foregroundAsrEligible(app, TranscriptionPrefs.load(app))) return@withLock
+                            refresh(app)
+                            if (!hasUnblockedAutoWork()) return@withLock
+                            clearStageNotes()
+                            updateRunning(
+                                running = true,
+                                runMode = AiPipelineRunMode.AUTO_FOREGROUND,
+                                paused = false,
+                                activeStage = null,
+                                statusMessage = "正在准备离线处理…"
+                            )
+                            val outcome = executeOfflinePipeline(
+                                app = app,
+                                stageFilter = null,
+                                manualBackground = false,
+                                shouldContinue = {
+                                    isActive &&
+                                        autoSeq.get() == mySeq &&
+                                        mutable.value.runMode != AiPipelineRunMode.MANUAL_BACKGROUND
+                                },
+                                onStageUpdate = { stage, message ->
+                                    if (autoSeq.get() == mySeq &&
+                                        mutable.value.runMode != AiPipelineRunMode.MANUAL_BACKGROUND
+                                    ) {
+                                        updateRunning(
+                                            running = true,
+                                            runMode = AiPipelineRunMode.AUTO_FOREGROUND,
+                                            paused = false,
+                                            activeStage = stage,
+                                            statusMessage = message
+                                        )
+                                        refresh(app, stage)
+                                    }
+                                }
+                            )
+                            if (autoSeq.get() == mySeq && mutable.value.runMode == AiPipelineRunMode.AUTO_FOREGROUND) {
+                                updateRunning(
+                                    running = false,
+                                    runMode = AiPipelineRunMode.IDLE,
+                                    paused = outcome.stoppedByGuard,
+                                    activeStage = null,
+                                    statusMessage = outcome.message
+                                )
+                                refresh(app, null)
+                            }
+                        }
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (_: Exception) {
+                        if (autoSeq.get() == mySeq && mutable.value.runMode == AiPipelineRunMode.AUTO_FOREGROUND) {
+                            updateRunning(
+                                running = false,
+                                runMode = AiPipelineRunMode.IDLE,
+                                paused = false,
+                                activeStage = null,
+                                statusMessage = ""
+                            )
+                            try {
+                                refresh(app, null)
+                            } catch (cancel: CancellationException) {
+                                throw cancel
+                            } catch (_: Exception) {
+                            }
+                        }
+                    } finally {
+                        synchronized(autoJobLock) {
+                            if (thisJob != null && autoJob === thisJob) {
+                                autoJob = null
+                            }
+                        }
                     }
-                )
-                if (mutable.value.runMode == AiPipelineRunMode.AUTO_FOREGROUND) {
-                    updateRunning(
-                        running = false,
-                        runMode = AiPipelineRunMode.IDLE,
-                        paused = outcome.stoppedByGuard,
-                        activeStage = null,
-                        statusMessage = outcome.message
-                    )
-                    refresh(app, null)
                 }
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (_: Exception) {
-                if (mutable.value.runMode == AiPipelineRunMode.AUTO_FOREGROUND) {
-                    updateRunning(
-                        running = false,
-                        runMode = AiPipelineRunMode.IDLE,
-                        paused = false,
-                        activeStage = null,
-                        statusMessage = ""
-                    )
-                    runCatching { refresh(app, null) }
-                }
-            } finally {
-                autoJob = null
+                autoJob = job
+                mySeq to job
             }
         }
+        launchInfo?.second?.start()
     }
 
     suspend fun refresh(context: Context, activeStage: AiTaskStage? = null): SqlcipherSegmentStore.AiPipelineCounts? =
@@ -218,9 +303,13 @@ internal object ManualAiCoordinator {
             val bgeInstalled = models.installed(ModelManager.bge) && models.installed(ModelManager.vocab)
             val qwenInstalled = models.installed(ModelManager.qwen)
 
-            val counts = runCatching {
+            val counts = try {
                 SqlcipherSegmentStore(app, storage).use { it.aiPipelineCounts() }
-            }.getOrNull() ?: return@withContext null
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                return@withContext null
+            }
 
             mutable.update { current ->
                 val runningStage = activeStage ?: if (current.running) current.activeStage else null
@@ -358,13 +447,17 @@ internal suspend fun executeOfflinePipeline(
     }
     val models = ModelManager(storage)
     val engine = SenseVoiceAsrEngine(app, storage)
-    val targets = if (stageFilter != null) listOf(stageFilter) else listOf(
-        AiTaskStage.SPEAKER,
-        AiTaskStage.ASR,
-        AiTaskStage.HEALTH,
-        AiTaskStage.VECTOR,
-        AiTaskStage.DIGEST
-    )
+    val targets = if (stageFilter != null) {
+        listOf(stageFilter)
+    } else {
+        listOf(
+            AiTaskStage.SPEAKER,
+            AiTaskStage.ASR,
+            AiTaskStage.HEALTH,
+            AiTaskStage.VECTOR,
+            AiTaskStage.DIGEST
+        )
+    }
     var stoppedByGuard = false
     var customFailureMessage: String? = null
     val maxPasses = if (stageFilter != null) 1 else 6
@@ -374,6 +467,7 @@ internal suspend fun executeOfflinePipeline(
             var didWorkThisPass = false
             for (stage in targets) {
                 if (!shouldContinue()) break
+                if (stageFilter == null && !manualBackground && ManualAiCoordinator.isAutoStageBlocked(stage)) continue
                 if (!stagePolicyAllowed()) {
                     stoppedByGuard = true
                     break
@@ -385,6 +479,7 @@ internal suspend fun executeOfflinePipeline(
                             didWorkThisPass = true
                             onStageUpdate(AiTaskStage.SPEAKER, "正在登记待处理声纹…")
                             val windowPrefs = app.getSharedPreferences("enroll_windows", 0)
+                            var speakerFailures = 0
                             for ((uuid, relative) in pending) {
                                 if (!shouldContinue()) break
                                 if (!stagePolicyAllowed()) {
@@ -392,7 +487,10 @@ internal suspend fun executeOfflinePipeline(
                                     break
                                 }
                                 val file = File(storage.ceAudioRoot(), relative)
-                                if (!file.isFile) continue
+                                if (!file.isFile) {
+                                    speakerFailures++
+                                    continue
+                                }
                                 val parts = windowPrefs.getString(uuid, null)?.split(':')
                                 val startMs = parts?.getOrNull(0)?.toLongOrNull() ?: 0L
                                 val endMs = parts?.getOrNull(1)?.toLongOrNull() ?: 0L
@@ -406,11 +504,13 @@ internal suspend fun executeOfflinePipeline(
                                 } catch (cancel: CancellationException) {
                                     throw cancel
                                 } catch (_: Exception) {
+                                    speakerFailures++
                                     continue
                                 }
                                 try {
                                     store.speakers.complete(uuid, sample)
                                     windowPrefs.edit().remove(uuid).apply()
+                                    speakerFailures = 0
                                 } catch (_: IllegalArgumentException) {
                                     store.speakers.dropQueued(uuid)
                                     windowPrefs.edit().remove(uuid).apply()
@@ -418,6 +518,9 @@ internal suspend fun executeOfflinePipeline(
                                     sample.fill(0f)
                                 }
                                 ManualAiCoordinator.refresh(app, AiTaskStage.SPEAKER)
+                            }
+                            if (!manualBackground && speakerFailures >= pending.size) {
+                                ManualAiCoordinator.markAutoStageBlocked(AiTaskStage.SPEAKER, 5 * 60_000L)
                             }
                         }
                     }
@@ -466,7 +569,12 @@ internal suspend fun executeOfflinePipeline(
                                 }
                                 ManualAiCoordinator.refresh(app, AiTaskStage.ASR)
                             }
-                            if (stoppedByGuard || consecutiveFailures >= 3) break
+                            if (stoppedByGuard || consecutiveFailures >= 3) {
+                                if (!manualBackground && consecutiveFailures >= 3) {
+                                    ManualAiCoordinator.markAutoStageBlocked(AiTaskStage.ASR, 5 * 60_000L)
+                                }
+                                break
+                            }
                         }
                     }
 
@@ -484,6 +592,7 @@ internal suspend fun executeOfflinePipeline(
                             didWorkThisPass = true
                             passes++
                             onStageUpdate(AiTaskStage.HEALTH, "正在分析声音健康事件…")
+                            var healthSuccesses = 0
                             for (row in batch) {
                                 if (!shouldContinue()) break
                                 if (!stagePolicyAllowed()) {
@@ -501,10 +610,12 @@ internal suspend fun executeOfflinePipeline(
                                     val sleep = (row.flags and SegmentRecord.FLAG_SLEEP != 0) || hour >= 22 || hour < 7
                                     val result = engine.health(
                                         file, sleep, phrase,
-                                        manual = true,
+                                        foreground = !manualBackground,
+                                        manual = manualBackground,
                                         requestId = ManualAiCoordinator.nextRequestId()
                                     )
                                     store.health.commit(row.segmentUuid, result)
+                                    healthSuccesses++
                                 } catch (cancel: CancellationException) {
                                     throw cancel
                                 } catch (_: CorruptAudioException) {
@@ -513,6 +624,9 @@ internal suspend fun executeOfflinePipeline(
                                     blocked.add(row.segmentUuid)
                                 }
                                 ManualAiCoordinator.refresh(app, AiTaskStage.HEALTH)
+                            }
+                            if (!manualBackground && !stoppedByGuard && healthSuccesses == 0 && blocked.size >= batch.size) {
+                                ManualAiCoordinator.markAutoStageBlocked(AiTaskStage.HEALTH, 5 * 60_000L)
                             }
                             if (stoppedByGuard) break
                         }
@@ -531,12 +645,16 @@ internal suspend fun executeOfflinePipeline(
                             val vectors = try {
                                 engine.embed(
                                     pending.map { it.text },
-                                    manual = true,
+                                    foreground = !manualBackground,
+                                    manual = manualBackground,
                                     requestId = ManualAiCoordinator.nextRequestId()
                                 )
                             } catch (cancel: CancellationException) {
                                 throw cancel
                             } catch (_: Exception) {
+                                if (!manualBackground) {
+                                    ManualAiCoordinator.markAutoStageBlocked(AiTaskStage.VECTOR, 5 * 60_000L)
+                                }
                                 break
                             }
                             store.vectors.insert(pending, vectors)
@@ -558,9 +676,22 @@ internal suspend fun executeOfflinePipeline(
                                 customFailureMessage = "近 7 日暂无可汇总的转写文本"
                             }
                         } else {
-                            val denyReason = LlmPolicy.ineligibleReason(app, requireInteractive = !manualBackground)
+                            val fgAuto = !manualBackground
+                            val settings = TranscriptionPrefs.load(app)
+                            val denyReason = LlmPolicy.ineligibleReason(
+                                app,
+                                requireInteractive = fgAuto,
+                                settings = if (fgAuto) settings else null
+                            )
                             if (denyReason != null) {
                                 ManualAiCoordinator.setStageNote(AiTaskStage.DIGEST, denyReason)
+                                if (fgAuto) {
+                                    val permanent = !LlmPolicy.hasSufficientRam(app)
+                                    ManualAiCoordinator.markAutoStageBlocked(
+                                        AiTaskStage.DIGEST,
+                                        if (permanent) Long.MAX_VALUE else 60_000L
+                                    )
+                                }
                                 if (stageFilter == AiTaskStage.DIGEST) {
                                     stoppedByGuard = true
                                     customFailureMessage = denyReason
@@ -570,9 +701,21 @@ internal suspend fun executeOfflinePipeline(
                                 val worker = DailyDigestWorker(app, engine, store.digests)
                                 for (dayIso in targetDays) {
                                     if (!shouldContinue()) break
-                                    val loopDeny = LlmPolicy.ineligibleReason(app, requireInteractive = !manualBackground)
+                                    val loopSettings = TranscriptionPrefs.load(app)
+                                    val loopDeny = LlmPolicy.ineligibleReason(
+                                        app,
+                                        requireInteractive = fgAuto,
+                                        settings = if (fgAuto) loopSettings else null
+                                    )
                                     if (loopDeny != null) {
                                         ManualAiCoordinator.setStageNote(AiTaskStage.DIGEST, loopDeny)
+                                        if (fgAuto) {
+                                            val permanent = !LlmPolicy.hasSufficientRam(app)
+                                            ManualAiCoordinator.markAutoStageBlocked(
+                                                AiTaskStage.DIGEST,
+                                                if (permanent) Long.MAX_VALUE else 60_000L
+                                            )
+                                        }
                                         if (stageFilter == AiTaskStage.DIGEST) {
                                             stoppedByGuard = true
                                             customFailureMessage = loopDeny
@@ -583,7 +726,8 @@ internal suspend fun executeOfflinePipeline(
                                     onStageUpdate(AiTaskStage.DIGEST, "正在使用 Qwen 3B 生成 $dayIso 简报…")
                                     val result = worker.summarizeDay(
                                         dateIso = dayIso,
-                                        manual = true,
+                                        foreground = fgAuto,
+                                        manual = manualBackground,
                                         nextRequestId = ManualAiCoordinator::nextRequestId,
                                         onChunkProgress = { done, total ->
                                             ManualAiCoordinator.setStageNote(
@@ -598,6 +742,9 @@ internal suspend fun executeOfflinePipeline(
                                     } else {
                                         val err = result.exceptionOrNull()?.message ?: "Qwen 3B 简报生成失败"
                                         ManualAiCoordinator.setStageNote(AiTaskStage.DIGEST, err)
+                                        if (fgAuto) {
+                                            ManualAiCoordinator.markAutoStageBlocked(AiTaskStage.DIGEST, 5 * 60_000L)
+                                        }
                                         if (stageFilter == AiTaskStage.DIGEST) {
                                             stoppedByGuard = true
                                             customFailureMessage = err
@@ -616,9 +763,15 @@ internal suspend fun executeOfflinePipeline(
             // Check whether newly recorded segments arrived while processing.
             val counts = ManualAiCoordinator.refresh(app)
             val morePending = counts != null && (
-                (models.installed(ModelManager.sense) && models.installed(ModelManager.tokens) && counts.asrDone < counts.asrTotal) ||
-                    (models.installed(ModelManager.ced) && models.installed(ModelManager.labels) && counts.healthDone < counts.healthTotal) ||
-                    (models.installed(ModelManager.bge) && models.installed(ModelManager.vocab) && counts.vectorDone < counts.vectorTotal)
+                (models.installed(ModelManager.sense) && models.installed(ModelManager.tokens) &&
+                    counts.asrDone < counts.asrTotal &&
+                    (manualBackground || !ManualAiCoordinator.isAutoStageBlocked(AiTaskStage.ASR))) ||
+                    (models.installed(ModelManager.ced) && models.installed(ModelManager.labels) &&
+                        counts.healthDone < counts.healthTotal &&
+                        (manualBackground || !ManualAiCoordinator.isAutoStageBlocked(AiTaskStage.HEALTH))) ||
+                    (models.installed(ModelManager.bge) && models.installed(ModelManager.vocab) &&
+                        counts.vectorDone < counts.vectorTotal &&
+                        (manualBackground || !ManualAiCoordinator.isAutoStageBlocked(AiTaskStage.VECTOR)))
                 )
             if (!morePending) break
         }
@@ -634,6 +787,8 @@ internal suspend fun executeOfflinePipeline(
  */
 internal class ManualAiBatchService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val jobLock = Any()
+    private val startSeq = AtomicLong(0L)
     @Volatile private var activeJob: Job? = null
 
     override fun onCreate() {
@@ -645,16 +800,18 @@ internal class ManualAiBatchService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (com.melonhu.echovault.crypto.DuressWipeManager.isDuressTripped()) {
-            activeJob?.cancel()
-            activeJob = null
+            startSeq.incrementAndGet()
+            val prev = synchronized(jobLock) { activeJob.also { activeJob = null } }
+            prev?.cancel()
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
         }
         when (intent?.action) {
             ACTION_PAUSE -> {
-                activeJob?.cancel()
-                activeJob = null
+                val gen = startSeq.incrementAndGet()
+                val prev = synchronized(jobLock) { activeJob.also { activeJob = null } }
+                prev?.cancel()
                 ManualAiCoordinator.pauseAutoForeground(userInitiated = true)
                 ManualAiCoordinator.updateRunning(
                     running = false,
@@ -663,9 +820,16 @@ internal class ManualAiBatchService : Service() {
                     activeStage = null,
                     statusMessage = "已手动暂停离线处理"
                 )
-                serviceScope.launch { ManualAiCoordinator.refresh(applicationContext) }
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
+                serviceScope.launch {
+                    runCatching { prev?.join() }
+                    if (startSeq.get() == gen) {
+                        runCatching { ManualAiCoordinator.refresh(applicationContext) }
+                        if (startSeq.get() == gen) {
+                            stopForeground(STOP_FOREGROUND_REMOVE)
+                            stopSelf()
+                        }
+                    }
+                }
                 return START_NOT_STICKY
             }
             ACTION_START -> {
@@ -674,13 +838,43 @@ internal class ManualAiBatchService : Service() {
                 ManualAiCoordinator.resetAutoSessionPause()
                 ManualAiCoordinator.pauseAutoForeground(userInitiated = false)
                 ManualAiCoordinator.clearStageNotes()
-                startForegroundWithNotification("正在准备离线处理…")
-                activeJob?.cancel()
-                activeJob = serviceScope.launch { runPipeline(filter) }
+                val startedFg = runCatching { startForegroundWithNotification("正在准备离线处理…") }.isSuccess
+                if (!startedFg) {
+                    ManualAiCoordinator.updateRunning(
+                        running = false,
+                        runMode = AiPipelineRunMode.IDLE,
+                        paused = true,
+                        activeStage = null,
+                        statusMessage = "系统限制后台启动，请保持应用在前台完成处理"
+                    )
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                ManualAiCoordinator.updateRunning(
+                    running = true,
+                    runMode = AiPipelineRunMode.MANUAL_BACKGROUND,
+                    paused = false,
+                    activeStage = filter,
+                    statusMessage = "正在准备离线处理…"
+                )
+                synchronized(jobLock) {
+                    val gen = startSeq.incrementAndGet()
+                    val prev = activeJob
+                    prev?.cancel()
+                    val job = serviceScope.launch(start = CoroutineStart.LAZY) {
+                        val selfJob = currentCoroutineContext()[Job]
+                        prev?.join()
+                        if (startSeq.get() != gen) return@launch
+                        runPipeline(filter, gen, selfJob)
+                    }
+                    activeJob = job
+                    job
+                }.start()
                 return START_NOT_STICKY
             }
             else -> {
-                stopSelf()
+                val idle = synchronized(jobLock) { activeJob?.isActive != true }
+                if (idle) stopSelf()
                 return START_NOT_STICKY
             }
         }
@@ -688,14 +882,15 @@ internal class ManualAiBatchService : Service() {
 
     override fun onDestroy() {
         if (activeInstance === this) activeInstance = null
-        activeJob?.cancel()
+        startSeq.incrementAndGet()
+        synchronized(jobLock) { activeJob.also { activeJob = null } }?.cancel()
         serviceScope.cancel()
         super.onDestroy()
     }
 
     private suspend fun cancelAndAwait(timeoutMs: Long): Boolean {
-        val job = activeJob
-        activeJob = null
+        startSeq.incrementAndGet()
+        val job = synchronized(jobLock) { activeJob.also { activeJob = null } }
         job?.cancel()
         val done = if (job == null) true else kotlinx.coroutines.withTimeoutOrNull(timeoutMs) { job.join(); true } ?: false
         runCatching {
@@ -742,34 +937,45 @@ internal class ManualAiBatchService : Service() {
             .build()
     }
 
-    private suspend fun runPipeline(stageFilter: AiTaskStage?) {
+    private suspend fun runPipeline(stageFilter: AiTaskStage?, gen: Long, selfJob: Job?) {
         try {
-            val outcome = executeOfflinePipeline(
-                app = applicationContext,
-                stageFilter = stageFilter,
-                manualBackground = true,
-                shouldContinue = { serviceScope.isActive && activeJob?.isActive != false },
-                onStageUpdate = { stage, text ->
-                    ManualAiCoordinator.updateRunning(
-                        running = true,
-                        runMode = AiPipelineRunMode.MANUAL_BACKGROUND,
-                        paused = false,
-                        activeStage = stage,
-                        statusMessage = text
-                    )
-                    ManualAiCoordinator.refresh(applicationContext, stage)
-                    updateNotification(text)
-                }
-            )
-            finishRun(paused = outcome.stoppedByGuard, message = outcome.message)
+            val outcome = OfflineAiPipelineLock.mutex.withLock {
+                if (startSeq.get() != gen) return@runPipeline
+                executeOfflinePipeline(
+                    app = applicationContext,
+                    stageFilter = stageFilter,
+                    manualBackground = true,
+                    shouldContinue = { serviceScope.isActive && startSeq.get() == gen && selfJob?.isActive != false },
+                    onStageUpdate = { stage, text ->
+                        if (startSeq.get() == gen) {
+                            ManualAiCoordinator.updateRunning(
+                                running = true,
+                                runMode = AiPipelineRunMode.MANUAL_BACKGROUND,
+                                paused = false,
+                                activeStage = stage,
+                                statusMessage = text
+                            )
+                            ManualAiCoordinator.refresh(applicationContext, stage)
+                            updateNotification(text)
+                        }
+                    }
+                )
+            }
+            finishRun(gen = gen, selfJob = selfJob, paused = outcome.stoppedByGuard, message = outcome.message)
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
-            finishRun(paused = true, message = "离线处理遇到异常，可稍后继续")
+            finishRun(gen = gen, selfJob = selfJob, paused = true, message = "离线处理遇到异常，可稍后继续")
         }
     }
 
-    private suspend fun finishRun(paused: Boolean, message: String) {
+    private suspend fun finishRun(gen: Long, selfJob: Job?, paused: Boolean, message: String) {
+        val isCurrent = synchronized(jobLock) {
+            val cur = startSeq.get() == gen && (selfJob == null || activeJob === selfJob)
+            if (cur) activeJob = null
+            cur
+        }
+        if (!isCurrent) return
         ManualAiCoordinator.updateRunning(
             running = false,
             runMode = AiPipelineRunMode.IDLE,
@@ -794,7 +1000,25 @@ internal class ManualAiBatchService : Service() {
             val intent = Intent(context, ManualAiBatchService::class.java)
                 .setAction(ACTION_START)
                 .apply { if (stage != null) putExtra(EXTRA_STAGE, stage.name) }
-            ContextCompat.startForegroundService(context, intent)
+            try {
+                ContextCompat.startForegroundService(context, intent)
+            } catch (_: IllegalStateException) {
+                ManualAiCoordinator.updateRunning(
+                    running = false,
+                    runMode = AiPipelineRunMode.IDLE,
+                    paused = true,
+                    activeStage = null,
+                    statusMessage = "系统限制后台启动，请保持应用在前台完成处理"
+                )
+            } catch (_: SecurityException) {
+                ManualAiCoordinator.updateRunning(
+                    running = false,
+                    runMode = AiPipelineRunMode.IDLE,
+                    paused = true,
+                    activeStage = null,
+                    statusMessage = "缺少后台服务权限，无法启动后台批处理"
+                )
+            }
         }
 
         fun pause(context: Context) {

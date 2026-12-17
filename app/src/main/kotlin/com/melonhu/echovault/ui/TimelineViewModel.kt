@@ -183,7 +183,12 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
                 } else it
             }
             if (ManualAiCoordinator.state.value.stages.isEmpty()) {
-                runCatching { ManualAiCoordinator.refresh(app) }
+                try {
+                    ManualAiCoordinator.refresh(app)
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (_: Exception) {
+                }
             }
         } catch (cancel: CancellationException) {
             throw cancel
@@ -276,6 +281,7 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
     fun updateTranscriptionSettings(updated: TranscriptionSettings) {
         viewModelScope.launch(Dispatchers.IO) {
             TranscriptionPrefs.save(app, updated)
+            ManualAiCoordinator.clearBlockedAutoStages()
             mutable.update { it.copy(transcriptionSettings = updated) }
             runCatching { NightlyAiBatchWorker.schedule(app, storage, forceUpdate = true) }
             if (!updated.autoTranscribeOnOpen) {
@@ -304,7 +310,13 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
                     .firstOrNull { it.stage == AiTaskStage.ASR }?.total ?: 0
                 while (isActive) {
                     delay(5000)
-                    val counts = runCatching { ManualAiCoordinator.refresh(app) }.getOrNull() ?: continue
+                    val counts = try {
+                        ManualAiCoordinator.refresh(app)
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (_: Exception) {
+                        null
+                    } ?: continue
                     val grew = counts.latestSegmentId > lastSegmentId || counts.asrTotal > lastAsrTotal
                     if (grew) {
                         lastSegmentId = counts.latestSegmentId
@@ -312,7 +324,13 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
                         load(state.value.filters)
                     }
                     val snap = ManualAiCoordinator.state.value
-                    if (!snap.running && snap.totalPendingInstalled > 0 && !ManualAiCoordinator.isUserPausedThisSession()) {
+                    val liveSettings = TranscriptionPrefs.load(app)
+                    if (!snap.running &&
+                        liveSettings.autoTranscribeOnOpen &&
+                        !ManualAiCoordinator.isUserPausedThisSession() &&
+                        ManualAiCoordinator.hasUnblockedAutoWork() &&
+                        AiBatchPolicy.foregroundAsrEligible(app, liveSettings)
+                    ) {
                         ManualAiCoordinator.startAutoForeground(app)
                     }
                 }
@@ -661,11 +679,19 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
                 val manager = ModelManager(storage)
                 if (asset != null && uri != null) {
                     manager.install(asset) { requireNotNull(app.contentResolver.openInputStream(uri)) }
+                    if (asset == ModelManager.qwen) {
+                        com.melonhu.echovault.core.ai.LocalLlmEngine.invalidateVerifyCache(app)
+                    }
+                    ManualAiCoordinator.clearBlockedAutoStages()
                 } else if (asset != null && delete) {
                     java.nio.file.Files.deleteIfExists(File(storage.ceModelsDir(), asset.name).toPath())
                     java.nio.file.Files.deleteIfExists(
                         File(storage.ceModelsDir(), Downloads.payload(asset).name + ".part").toPath()
                     )
+                    if (asset == ModelManager.qwen) {
+                        com.melonhu.echovault.core.ai.LocalLlmEngine.invalidateVerifyCache(app)
+                    }
+                    ManualAiCoordinator.clearBlockedAutoStages()
                 }
                 val models = ModelManager.assets.associate { it.name to runCatching { manager.verified(it) }.isSuccess }
                 val savedKws = runCatching {

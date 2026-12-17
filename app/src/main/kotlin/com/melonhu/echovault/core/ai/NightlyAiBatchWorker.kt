@@ -1,6 +1,7 @@
 package com.melonhu.echovault.core.ai
 
 import com.melonhu.echovault.core.VerificationMetrics
+import com.melonhu.echovault.crypto.DuressWipeManager
 import android.content.Context
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -14,6 +15,7 @@ import com.melonhu.echovault.storage.StorageTier
 import com.melonhu.echovault.storage.StorageTierManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.time.ZonedDateTime
@@ -23,10 +25,13 @@ import java.util.concurrent.TimeUnit
 internal class NightlyAiBatchWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val context = applicationContext
+        if (DuressWipeManager.isDuressTripped()) return@withContext Result.failure()
         val storage = StorageTierManager.create(context)
-        fun allowed() = !isStopped && AiBatchPolicy.eligible(context)
+        fun allowed() = !isStopped && !DuressWipeManager.isDuressTripped() && AiBatchPolicy.eligible(context)
         if (!allowed()) return@withContext Result.retry()
-        try {
+        OfflineAiPipelineLock.mutex.withLock {
+            if (!allowed()) return@withLock Result.retry()
+            try {
             val start = VerificationMetrics.now()
             var processedMs = 0L
             val models = ModelManager(storage)
@@ -154,19 +159,21 @@ internal class NightlyAiBatchWorker(context: Context, params: WorkerParameters) 
                         // Keep vector indexing isolated so digest and metrics still run.
                     }
                 }
-                val yesterday = java.time.LocalDate.now().minusDays(1).toString()
-                if (allowed()) {
-                    runCatching { DailyDigestWorker.analyzeCoaching(store.digests, yesterday) }
+                val statusDays = store.digests.recentDigestStatus(lookbackDays = 7)
+                for ((dayIso, _) in statusDays) {
+                    if (!allowed()) break
+                    runCatching { DailyDigestWorker.analyzeCoaching(store.digests, dayIso) }
                 }
-                if (allowed() && LlmPolicy.eligible(context) && models.installed(ModelManager.qwen) &&
-                    !store.digests.hasDigest(yesterday)
-                ) {
-                    try {
-                        DailyDigestWorker(context, engine, store.digests).summarizeDay(yesterday)
-                    } catch (cancel: CancellationException) {
-                        throw cancel
-                    } catch (_: Exception) {
-                        // Digest remains retryable on next nightly window.
+                if (allowed() && LlmPolicy.eligible(context) && models.installed(ModelManager.qwen)) {
+                    for (dayIso in store.digests.pendingDigestDays(lookbackDays = 7)) {
+                        if (!allowed()) break
+                        try {
+                            DailyDigestWorker(context, engine, store.digests).summarizeDay(dayIso)
+                        } catch (cancel: CancellationException) {
+                            throw cancel
+                        } catch (_: Exception) {
+                            // Digest remains retryable on next constrained batch.
+                        }
                     }
                 }
                 if (allowed()) {
@@ -189,6 +196,7 @@ internal class NightlyAiBatchWorker(context: Context, params: WorkerParameters) 
         } catch (_: Exception) {
             Result.retry()
         }
+        }
     }
 
     companion object {
@@ -198,10 +206,10 @@ internal class NightlyAiBatchWorker(context: Context, params: WorkerParameters) 
         fun schedule(context: Context, storage: StorageTierManager, forceUpdate: Boolean = false) {
             if (storage.currentTier() != StorageTier.CE_HOT_VAULT) return
             val manager = WorkManager.getInstance(context)
+            manager.cancelUniqueWork(CHARGING_NOW_NAME)
             val settings = TranscriptionPrefs.load(context)
             if (!settings.transcribeOnCharging) {
                 manager.cancelUniqueWork(PERIODIC_NAME)
-                manager.cancelUniqueWork(CHARGING_NOW_NAME)
                 return
             }
             val constraints = Constraints.Builder()
@@ -212,19 +220,11 @@ internal class NightlyAiBatchWorker(context: Context, params: WorkerParameters) 
                 .setConstraints(constraints)
                 .build()
             val policy = if (forceUpdate) {
-                androidx.work.ExistingPeriodicWorkPolicy.UPDATE
+                ExistingPeriodicWorkPolicy.UPDATE
             } else {
                 ExistingPeriodicWorkPolicy.KEEP
             }
             manager.enqueueUniquePeriodicWork(PERIODIC_NAME, policy, periodic)
-            val oneShot = androidx.work.OneTimeWorkRequestBuilder<NightlyAiBatchWorker>()
-                .setConstraints(constraints)
-                .build()
-            manager.enqueueUniqueWork(
-                CHARGING_NOW_NAME,
-                if (forceUpdate) androidx.work.ExistingWorkPolicy.REPLACE else androidx.work.ExistingWorkPolicy.KEEP,
-                oneShot
-            )
         }
     }
 }

@@ -39,9 +39,13 @@ internal class DigestStore(private val connection: () -> SQLiteDatabase) {
         "SELECT 1 FROM daily_digest WHERE day=? LIMIT 1", arrayOf(day)
     ).use { it.moveToFirst() }
 
+    fun digestUpdatedAt(day: String): Long? = connection().rawQuery(
+        "SELECT updated_epoch_ms FROM daily_digest WHERE day=? LIMIT 1", arrayOf(day)
+    ).use { if (it.moveToFirst()) it.getLong(0) else null }
+
     /**
      * Returns recent dates (within [lookbackDays], including today and yesterday) that have at least one
-     * non-empty transcript segment, paired with whether a digest already exists for that date.
+     * non-empty transcript segment, paired with whether an up-to-date digest exists for that date.
      */
     fun recentDigestStatus(lookbackDays: Int = 7): List<Pair<String, Boolean>> {
         val today = LocalDate.now()
@@ -51,15 +55,18 @@ internal class DigestStore(private val connection: () -> SQLiteDatabase) {
             val day = today.minusDays(offset.toLong())
             val startMs = day.atStartOfDay(zone).toInstant().toEpochMilli().toString()
             val endMs = day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli().toString()
-            val hasTranscript = connection().rawQuery(
-                "SELECT 1 FROM transcript_segments t JOIN audio_segments a USING(segment_uuid) " +
+            val latestTranscriptMs = connection().rawQuery(
+                "SELECT max(a.start_epoch_ms + t.start_offset_ms) FROM transcript_segments t " +
+                    "JOIN audio_segments a USING(segment_uuid) " +
                     "WHERE (a.flags & 4)=0 AND a.start_epoch_ms + t.start_offset_ms >= ? " +
-                    "AND a.start_epoch_ms + t.start_offset_ms < ? AND length(trim(t.text)) > 0 LIMIT 1",
+                    "AND a.start_epoch_ms + t.start_offset_ms < ? AND length(trim(t.text)) > 0",
                 arrayOf(startMs, endMs)
-            ).use { it.moveToFirst() }
-            if (hasTranscript) {
+            ).use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null }
+            if (latestTranscriptMs != null) {
                 val iso = day.toString()
-                result.add(iso to hasDigest(iso))
+                val updatedAt = digestUpdatedAt(iso)
+                val current = updatedAt != null && updatedAt >= latestTranscriptMs
+                result.add(iso to current)
             }
         }
         return result
@@ -86,7 +93,8 @@ internal class DigestStore(private val connection: () -> SQLiteDatabase) {
         fun millis(date: LocalDate) = date.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli().toString()
         return connection().rawQuery(
             "SELECT t.id,t.segment_uuid,start_offset_ms,text FROM transcript_segments t " +
-                "JOIN audio_segments a USING(segment_uuid) WHERE a.start_epoch_ms + start_offset_ms >= ? " +
+                "JOIN audio_segments a USING(segment_uuid) WHERE (a.flags & 4)=0 " +
+                "AND a.start_epoch_ms + start_offset_ms >= ? " +
                 "AND a.start_epoch_ms + start_offset_ms < ? AND length(text)>0 " +
                 "ORDER BY start_epoch_ms,start_offset_ms LIMIT 256",
             arrayOf(millis(day), millis(day.plusDays(1)))
@@ -129,7 +137,13 @@ internal class DigestStore(private val connection: () -> SQLiteDatabase) {
         }
     }
 
-    fun save(day: String, body: String, rows: List<Source>, actions: List<ActionItem> = emptyList()) {
+    fun save(
+        day: String,
+        body: String,
+        rows: List<Source>,
+        actions: List<ActionItem> = emptyList(),
+        updatedEpochMs: Long = System.currentTimeMillis()
+    ) {
         val db = connection()
         db.beginTransaction()
         try {
@@ -141,7 +155,10 @@ internal class DigestStore(private val connection: () -> SQLiteDatabase) {
                     while (c.moveToNext()) add(Triple(c.getString(0), c.getLong(1), c.getString(2)))
                 }
             }
-            db.execSQL("INSERT OR REPLACE INTO daily_digest VALUES(?,?)", arrayOf(day, body))
+            db.execSQL(
+                "INSERT OR REPLACE INTO daily_digest(day,markdown,updated_epoch_ms) VALUES(?,?,?)",
+                arrayOf<Any>(day, body, updatedEpochMs)
+            )
             db.delete("digest_source", "day=?", arrayOf(day))
             db.delete("digest_action_items", "day=?", arrayOf(day))
             for (row in rows) {

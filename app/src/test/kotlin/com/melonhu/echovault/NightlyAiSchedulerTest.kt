@@ -1,6 +1,10 @@
 package com.melonhu.echovault
 
+import android.content.Intent
 import com.melonhu.echovault.core.ai.AiBatchPolicy
+import com.melonhu.echovault.core.ai.AiTaskStage
+import com.melonhu.echovault.core.ai.ManualAiCoordinator
+import com.melonhu.echovault.core.ai.shouldAbortOnPowerBroadcast
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Test
@@ -70,5 +74,36 @@ class NightlyAiSchedulerTest {
             unlocked = true, interactive = true, thermal = 1, lowMemory = true,
             charging = true, batteryPercent = 80, minBatteryPercent = 20
         ))
+    }
+
+    @Test
+    fun lowMemoryAndPowerBroadcastRulesEnforceConstraintsWithoutFalseScreenOnAborts() {
+        assertFalse(AiBatchPolicy.permits(
+            unlocked = true, charging = true, plugged = true, interactive = false,
+            thermal = 1, wifi = true, ready = true,
+            requireScreenOff = true, requireWifi = true, lowMemory = true
+        ))
+        assertTrue(AiBatchPolicy.interactiveForegroundPermits(unlocked = true, interactive = true, thermal = 2, lowMemory = false))
+        assertFalse(AiBatchPolicy.interactiveForegroundPermits(unlocked = false, interactive = true, thermal = 2, lowMemory = false))
+        assertFalse(AiBatchPolicy.interactiveForegroundPermits(unlocked = true, interactive = true, thermal = 3, lowMemory = false))
+        assertFalse(AiBatchPolicy.interactiveForegroundPermits(unlocked = true, interactive = true, thermal = 1, lowMemory = true))
+
+        // Screen turning ON must NOT abort a charging batch unless the active task requires screen-off.
+        assertFalse(shouldAbortOnPowerBroadcast(Intent.ACTION_SCREEN_ON, requiresCharging = true, requiresScreenOff = false))
+        assertTrue(shouldAbortOnPowerBroadcast(Intent.ACTION_SCREEN_ON, requiresCharging = true, requiresScreenOff = true))
+        assertTrue(shouldAbortOnPowerBroadcast(Intent.ACTION_POWER_DISCONNECTED, requiresCharging = true, requiresScreenOff = false))
+        assertFalse(shouldAbortOnPowerBroadcast(Intent.ACTION_POWER_DISCONNECTED, requiresCharging = false, requiresScreenOff = false))
+    }
+
+    @Test
+    fun autoStageBlockingCooldownStopsLoopUntilCleared() {
+        ManualAiCoordinator.clearBlockedAutoStages()
+        assertFalse(ManualAiCoordinator.isAutoStageBlocked(AiTaskStage.DIGEST, nowMs = 1_000L))
+        ManualAiCoordinator.markAutoStageBlocked(AiTaskStage.DIGEST, cooldownMs = 60_000L)
+        assertTrue(ManualAiCoordinator.isAutoStageBlocked(AiTaskStage.DIGEST))
+        ManualAiCoordinator.markAutoStageBlocked(AiTaskStage.DIGEST, cooldownMs = Long.MAX_VALUE)
+        assertTrue(ManualAiCoordinator.isAutoStageBlocked(AiTaskStage.DIGEST, nowMs = Long.MAX_VALUE - 1L))
+        ManualAiCoordinator.clearBlockedAutoStages(AiTaskStage.DIGEST)
+        assertFalse(ManualAiCoordinator.isAutoStageBlocked(AiTaskStage.DIGEST))
     }
 }

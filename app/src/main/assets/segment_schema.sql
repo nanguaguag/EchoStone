@@ -117,7 +117,8 @@ CREATE INDEX IF NOT EXISTS idx_cell_time ON audio_segments(cell_id,start_epoch_m
 
 CREATE TABLE IF NOT EXISTS daily_digest (
     day TEXT PRIMARY KEY,
-    markdown TEXT NOT NULL
+    markdown TEXT NOT NULL,
+    updated_epoch_ms INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS digest_source (

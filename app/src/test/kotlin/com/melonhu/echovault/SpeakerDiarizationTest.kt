@@ -77,4 +77,21 @@ class SpeakerDiarizationTest {
         }
         assertTrue(temp.root.listFiles().orEmpty().isEmpty())
     }
+
+    @Test
+    fun assignAndAssignAllSurviveZeroAndNanEmbeddings() {
+        val clusters = SpeakerClusters(profiles, knownOnly = false)
+        assertEquals("未识别", clusters.assign(floatArrayOf(0f, 0f)))
+        assertEquals("未识别", clusters.assign(floatArrayOf(Float.NaN, 1f)))
+
+        val batch = clusters.assignAll(
+            listOf(
+                floatArrayOf(0f, 0f),
+                floatArrayOf(8f, 0f),
+                floatArrayOf(Float.POSITIVE_INFINITY, 0f),
+                floatArrayOf(0f, 1f)
+            )
+        )
+        assertEquals(listOf("未识别", "本人 · 测试", "未识别", "说话人 A"), batch)
+    }
 }

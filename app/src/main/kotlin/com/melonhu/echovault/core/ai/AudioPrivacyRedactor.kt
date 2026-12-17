@@ -71,12 +71,32 @@ internal class AudioPrivacyRedactor(
                     continue
                 } catch (_: javax.crypto.AEADBadTagException) {
                     continue
+                } catch (_: IllegalArgumentException) {
+                    continue
+                } catch (_: IllegalStateException) {
+                    continue
                 }
-                require(plan.isNotEmpty() && plan.all { it == '0' || it == '1' })
-                if ('0' !in plan || !active()) continue
+                if (plan.isEmpty() || !plan.all { it == '0' || it == '1' }) continue
+                if ('0' !in plan) {
+                    if (active()) {
+                        storage.withPublicationLock {
+                            if (active()) store.markPrivacyReviewed(row, profiles)
+                        }
+                    }
+                    continue
+                }
+                if (!active()) continue
                 val sealed = Files.createTempFile(original.parentFile!!.toPath(), ".privacy-", ".part").toFile()
                 try {
-                    val bytes = encode(original, plan, ::active)
+                    val bytes = try {
+                        encode(original, plan, ::active)
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (_: IllegalArgumentException) {
+                        continue
+                    } catch (_: IllegalStateException) {
+                        continue
+                    }
                     try {
                         check(active())
                         val cipher = storage.keys().audio
