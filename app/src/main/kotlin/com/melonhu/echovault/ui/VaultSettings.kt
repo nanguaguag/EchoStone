@@ -699,11 +699,17 @@ private fun SecurityAndDisguisePanel(
                     Button(onClick = {
                         confirmClearPins = false
                         scope.launch(Dispatchers.IO) {
-                            DuressWipeManager(StorageTierManager.create(context)).clearPins()
+                            val cleared = runCatching {
+                                DuressWipeManager(StorageTierManager.create(context)).clearPins()
+                            }.isSuccess
                             withContext(Dispatchers.Main) {
-                                pinConfigured = false
-                                pinStatus = "已清除双口令" to BadgeTone.Warning
-                                gate?.refreshPinState()
+                                if (cleared) {
+                                    pinConfigured = false
+                                    pinStatus = "已清除双口令" to BadgeTone.Warning
+                                    gate?.refreshPinState()
+                                } else {
+                                    pinStatus = "清除双口令失败，请重试" to BadgeTone.Error
+                                }
                             }
                         }
                     }) { Text("确认清除") }
@@ -821,7 +827,6 @@ private fun VoiceSettings(context: Context, onOpenVoiceprintManager: () -> Unit 
         }.onFailure { feedback = "无法更新声纹设置" to BadgeTone.Error }
     }
 
-    LaunchedEffect(Unit) { update() }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { scope.launch { update() } }
 
     TonalSectionCard(
@@ -1028,10 +1033,31 @@ private fun EscrowButton(vm: TimelineViewModel?) {
             Text(
                 when {
                     vm != null -> "生物识别播放"
-                    escrowed == true -> "生物识别托管已启用 (Tier 2)"
+                    escrowed == true -> "重新绑定本机生物识别托管 (Tier 2)"
                     else -> "启用本机生物识别解锁 (Tier 2)"
                 }
             )
+        }
+        if (vm == null && escrowed == true) {
+            TextButton(
+                onClick = {
+                    scope.launch {
+                        val ok = withContext(Dispatchers.IO) {
+                            runCatching {
+                                ColdKeyCustody(StorageTierManager.create(context), context).clearEscrow()
+                            }.getOrDefault(false)
+                        }
+                        if (ok) {
+                            escrowed = false
+                            message = "已解除生物识别托管，24 词恢复密钥仍完整保留" to BadgeTone.Warning
+                        } else {
+                            message = "解除托管失败，请重试" to BadgeTone.Error
+                        }
+                    }
+                },
+                enabled = signal == null,
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("解除托管", color = MaterialTheme.colorScheme.error) }
         }
         message?.let { (msg, tone) ->
             InlineStatusBanner(

@@ -821,6 +821,13 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
         cursor.getLong(0) to cursor.getLong(1)
     }
 
+    fun visibleSegmentCount(): Long = readable().rawQuery(
+        "SELECT count(*) FROM $TABLE WHERE (flags & 4) = 0",
+        null
+    ).use { cursor ->
+        if (cursor.moveToFirst()) cursor.getLong(0) else 0L
+    }
+
     override fun setFlags(id: Long, flags: Int): Boolean =
         writable().update(TABLE, ContentValues().apply { put("flags", flags) }, "id = ?", arrayOf(id.toString())) == 1
 

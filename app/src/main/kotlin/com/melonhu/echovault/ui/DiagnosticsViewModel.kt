@@ -36,12 +36,15 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.file.Files
+import java.security.GeneralSecurityException
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -112,6 +115,7 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
     private val checkRunning = MutableStateFlow(false)
     private val checkResult = MutableStateFlow<String?>(null)
     private val ipcError = MutableStateFlow<String?>(null)
+    private val ipcMutex = Mutex()
 
     private var lastStorageEvent: DiagnosticEvent? = null
     private val runtime = client.snapshots().onEach { state ->
@@ -154,9 +158,15 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
 
     private fun runIpcToggle(failMessage: String, block: (com.melonhu.echovault.ipc.IGuardianControl) -> Boolean) {
         viewModelScope.launch(Dispatchers.IO) {
-            val ok = client.call(block) == true
-            ipcError.value = if (ok) null else failMessage
+            ipcMutex.withLock {
+                val ok = client.call(block) == true
+                ipcError.value = if (ok) null else failMessage
+            }
         }
+    }
+
+    fun clearIpcError() {
+        ipcError.value = null
     }
 
     fun setDashcam(enabled: Boolean) = runIpcToggle("无法切换内存回溯模式，请先暂停录音守护") { it.setRamMode(enabled) }
@@ -227,7 +237,9 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
             vaultFlow.value = VaultSummary(staged.size.toLong(), staged.sumOf(File::length), available = true)
             return
         }
-        vaultFlow.value = try {
+        vaultFlow.value = if (com.melonhu.echovault.crypto.DuressWipeManager.isDuressTripped()) {
+            VaultSummary()
+        } else try {
             SqlcipherSegmentStore(context, storage).use { store ->
                 val (count, bytes) = store.vaultTotals()
                 VaultSummary(count, bytes, store.recentSegments(8), available = true)
@@ -235,6 +247,10 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
         } catch (_: SQLiteException) {
             VaultSummary()
         } catch (_: IOException) {
+            VaultSummary()
+        } catch (_: IllegalStateException) {
+            VaultSummary()
+        } catch (_: GeneralSecurityException) {
             VaultSummary()
         }
     }
@@ -270,9 +286,32 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
     fun setGuardianEnabled(enabled: Boolean) {
         val ctx = getApplication<Application>()
         viewModelScope.launch(Dispatchers.IO) {
-            val ok = client.call { it.setArmed(enabled) } == true
-            ipcError.value = if (ok) null else "无法更新录音守护状态，请检查守护连接"
-            if (ok && enabled) RecordingStartPolicy.startGuardian(ctx)
+            ipcMutex.withLock {
+                val ok = client.call { it.setArmed(enabled) } == true
+                ipcError.value = if (ok) null else "无法更新录音守护状态，请检查守护连接"
+                if (ok && enabled) RecordingStartPolicy.startGuardian(ctx)
+            }
+        }
+    }
+
+    fun completeOnboarding(ramMode: Boolean, startGuardian: Boolean) {
+        val ctx = getApplication<Application>()
+        viewModelScope.launch(Dispatchers.IO) {
+            ipcMutex.withLock {
+                val snap = client.call { GuardianSnapshot.from(it.snapshot()) }
+                if (snap?.running != true) {
+                    val ramOk = client.call { it.setRamMode(ramMode) } == true
+                    if (!ramOk) {
+                        ipcError.value = "无法应用工作模式，请检查守护连接"
+                        if (!startGuardian) return@withLock
+                    }
+                }
+                if (startGuardian) {
+                    val armOk = client.call { it.setArmed(true) } == true
+                    ipcError.value = if (armOk) null else "无法启用录音守护，请检查守护连接"
+                    if (armOk) RecordingStartPolicy.startGuardian(ctx)
+                }
+            }
         }
     }
 

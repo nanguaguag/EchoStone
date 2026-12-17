@@ -43,16 +43,40 @@ internal class SosShareProvider : ContentProvider() {
         return read
     }
 
-    override fun query(uri: Uri, projection: Array<out String>?, selection: String?,
-        selectionArgs: Array<out String>?, sortOrder: String?): MatrixCursor? {
+    private fun decryptedSize(relativePath: String): Long {
+        val appContext = context ?: return 0L
+        return runCatching {
+            val storage = StorageTierManager.create(appContext)
+            val file = File(storage.ceAudioRoot(), relativePath)
+            if (!file.isFile) return 0L
+            RandomAccessFile(file, "r").use { fd ->
+                storage.keys().audio.open(fd).use { reader -> reader.length }
+            }
+        }.getOrDefault(0L)
+    }
+
+    override fun query(
+        uri: Uri,
+        projection: Array<out String>?,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+        sortOrder: String?
+    ): MatrixCursor? {
         val grant = grants[uri] ?: return null
         if (android.os.SystemClock.elapsedRealtime() > grant.second) {
             grants.remove(uri, grant)
             return null
         }
-        return MatrixCursor(arrayOf(OpenableColumns.DISPLAY_NAME)).apply {
-            addRow(arrayOf(uri.lastPathSegment))
+        val columns = projection?.takeIf { it.isNotEmpty() }
+            ?: arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
+        val values = Array<Any?>(columns.size) { index ->
+            when (columns[index]) {
+                OpenableColumns.DISPLAY_NAME -> uri.lastPathSegment
+                OpenableColumns.SIZE -> decryptedSize(grant.first)
+                else -> null
+            }
         }
+        return MatrixCursor(columns).apply { addRow(values) }
     }
 
     override fun insert(uri: Uri, values: ContentValues?): Uri? = null

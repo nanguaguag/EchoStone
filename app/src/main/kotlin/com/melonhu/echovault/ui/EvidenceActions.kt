@@ -74,32 +74,45 @@ internal fun EvidenceSubpage(id: Long, onBack: () -> Unit) {
     var certificate by remember { mutableStateOf<Uri?>(null) }
     var tsaUrl by remember { mutableStateOf("") }
     var includePlainAudio by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
 
     fun refreshStatus() {
         scope.launch {
-            info = withContext(Dispatchers.IO) {
+            val loaded = withContext(Dispatchers.IO) {
                 runCatching {
                     val storage = StorageTierManager.create(context)
                     SqlcipherSegmentStore(context, storage).use { EvidenceAnchorManager(storage, it).status(id) }
-                }.getOrNull()
+                }
             }
+            loaded.onSuccess { info = it }
+                .onFailure {
+                    if (status == null || status?.second != BadgeTone.Error) {
+                        status = "暂时无法读取本地时间戳证据状态" to BadgeTone.Error
+                    }
+                }
         }
     }
     LaunchedEffect(id) { refreshStatus() }
 
     fun runTask(block: (EvidenceAnchorManager) -> Unit) {
+        if (busy) return
+        busy = true
         status = "正在处理密码学证据…" to BadgeTone.Neutral
         scope.launch {
-            status = withContext(Dispatchers.IO) {
-                runCatching {
-                    val storage = StorageTierManager.create(context)
-                    SqlcipherSegmentStore(context, storage).use { block(EvidenceAnchorManager(storage, it)) }
-                }.fold(
-                    { "操作完成，证据状态已更新" to BadgeTone.Success },
-                    { "操作失败，请核对本地文件、签名证书和 TSA 响应" to BadgeTone.Error }
-                )
+            try {
+                status = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val storage = StorageTierManager.create(context)
+                        SqlcipherSegmentStore(context, storage).use { block(EvidenceAnchorManager(storage, it)) }
+                    }.fold(
+                        { "操作完成，证据状态已更新" to BadgeTone.Success },
+                        { "操作失败，请核对本地文件、签名证书和 TSA 响应" to BadgeTone.Error }
+                    )
+                }
+                refreshStatus()
+            } finally {
+                busy = false
             }
-            refreshStatus()
         }
     }
     fun read(uri: Uri, limit: Int): ByteArray = checkNotNull(resolver.openInputStream(uri)).use { stream ->
@@ -181,7 +194,8 @@ internal fun EvidenceSubpage(id: Long, onBack: () -> Unit) {
                 InlineStatusBanner(
                     message = msg,
                     icon = if (tone == BadgeTone.Success) Icons.Outlined.Check else Icons.Outlined.Info,
-                    tone = tone
+                    tone = tone,
+                    onDismiss = { status = null }
                 )
             }
 
@@ -224,6 +238,7 @@ internal fun EvidenceSubpage(id: Long, onBack: () -> Unit) {
                         runCatching { create.launch("record.tsq") }
                             .onFailure { gate?.clearSuppressedStopLock() }
                     },
+                    enabled = !busy,
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("生成并保存离线请求 (.tsq)") }
                 OutlinedButton(
@@ -232,6 +247,7 @@ internal fun EvidenceSubpage(id: Long, onBack: () -> Unit) {
                         runCatching { chooseCert.launch(arrayOf("*/*")) }
                             .onFailure { gate?.clearSuppressedStopLock() }
                     },
+                    enabled = !busy,
                     modifier = Modifier.fillMaxWidth()
                 ) { Text(if (certificate == null) "选择可信 TSA 签名证书" else "已选签名证书，点此重选") }
             }
@@ -255,15 +271,17 @@ internal fun EvidenceSubpage(id: Long, onBack: () -> Unit) {
                             manager.submitOnline(id, target, signer)
                         }
                     },
-                    enabled = certificate != null && tsaUrl.trim().startsWith("https://"),
+                    enabled = !busy && info?.hasResponse != true && certificate != null &&
+                        tsaUrl.trim().startsWith("https://"),
                     modifier = Modifier.fillMaxWidth()
-                ) { Text("手动向 TSA 提交并验签") }
+                ) { Text(if (info?.hasResponse == true) "已完成 TSA 时间戳存证" else "手动向 TSA 提交并验签") }
                 OutlinedButton(
                     onClick = {
                         gate?.suppressNextStopLockForSaf()
                         runCatching { chooseRequest.launch(arrayOf("*/*")) }
                             .onFailure { gate?.clearSuppressedStopLock() }
                     },
+                    enabled = !busy,
                     modifier = Modifier.fillMaxWidth()
                 ) { Text(if (request == null) "选择外部 .tsq（留空则用已存请求）" else "已选外部请求 (.tsq)") }
                 FilledTonalButton(
@@ -272,7 +290,8 @@ internal fun EvidenceSubpage(id: Long, onBack: () -> Unit) {
                         runCatching { accept.launch(arrayOf("*/*")) }
                             .onFailure { gate?.clearSuppressedStopLock() }
                     },
-                    enabled = certificate != null && (request != null || info?.hasRequest == true),
+                    enabled = !busy && info?.hasResponse != true && certificate != null &&
+                        (request != null || info?.hasRequest == true),
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("选择离线响应 (.tsr) 并验签") }
             }
@@ -288,7 +307,7 @@ internal fun EvidenceSubpage(id: Long, onBack: () -> Unit) {
                         runCatching { export.launch("evidence.zip") }
                             .onFailure { gate?.clearSuppressedStopLock() }
                     },
-                    enabled = info?.hasResponse == true,
+                    enabled = !busy && info?.hasResponse == true,
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("导出已验证证据包 (.zip)") }
             }

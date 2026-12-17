@@ -305,6 +305,16 @@ internal fun MemoryScreen(
     var sceneTick by rememberSaveable { mutableIntStateOf(0) }
     var confirmShred by remember { mutableStateOf(false) }
     val row = state.selected
+    var lastConversationRow by remember { mutableStateOf<SegmentRecord?>(null) }
+
+    LaunchedEffect(row) {
+        if (row != null) lastConversationRow = row
+    }
+
+    LaunchedEffect(navigator.current, navigator.activeTab) {
+        vm.dismissStatus()
+        actions.onDismissIpcError()
+    }
 
     // Sync vm.open() / vm.jump() segment selection onto the unified back stack.
     LaunchedEffect(row?.id) {
@@ -388,7 +398,9 @@ internal fun MemoryScreen(
             )
 
             is AppRoute.Conversation -> {
-                val displayRow = state.selected?.takeIf { it.id == active.segmentId } ?: row
+                val displayRow = state.selected?.takeIf { it.id == active.segmentId }
+                    ?: row?.takeIf { it.id == active.segmentId }
+                    ?: lastConversationRow?.takeIf { it.id == active.segmentId }
                 if (displayRow != null) {
                     Conversation(
                         state = state,
@@ -583,9 +595,11 @@ private fun EchoHome(
 
     LaunchedEffect(Unit) { vm.refresh() }
 
+    val otherFiltersActive = listOfNotNull(f.source, f.emotion, f.speaker, f.anchor, f.cell).isNotEmpty() ||
+        f.inspirationOnly || f.pinnedOnly
     val activeFilterCount = listOfNotNull(f.source, f.emotion, f.speaker, f.anchor, f.cell).size +
         (if (f.inspirationOnly) 1 else 0) + (if (f.pinnedOnly) 1 else 0) +
-        (if (!f.hybrid) 1 else 0) + (if (f.minTokens != 2) 1 else 0)
+        (if (f.term.isNotBlank() && !f.hybrid) 1 else 0) + (if (f.minTokens != 2) 1 else 0)
 
     if (showFilterSheet) {
         TimelineFilterSheet(
@@ -672,12 +686,14 @@ private fun EchoHome(
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                     modifier = Modifier.padding(end = 6.dp)
                 ) {
+                    val hybridEffective = f.hybrid && !otherFiltersActive
                     Surface(
                         onClick = { vm.filters(f.copy(hybrid = !f.hybrid)) },
+                        enabled = !otherFiltersActive,
                         shape = MaterialTheme.shapes.small,
-                        color = if (f.hybrid) MaterialTheme.colorScheme.primaryContainer
+                        color = if (hybridEffective) MaterialTheme.colorScheme.primaryContainer
                         else MaterialTheme.colorScheme.surfaceContainerHighest,
-                        contentColor = if (f.hybrid) MaterialTheme.colorScheme.onPrimaryContainer
+                        contentColor = if (hybridEffective) MaterialTheme.colorScheme.onPrimaryContainer
                         else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 36.dp)
                     ) {
@@ -686,7 +702,11 @@ private fun EchoHome(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                         ) {
                             Text(
-                                text = if (f.hybrid) "语义" else "字面",
+                                text = when {
+                                    !f.hybrid -> "字面"
+                                    otherFiltersActive -> "精确·筛选"
+                                    else -> "语义"
+                                },
                                 style = MaterialTheme.typography.labelMedium
                             )
                         }
@@ -726,12 +746,23 @@ private fun EchoHome(
         }
 
         if (state.status.isNotBlank() && ("暂时" in state.status || "失败" in state.status ||
-                "无法" in state.status || "未完成" in state.status || "不可用" in state.status)
+                "不足" in state.status || "无法" in state.status ||
+                "未完成" in state.status || "不可用" in state.status)
         ) {
-            InlineStatusBanner(state.status, icon = Icons.Outlined.Info, tone = BadgeTone.Error)
+            InlineStatusBanner(
+                message = state.status,
+                icon = Icons.Outlined.Info,
+                tone = BadgeTone.Error,
+                onDismiss = vm::dismissStatus
+            )
         }
         diagnostics.ipcError?.let { err ->
-            InlineStatusBanner(err, icon = Icons.Outlined.Info, tone = BadgeTone.Error)
+            InlineStatusBanner(
+                message = err,
+                icon = Icons.Outlined.Info,
+                tone = BadgeTone.Error,
+                onDismiss = actions.onDismissIpcError
+            )
         }
 
         // Block 3: Clean breathing memory timeline (pull-to-refresh)
@@ -741,15 +772,30 @@ private fun EchoHome(
             modifier = Modifier.weight(1f)
         ) {
             if (state.hits.isEmpty()) {
+                val hasHiddenRecordings = f == SearchFilters() && state.totalSegments > 0L
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     EmptyStateCard(
                         icon = Icons.Outlined.GraphicEq,
-                        title = if (f == SearchFilters()) "还没有录音记忆" else "没有找到匹配的片段",
-                        subtitle = if (f == SearchFilters()) "轻点左上角状态胶囊即可开启静默记录"
-                        else "换个关键词试试，或清除当前筛选",
-                        action = if (f != SearchFilters()) {
-                            { FilledTonalButton({ vm.filters(SearchFilters()) }) { Text("清除筛选") } }
-                        } else null
+                        title = when {
+                            hasHiddenRecordings -> "暂无可展示的转写片段"
+                            f == SearchFilters() -> "还没有录音记忆"
+                            else -> "没有找到匹配的片段"
+                        },
+                        subtitle = when {
+                            hasHiddenRecordings ->
+                                "共有 ${state.totalSegments} 条录音因未转写或不足 2 字被默认隐藏"
+                            f == SearchFilters() -> "轻点左上角状态胶囊即可开启静默记录"
+                            else -> "换个关键词试试，或清除当前筛选"
+                        },
+                        action = when {
+                            hasHiddenRecordings -> {
+                                { FilledTonalButton({ vm.filters(f.copy(minTokens = 0)) }) { Text("显示全部录音") } }
+                            }
+                            f != SearchFilters() -> {
+                                { FilledTonalButton({ vm.filters(SearchFilters()) }) { Text("清除筛选") } }
+                            }
+                            else -> null
+                        }
                     )
                 }
             } else {
@@ -1269,10 +1315,14 @@ private fun TimelineFilterSheet(
                     label = { Text("仅看灵感") },
                     leadingIcon = { Icon(Icons.Outlined.Lightbulb, null, Modifier.size(16.dp)) }
                 )
+                val sheetHasOtherFilters = listOfNotNull(
+                    filters.source, filters.emotion, filters.speaker, filters.anchor, filters.cell
+                ).isNotEmpty() || filters.inspirationOnly || filters.pinnedOnly
                 FilterChip(
-                    selected = filters.hybrid,
+                    selected = filters.hybrid && !sheetHasOtherFilters,
+                    enabled = !sheetHasOtherFilters,
                     onClick = { onUpdate(filters.copy(hybrid = !filters.hybrid)) },
-                    label = { Text("开启语义关联") }
+                    label = { Text(if (sheetHasOtherFilters) "仅关键词（含条件筛选）" else "开启语义关联") }
                 )
             }
 
@@ -1568,11 +1618,14 @@ private fun Conversation(
                         RecoveryButton(vm)
                     }
                     if (state.status.isNotBlank()) {
+                        val isErrorOrWarn = state.status.contains("无法") || state.status.contains("请先") ||
+                            state.status.contains("失败") || state.status.contains("不足") ||
+                            state.status.contains("未完成") || state.status.contains("不可用")
                         InlineStatusBanner(
                             message = state.status,
                             icon = Icons.Outlined.Info,
-                            tone = if (state.status.contains("无法") || state.status.contains("请先")) BadgeTone.Warning
-                            else BadgeTone.Primary
+                            tone = if (isErrorOrWarn) BadgeTone.Warning else BadgeTone.Primary,
+                            onDismiss = vm::dismissStatus
                         )
                     }
                     val maxDuration = row.durationMs.coerceAtLeast(1L)
@@ -1876,7 +1929,7 @@ internal fun ModelsSection(
         mutableStateOf(if (state.kwsPhrase in presets || state.kwsPhrase.isBlank()) "" else state.kwsPhrase)
     }
     var expandedGroups by remember { mutableStateOf(setOf("asr")) }
-    LaunchedEffect(Unit) { vm.models() }
+    LaunchedEffect(Unit) { vm.verifyModelsOnFirstOpen() }
 
     val totalAssets = ModelManager.assets.size
     val verifiedAssets = ModelManager.assets.count { state.models[it.name] == true }
@@ -1947,10 +2000,12 @@ internal fun ModelsSection(
 
         if (state.status.isNotBlank()) {
             item {
+                val isError = "失败" in state.status || "无法" in state.status || "不足" in state.status
                 InlineStatusBanner(
                     message = state.status,
-                    icon = if ("失败" in state.status || "无法" in state.status) Icons.Outlined.Info else Icons.Outlined.Check,
-                    tone = if ("失败" in state.status || "无法" in state.status) BadgeTone.Error else BadgeTone.Success
+                    icon = if (isError) Icons.Outlined.Info else Icons.Outlined.Check,
+                    tone = if (isError) BadgeTone.Error else BadgeTone.Success,
+                    onDismiss = vm::dismissStatus
                 )
             }
         }

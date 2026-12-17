@@ -123,25 +123,29 @@ internal class ColdKeyCustody(private val storage: StorageTierManager, private v
         return KeyGenerator.getInstance("AES", PROVIDER).apply { init(spec) }.generateKey()
     }
 
+    private fun assertHardwareBacked(secretKey: SecretKey) {
+        val info = SecretKeyFactory.getInstance("AES", PROVIDER).getKeySpec(secretKey, KeyInfo::class.java) as KeyInfo
+        @Suppress("DEPRECATION")
+        check(info.isInsideSecureHardware && info.isUserAuthenticationRequired)
+    }
+
     /** Authenticate this exact cipher via BiometricPrompt.CryptoObject before finishing on I/O. */
     fun prepareEscrow(enroll: Boolean): Cipher = storage.withPublicationLock {
         recipientKey()
         val store = KeyStore.getInstance(PROVIDER).apply { load(null) }
         var key = store.getKey(ALIAS, null) as? SecretKey ?: run {
-            check(enroll && !wrapped.exists())
+            check(enroll)
             generateHardwareKey()
         }
-        val info = SecretKeyFactory.getInstance("AES", PROVIDER).getKeySpec(key, KeyInfo::class.java) as KeyInfo
-        @Suppress("DEPRECATION")
-        check(info.isInsideSecureHardware && info.isUserAuthenticationRequired)
+        assertHardwareBacked(key)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         if (enroll) {
             try {
                 cipher.init(Cipher.ENCRYPT_MODE, key)
             } catch (_: java.security.InvalidKeyException) {
                 store.deleteEntry(ALIAS)
-                wrapped.delete()
                 key = generateHardwareKey()
+                assertHardwareBacked(key)
                 cipher.init(Cipher.ENCRYPT_MODE, key)
             }
         } else {
@@ -159,6 +163,14 @@ internal class ColdKeyCustody(private val storage: StorageTierManager, private v
             require(data.size == 60)
             storage.withPublicationLock { atomicWrite(wrapped) { it.write(data) } }
         }
+
+    fun clearEscrow(): Boolean = storage.withPublicationLock {
+        runCatching {
+            val ks = KeyStore.getInstance(PROVIDER).apply { load(null) }
+            if (ks.containsAlias(ALIAS)) ks.deleteEntry(ALIAS)
+        }
+        !wrapped.exists() || wrapped.delete()
+    }
 
     fun <T> unlock(cipher: Cipher, use: (ByteArray) -> T): T {
         check(wrapped.isFile && wrapped.length() == 60L)

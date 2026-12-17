@@ -88,16 +88,16 @@ internal fun BriefingSync(items: List<ActionItem>, beforePicker: () -> Unit) {
             if (calendars.isEmpty()) status = "未授予日历权限或设备上没有可写的本地日历" to BadgeTone.Warning
         }
     }
-    fun writeNote() = SqlcipherSegmentStore(app, StorageTierManager.create(app)).use {
-        check(it.digests.latestDay() != null)
-        MarkdownVaultSync(app).sync(it)
-        "已写入最新 Markdown 日报至选定目录"
+    fun syncRecentNotes(): Int = SqlcipherSegmentStore(app, StorageTierManager.create(app)).use {
+        MarkdownVaultSync(app).syncRecent(it)
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         gate?.markSafCallback()
         if (uri != null) execute {
             MarkdownVaultSync(app).select(uri)
-            writeNote()
+            val synced = runCatching { syncRecentNotes() }.getOrDefault(0)
+            if (synced > 0) "已绑定目录并导出 $synced 份 Markdown 日报"
+            else "已绑定 Obsidian 目录，后续生成日报后将自动同步"
         }
     }
 
@@ -144,7 +144,26 @@ internal fun BriefingSync(items: List<ActionItem>, beforePicker: () -> Unit) {
         ) {
             if (folder) {
                 FilledTonalButton(
-                    onClick = { execute { writeNote() } },
+                    onClick = {
+                        scope.launch {
+                            busy = true
+                            try {
+                                val synced = withContext(Dispatchers.IO) { syncRecentNotes() }
+                                status = if (synced > 0) {
+                                    "已补齐同步近 $synced 份 Markdown 日报至选定目录" to BadgeTone.Success
+                                } else {
+                                    "当前暂无近 7 日每日简报可导出" to BadgeTone.Warning
+                                }
+                            } catch (cancel: CancellationException) {
+                                throw cancel
+                            } catch (_: Exception) {
+                                status = "操作失败，请检查授权与目标位置" to BadgeTone.Error
+                            } finally {
+                                folder = withContext(Dispatchers.IO) { MarkdownVaultSync(app).enabled() }
+                                busy = false
+                            }
+                        }
+                    },
                     enabled = !busy
                 ) { Text("立即更新 Markdown 日报") }
                 OutlinedButton(

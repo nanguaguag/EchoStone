@@ -38,7 +38,7 @@ import com.melonhu.echovault.ui.components.TonalSectionCard
 import com.melonhu.echovault.ui.components.VaultDivider
 import kotlinx.coroutines.launch
 
-internal enum class SetupTarget { MODULE, APP, PERMISSION, BATTERY, USAGE, SCOPE, VAULT, MODELS }
+internal enum class SetupTarget { MODULE, APP, PERMISSION, BATTERY, USAGE, SCOPE, VOIP_SCOPE, VAULT, MODELS }
 
 internal class SetupItem(val label: String, val ready: Boolean?, val target: SetupTarget)
 
@@ -64,7 +64,7 @@ internal fun DiagnosticsUiState.readiness(): List<SetupItem> = with(privileges) 
         SetupItem("麦克风和通知", recordAudioGranted && notificationsGranted, SetupTarget.PERMISSION),
         SetupItem("LSPosed · 系统框架", systemHookReady, SetupTarget.SCOPE),
         SetupItem("LSPosed · 系统界面", systemUiReady, SetupTarget.SCOPE),
-        SetupItem("VoIP · 通话作用域", voipReady, SetupTarget.VAULT),
+        SetupItem("VoIP · 通话作用域", voipReady, SetupTarget.VOIP_SCOPE),
         SetupItem("电池优化豁免", dozeExempt, SetupTarget.BATTERY),
         SetupItem("后台运行权限", if (backgroundRestricted) false else backgroundOps, SetupTarget.APP),
         SetupItem("使用情况访问", usageAccessGranted, SetupTarget.USAGE),
@@ -140,7 +140,9 @@ internal fun ReadinessChecklist(
                         message = ""
                         when (item.target) {
                             SetupTarget.MODULE -> {
-                                if (!exportingModule) {
+                                if (item.ready == true) {
+                                    message = "当前已以系统特权模块安装并就绪，无需重复导出刷机包。"
+                                } else if (!exportingModule) {
                                     exportingModule = true
                                     message = "正在生成并保存 Magisk/KernelSU 模块至下载目录…"
                                     scope.launch {
@@ -162,7 +164,10 @@ internal fun ReadinessChecklist(
                             SetupTarget.USAGE -> usage()
                             SetupTarget.VAULT -> navigate(2)
                             SetupTarget.MODELS -> navigate(3)
-                            SetupTarget.SCOPE -> message = "请在 LSPosed 管理器中确认已启用 EchoStone 模块，并勾选「系统框架 (android)」与「系统界面 (com.android.systemui)」作用域后重启。"
+                            SetupTarget.VOIP_SCOPE -> message =
+                                "请在下方「网络通话接入作用域」卡片核对已同步的通话应用，或前往 LSPosed 102 为对应通话应用勾选作用域后重启该通话应用。"
+                            SetupTarget.SCOPE -> message =
+                                "请在 LSPosed 管理器中确认已启用 EchoStone 模块，并勾选「系统框架 (android)」与「系统界面 (com.android.systemui)」作用域后重启。"
                         }
                     },
                     enabled = !(item.target == SetupTarget.MODULE && exportingModule),

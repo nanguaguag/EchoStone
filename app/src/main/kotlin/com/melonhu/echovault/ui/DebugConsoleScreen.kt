@@ -134,22 +134,31 @@ internal fun DebugConsoleScreen(
 
         item {
             val disconnectedBlocker = if (state.pid <= 0) "正在连接录音守护进程" else null
-            val hotwordEnabled = state.pid > 0 && (state.preferHotword || (!state.stealthMode && !state.minimalNotification))
+            val hotwordMutuallyExcluded = state.stealthMode || state.minimalNotification
+            val hotwordEnabled = state.pid > 0 &&
+                (state.preferHotword || (!hotwordMutuallyExcluded && state.privileges.notificationsGranted))
             val hotwordBlocker = when {
                 state.pid <= 0 -> "正在连接录音守护进程"
-                !state.preferHotword && (state.stealthMode || state.minimalNotification) ->
+                hotwordMutuallyExcluded && state.preferHotword ->
+                    "已开启「低打扰通知」或「隐藏自身绿点」，与免唤醒麦互斥，当前实际使用标准麦克风"
+                hotwordMutuallyExcluded ->
                     "需先关闭「低打扰通知」和「隐藏自身绿点」"
+                !state.privileges.notificationsGranted ->
+                    "未开启通知权限，无法激活 HOTWORD（当前将使用标准麦克风）"
                 !state.privileges.systemInstall ->
                     "缺少系统特权时将自动回退普通麦克风"
                 else -> null
             }
+            val hotwordReciprocalHint = if (state.preferHotword) {
+                "当前已开启「优先使用免唤醒麦 (HOTWORD)」，开启此项将互斥禁用 HOTWORD"
+            } else null
             TonalSectionCard(
                 title = "采集与防打扰",
                 icon = Icons.Outlined.Settings,
                 action = {
                     HelpInfoButton(
                         title = "隐身与免唤醒麦说明",
-                        body = "「低打扰通知」会将前台常驻通知静音折叠到底部；「隐藏自身绿点」仅针对回响之石自身生效，不影响其他应用；「优先使用免唤醒麦 (HOTWORD)」更省电，但受系统限制需关闭低打扰与隐身绿点且依赖特权授权。"
+                        body = "「低打扰通知」会将前台常驻通知静音折叠到底部；「隐藏自身绿点」仅针对回响之石自身生效，不影响其他应用；「优先使用免唤醒麦 (HOTWORD)」更省电，但受系统限制需开启通知权限并关闭低打扰与隐身绿点，且依赖特权授权。"
                     )
                 }
             ) {
@@ -166,7 +175,7 @@ internal fun DebugConsoleScreen(
                 SettingSwitchRow(
                     title = "低打扰通知",
                     subtitle = "折叠到底部，无角标、无声音、不振动",
-                    blockerReason = disconnectedBlocker,
+                    blockerReason = disconnectedBlocker ?: hotwordReciprocalHint,
                     checked = state.minimalNotification,
                     onCheckedChange = onToggleMinimalNotification,
                     switchContentDescription = "低打扰通知",
@@ -176,7 +185,7 @@ internal fun DebugConsoleScreen(
                 SettingSwitchRow(
                     title = "隐藏自身麦克风绿点",
                     subtitle = "仅隐藏本应用录音指示点（需 LSPosed）",
-                    blockerReason = disconnectedBlocker,
+                    blockerReason = disconnectedBlocker ?: hotwordReciprocalHint,
                     checked = state.stealthMode,
                     onCheckedChange = onToggleStealthMode,
                     switchContentDescription = "隐藏自身麦克风绿点",

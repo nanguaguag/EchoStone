@@ -38,6 +38,10 @@ internal fun cellArea(mcc: String?, mnc: String?, area: Int, id: Long): String? 
 internal fun maySample(unlocked: Boolean, coarse: Boolean, fine: Boolean, background: Boolean) =
     unlocked && coarse && fine && background
 
+/**
+ * Passively reads hashed Wi-Fi/cell place fingerprints and last-known location coordinates
+ * without active GPS polling (ADR-025). Sound Map renders local encrypted coordinates at default zoom 17.
+ */
 internal class PlaceSampler(private val context: Context) {
     private var last = -10000L
     private var cached = Place()

@@ -28,18 +28,33 @@ internal object SosContextCollector {
     }
 
     fun location(context: Context): String? {
-        if (context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) !=
-            PackageManager.PERMISSION_GRANTED) return null
+        val hasFine = context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+        val hasCoarse = context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+        if (!hasFine && !hasCoarse) return null
         val manager = context.getSystemService(LocationManager::class.java) ?: return null
-        val last = manager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER) ?: return null
-        if (System.currentTimeMillis() - last.time !in 0..900000L) return null
-        return String.format(Locale.ROOT, "%.3f, %.3f", last.latitude, last.longitude)
+        val now = System.currentTimeMillis()
+        val best = listOf(
+            LocationManager.GPS_PROVIDER,
+            LocationManager.NETWORK_PROVIDER,
+            LocationManager.PASSIVE_PROVIDER
+        ).asSequence()
+            .plus(runCatching { manager.getProviders(true) }.getOrDefault(emptyList()).asSequence())
+            .distinct()
+            .mapNotNull { provider -> runCatching { manager.getLastKnownLocation(provider) }.getOrNull() }
+            .filter { loc -> now - loc.time in 0..900_000L }
+            .maxByOrNull { it.time }
+            ?: return null
+        return String.format(Locale.ROOT, "%.3f, %.3f", best.latitude, best.longitude)
     }
 
     fun excerpt(context: Context): String {
         val storage = StorageTierManager.create(context)
         return SqlcipherSegmentStore(context, storage).use { store ->
-            val recent = store.recentSegments(10).firstOrNull { it.asrStatus == 1 } ?: return ""
+            val recent = store.recentSegments(16)
+                .firstOrNull { (it.flags and 4) == 0 && it.asrStatus == 1 }
+                ?: return ""
             val text = store.transcripts.utterancesForSegment(recent.segmentUuid).joinToString(" ") { it.text }
             SosSmsFallback.excerpt(text)
         }

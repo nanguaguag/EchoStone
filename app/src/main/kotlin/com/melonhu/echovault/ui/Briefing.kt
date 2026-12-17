@@ -163,6 +163,9 @@ internal fun Briefing(
                 qwenInstalled = snap.qwenInstalled
                 cedInstalled = snap.cedInstalled
                 computeReady = snap.computeReady
+                if (message?.second == BadgeTone.Error || message?.first == "暂时无法读取加密洞察记录") {
+                    message = null
+                }
             } catch (_: Exception) {
                 message = "暂时无法读取加密洞察记录" to BadgeTone.Error
             } finally {
@@ -213,7 +216,6 @@ internal fun Briefing(
     LaunchedEffect(activeRoute, tlState.aiPipeline.digestRevision) { reload() }
 
     fun toggleAction(item: ActionItem, checked: Boolean) {
-        val prev = actionItems
         actionItems = actionItems.map {
             if (it.id == item.id) it.copy(completed = checked) else it
         }
@@ -225,7 +227,9 @@ internal fun Briefing(
             }.getOrDefault(false)
             if (!ok) {
                 withContext(Dispatchers.Main) {
-                    actionItems = prev
+                    actionItems = actionItems.map {
+                        if (it.id == item.id) it.copy(completed = !checked) else it
+                    }
                     message = "无法更新待办状态" to BadgeTone.Error
                 }
             }
@@ -252,7 +256,7 @@ internal fun Briefing(
                     KeyValueRow("本地摘要模型 (Qwen 3B)", if (qwenInstalled) "已就绪" else "未安装")
                     KeyValueRow("声音健康模型 (CED)", if (cedInstalled) "已就绪" else "未安装")
                     KeyValueRow("设备内存与温控条件", if (computeReady) "满足" else "暂受限")
-                    KeyValueRow("触发时机", "充电 + 熄屏 + Wi-Fi 夜间自动整理")
+                    KeyValueRow("自动触发时机", "充电 + 熄屏后本地整理（不依赖 Wi-Fi）")
                 }
                 if (!qwenInstalled || !cedInstalled) {
                     Button(
@@ -262,6 +266,16 @@ internal fun Briefing(
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("前往下载离线模型") }
+                }
+                if (qwenInstalled) {
+                    FilledTonalButton(
+                        onClick = {
+                            showConditionsSheet = false
+                            vm.startManualAi(com.melonhu.echovault.core.ai.AiTaskStage.DIGEST)
+                        },
+                        enabled = !tlState.aiPipeline.running && computeReady,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text(if (tlState.aiPipeline.running) "后台任务运行中…" else "立即手动整理简报") }
                 }
             }
         }
@@ -347,28 +361,41 @@ internal fun Briefing(
                     InlineStatusBanner(
                         message = msg,
                         icon = if (tone == BadgeTone.Success) Icons.Outlined.Check else Icons.Outlined.Info,
-                        tone = tone
+                        tone = tone,
+                        onDismiss = { message = null }
                     )
                 }
             }
 
             // Block 1: Daily Briefing + Actionable Todos
             item {
+                val digestBusy = tlState.aiPipeline.running &&
+                    (tlState.aiPipeline.activeStage == com.melonhu.echovault.core.ai.AiTaskStage.DIGEST ||
+                        tlState.aiPipeline.manualBackground)
                 TonalSectionCard(
                     title = "每日简报",
                     subtitle = digestDay,
                     icon = Icons.AutoMirrored.Outlined.Article,
                     action = {
-                        if (digest.isNotEmpty()) {
-                            TextButton(
-                                onClick = { onOpenSubroute(BriefingRoute.DIGEST) },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                            ) { Text("展开全文") }
-                        } else {
-                            TextButton(
-                                onClick = { showConditionsSheet = true },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                            ) { Text("查看条件") }
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (qwenInstalled) {
+                                TextButton(
+                                    onClick = { vm.startManualAi(com.melonhu.echovault.core.ai.AiTaskStage.DIGEST) },
+                                    enabled = !digestBusy && computeReady,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                ) { Text(if (digestBusy) "整理中…" else "立即整理") }
+                            }
+                            if (digest.isNotEmpty()) {
+                                TextButton(
+                                    onClick = { onOpenSubroute(BriefingRoute.DIGEST) },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                ) { Text("展开全文") }
+                            } else {
+                                TextButton(
+                                    onClick = { showConditionsSheet = true },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                ) { Text("查看条件") }
+                            }
                         }
                     }
                 ) {

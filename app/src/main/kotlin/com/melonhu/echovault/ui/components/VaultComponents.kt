@@ -15,9 +15,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
@@ -39,6 +41,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -280,6 +283,13 @@ internal fun SettingSwitchRow(
         modifier = modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = 52.dp)
+            .clip(MaterialTheme.shapes.small)
+            .toggleable(
+                value = checked,
+                enabled = enabled,
+                role = Role.Switch,
+                onValueChange = onCheckedChange
+            )
             .padding(vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -340,7 +350,7 @@ internal fun SettingSwitchRow(
         }
         Switch(
             checked = checked,
-            onCheckedChange = onCheckedChange,
+            onCheckedChange = null,
             enabled = enabled,
             modifier = Modifier.semantics { contentDescription = switchContentDescription }
         )
@@ -353,7 +363,8 @@ internal fun InlineStatusBanner(
     modifier: Modifier = Modifier,
     icon: ImageVector = Icons.Outlined.Info,
     tone: BadgeTone = BadgeTone.Primary,
-    action: (@Composable RowScope.() -> Unit)? = null
+    action: (@Composable RowScope.() -> Unit)? = null,
+    onDismiss: (() -> Unit)? = null
 ) {
     val (bg, fg) = badgeColors(tone)
     Surface(
@@ -376,6 +387,19 @@ internal fun InlineStatusBanner(
             )
             if (action != null) {
                 Row(verticalAlignment = Alignment.CenterVertically, content = action)
+            }
+            if (onDismiss != null) {
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.size(28.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = "关闭提示",
+                        modifier = Modifier.size(16.dp),
+                        tint = fg
+                    )
+                }
             }
         }
     }

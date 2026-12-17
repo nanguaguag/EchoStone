@@ -55,7 +55,13 @@ internal object ModelDownloadManager {
             network.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
     }
 
-    fun fetch(dir: File, asset: ModelAsset, active: () -> Unit, progress: (Long) -> Unit) {
+    fun fetch(
+        dir: File,
+        asset: ModelAsset,
+        active: () -> Unit,
+        onConnectionChanged: ((HttpURLConnection?) -> Unit)? = null,
+        progress: (Long) -> Unit
+    ) {
         var url = URL(source(asset))
         val target = payload(asset)
         Files.createDirectories(dir.toPath())
@@ -68,6 +74,7 @@ internal object ModelDownloadManager {
                 active()
                 require(trusted(url))
                 val connection = url.openConnection() as HttpURLConnection
+                onConnectionChanged?.invoke(connection)
                 try {
                     connection.instanceFollowRedirects = false
                     connection.connectTimeout = 15000
@@ -82,6 +89,7 @@ internal object ModelDownloadManager {
                     completed = true
                     break
                 } finally {
+                    onConnectionChanged?.invoke(null)
                     connection.disconnect()
                 }
             }

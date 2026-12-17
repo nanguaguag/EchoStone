@@ -87,12 +87,20 @@ import androidx.compose.ui.unit.dp
 import com.melonhu.echovault.ui.components.EmptyStateCard
 import com.melonhu.echovault.ui.theme.VaultDimens
 import com.melonhu.echovault.ui.theme.tabular
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -110,28 +118,83 @@ internal data class MemoNote(
 
 internal object MemoStore {
     private const val FILE_NAME = "memo_notes.json"
+    private val fileLock = Any()
+    private val persistScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val categories = listOf("日常", "工作", "灵感", "清单")
 
-    fun load(context: Context): List<MemoNote> = runCatching {
-        val file = File(context.filesDir, FILE_NAME)
-        if (!file.isFile) return emptyList()
-        val array = JSONArray(file.readText())
-        List(array.length()) { i ->
-            val o = array.getJSONObject(i)
-            MemoNote(
-                id = o.optString("id").ifBlank { UUID.randomUUID().toString() },
-                title = o.optString("title"),
-                body = o.optString("body"),
-                category = o.optString("category", "日常").ifBlank { "日常" },
-                pinned = o.optBoolean("pinned", false),
-                checklistMode = o.optBoolean("checklist", false),
-                updatedAtMs = o.optLong("updated", System.currentTimeMillis())
-            )
-        }.sortedWith(compareByDescending<MemoNote> { it.pinned }.thenByDescending { it.updatedAtMs })
-    }.getOrDefault(emptyList())
+    private fun parseNotes(file: File): List<MemoNote>? {
+        if (!file.isFile) return null
+        return runCatching {
+            val array = JSONArray(file.readText())
+            List(array.length()) { i ->
+                val o = array.getJSONObject(i)
+                MemoNote(
+                    id = o.optString("id").ifBlank { UUID.randomUUID().toString() },
+                    title = o.optString("title"),
+                    body = o.optString("body"),
+                    category = o.optString("category", "日常").ifBlank { "日常" },
+                    pinned = o.optBoolean("pinned", false),
+                    checklistMode = o.optBoolean("checklist", false),
+                    updatedAtMs = o.optLong("updated", System.currentTimeMillis())
+                )
+            }.sortedWith(compareByDescending<MemoNote> { it.pinned }.thenByDescending { it.updatedAtMs })
+        }.getOrNull()
+    }
 
-    fun save(context: Context, notes: List<MemoNote>) {
+    fun load(context: Context): List<MemoNote> = synchronized(fileLock) {
+        val dir = context.filesDir ?: return emptyList()
+        val file = File(dir, FILE_NAME)
+        val backup = File(dir, "$FILE_NAME.bak")
+        if (file.isFile) {
+            parseNotes(file)?.let { return it }
+            // Preserve the corrupted JSON without clobbering the healthy backup.
+            val corrupt = File(dir, "$FILE_NAME.corrupt")
+            runCatching {
+                Files.move(
+                    file.toPath(),
+                    corrupt.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING
+                )
+            }
+        }
+        val restored = parseNotes(backup)
+        if (restored != null) {
+            runCatching {
+                Files.copy(backup.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
+            return restored
+        }
+        return emptyList()
+    }
+
+    private fun writeAtomically(target: File, bytes: ByteArray) {
+        val dir = target.parentFile ?: return
+        Files.createDirectories(dir.toPath())
+        val tmp = File(dir, "${target.name}.${UUID.randomUUID()}.tmp")
+        try {
+            FileOutputStream(tmp).use { out ->
+                out.write(bytes)
+                out.flush()
+                out.fd.sync()
+            }
+            try {
+                Files.move(
+                    tmp.toPath(),
+                    target.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE
+                )
+            } catch (_: Exception) {
+                Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
+        } finally {
+            tmp.delete()
+        }
+    }
+
+    fun save(context: Context, notes: List<MemoNote>) = synchronized(fileLock) {
         runCatching {
+            val dir = context.filesDir ?: return@synchronized
             val array = JSONArray()
             notes.forEach { n ->
                 array.put(
@@ -145,25 +208,33 @@ internal object MemoStore {
                         .put("updated", n.updatedAtMs)
                 )
             }
-            val target = File(context.filesDir, FILE_NAME)
-            val tmp = File(context.filesDir, "$FILE_NAME.tmp")
-            tmp.writeText(array.toString())
-            if (!tmp.renameTo(target)) {
-                target.writeText(array.toString())
-                tmp.delete()
+            val bytes = array.toString().toByteArray(Charsets.UTF_8)
+            val target = File(dir, FILE_NAME)
+            if (target.isFile && parseNotes(target) != null) {
+                writeAtomically(File(dir, "$FILE_NAME.bak"), target.readBytes())
             }
+            writeAtomically(target, bytes)
         }
     }
 
-    fun wipe(context: Context): Boolean {
+    fun persistAsync(context: Context, notes: List<MemoNote>) {
+        val appContext = context.applicationContext
+        val snapshot = notes.toList()
+        persistScope.launch { save(appContext, snapshot) }
+    }
+
+    fun wipe(context: Context): Boolean = synchronized(fileLock) {
         var ok = true
         val filesDir = context.filesDir ?: return true
-        for (name in listOf(FILE_NAME, "$FILE_NAME.tmp", "$FILE_NAME.bak")) {
-            val file = File(filesDir, name)
-            if (file.isFile && runCatching { com.melonhu.echovault.storage.RecentAudioShredder.wipe(file) }.isFailure) {
-                ok = false
+        filesDir.listFiles()
+            ?.filter {
+                it.isFile && (it.name == FILE_NAME || it.name.startsWith("$FILE_NAME."))
             }
-        }
+            ?.forEach { file ->
+                if (runCatching { com.melonhu.echovault.storage.RecentAudioShredder.wipe(file) }.isFailure) {
+                    ok = false
+                }
+            }
         return ok
     }
 }
@@ -203,7 +274,7 @@ internal fun MemoDisguiseScreen(
         val sorted = next.sortedWith(compareByDescending<MemoNote> { it.pinned }.thenByDescending { it.updatedAtMs })
         notes = sorted
         if (!decoyOnly) {
-            scope.launch(Dispatchers.IO) { MemoStore.save(context, sorted) }
+            MemoStore.persistAsync(context, sorted)
         }
     }
 
@@ -227,6 +298,7 @@ internal fun MemoDisguiseScreen(
         if (activeNote != null) {
             MemoEditorScreen(
                 initial = activeNote,
+                onAutoSave = { draft -> upsertNote(draft) },
                 onSaveAndBack = { updated ->
                     upsertNote(updated)
                     editing = null
@@ -579,6 +651,7 @@ private fun MemoNoteCard(
 @Composable
 private fun MemoEditorScreen(
     initial: MemoNote,
+    onAutoSave: (MemoNote) -> Unit,
     onSaveAndBack: (MemoNote) -> Unit,
     onDelete: (String) -> Unit
 ) {
@@ -590,19 +663,42 @@ private fun MemoEditorScreen(
     var newCheckItem by remember(initial.id) { mutableStateOf("") }
     var confirmDelete by remember { mutableStateOf(false) }
 
-    fun saveAndExit() {
+    fun currentDraft(): MemoNote {
         val mergedBody = if (checklistMode && newCheckItem.isNotBlank()) {
             (if (body.isBlank()) "" else "$body\n") + "[ ] ${newCheckItem.trim()}"
         } else body
-        onSaveAndBack(
-            initial.copy(
-                title = title,
-                body = mergedBody,
-                category = category,
-                pinned = pinned,
-                checklistMode = checklistMode
-            )
+        return initial.copy(
+            title = title,
+            body = mergedBody,
+            category = category,
+            pinned = pinned,
+            checklistMode = checklistMode
         )
+    }
+
+    LaunchedEffect(initial.id, title, body, category, pinned, checklistMode) {
+        val draft = initial.copy(
+            title = title,
+            body = body,
+            category = category,
+            pinned = pinned,
+            checklistMode = checklistMode
+        )
+        if (draft != initial && (draft.title.isNotBlank() || draft.body.isNotBlank())) {
+            delay(600)
+            onAutoSave(draft)
+        }
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        val draft = currentDraft()
+        if (draft != initial && (draft.title.isNotBlank() || draft.body.isNotBlank())) {
+            onAutoSave(draft)
+        }
+    }
+
+    fun saveAndExit() {
+        onSaveAndBack(currentDraft())
     }
 
     BackHandler(onBack = ::saveAndExit)

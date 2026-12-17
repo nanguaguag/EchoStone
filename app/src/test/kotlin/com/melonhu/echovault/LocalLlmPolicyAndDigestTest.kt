@@ -150,4 +150,20 @@ class LocalLlmPolicyAndDigestTest {
         assertEquals("0\n1\n2", proc.inputStream.bufferedReader().readText().trim())
         assertEquals(0, proc.waitFor())
     }
+
+    @Test fun recentDigestsCutoffAndVaultNoteRenderFrontmatter() {
+        val rendered = com.melonhu.echovault.core.ai.VaultNote.render(
+            day = "2026-12-13",
+            body = "摘要：今天完成架构评审\n---\n- [ ] ignored inline source link",
+            items = listOf(ActionItem(1, "2026-12-13", "u1", 0, "核对发布检查", completed = true)),
+            coach = emptyList(),
+            health = null
+        )
+        val lines = rendered.lines()
+        assertEquals("---", lines[0])
+        assertEquals("date: 2026-12-13", lines[1])
+        assertEquals("source: EchoStone", lines[2])
+        assertTrue(rendered.contains("- [x] 核对发布检查"))
+        assertFalse(rendered.contains("ignored inline source link"))
+    }
 }

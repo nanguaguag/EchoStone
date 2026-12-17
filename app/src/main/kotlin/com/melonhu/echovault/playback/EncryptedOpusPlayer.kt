@@ -44,12 +44,13 @@ internal object EncryptedOpusPlayer {
             val minBuf = AudioTrack.getMinBufferSize(
                 16000, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_FLOAT
             ).coerceAtLeast(0)
+            val bufBytes = maxOf(16000, minBuf)
             val track = AudioTrack.Builder().setAudioFormat(format)
                 .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-                .setBufferSizeInBytes(maxOf(16000, minBuf)).setTransferMode(AudioTrack.MODE_STREAM).build()
-            check(track.state == AudioTrack.STATE_INITIALIZED) { "AudioTrack initialization failed" }
+                .setBufferSizeInBytes(bufBytes).setTransferMode(AudioTrack.MODE_STREAM).build()
             try {
+                check(track.state == AudioTrack.STATE_INITIALIZED) { "AudioTrack initialization failed" }
                 var skip = samples(offsetMs, row.durationMs)
                 val fastForward = skipPackets(skip)
                 skip -= fastForward * 320
@@ -78,14 +79,18 @@ internal object EncryptedOpusPlayer {
                 if (file.isFile) stream(file, { storage.keys().audio }, ::decode)
                 else requireNotNull(cold).open(row).use(::decode)
                 bins?.let { envelope(it.finish()) }
-                for (i in 0 until 50) {
+                val drainSteps = ((bufBytes / 64L + 300L) / 10L).toInt().coerceIn(50, 300)
+                for (i in 0 until drainSteps) {
+                    context.ensureActive()
                     val head = track.playbackHeadPosition.toLong() and 0xffffffffL
                     if (head >= written) break
                     delay(10)
                 }
             } finally {
-                runCatching { track.pause(); track.flush() }
-                track.release()
+                if (track.state == AudioTrack.STATE_INITIALIZED) {
+                    runCatching { track.pause(); track.flush() }
+                }
+                runCatching { track.release() }
             }
         }
 }

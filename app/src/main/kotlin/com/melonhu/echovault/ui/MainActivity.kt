@@ -47,6 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -114,11 +115,14 @@ open class MainActivity : FragmentActivity() {
     private var disguiseChecked by mutableStateOf(false)
     private var disguiseEnabled by mutableStateOf(false)
     private var vaultRevealedFromMemo by mutableStateOf(false)
+    private var permissionResultTick by mutableIntStateOf(0)
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
         gate.markSafCallback()
+        OnboardingPrefs.markPermissionPromptedSync(applicationContext)
+        permissionResultTick++
         viewModel.refreshDiagnostics()
         if (awaitingArmPermission) {
             awaitingArmPermission = false
@@ -229,7 +233,8 @@ open class MainActivity : FragmentActivity() {
                                             gate.lockForDisguise()
                                             if (timelineLazy.isInitialized()) timeline.pauseOnBackground()
                                         }
-                                    }
+                                    },
+                                    onDismissIpcError = viewModel::clearIpcError
                                 )
                             }
 
@@ -249,11 +254,19 @@ open class MainActivity : FragmentActivity() {
                                         diagnostics = state,
                                         actions = actions,
                                         timelineVm = timeline,
-                                        onComplete = { startGuardian ->
+                                        permissionResultTick = permissionResultTick,
+                                        onComplete = { ramMode, startGuardian ->
                                             replayOnboarding = false
                                             onboardingCompleted = true
                                             scope.launch { OnboardingPrefs.markCompleted(applicationContext, true) }
-                                            if (startGuardian) handleGuardianToggle(true)
+                                            if (startGuardian && !hasMicrophonePermission()) {
+                                                awaitingArmPermission = true
+                                                viewModel.completeOnboarding(ramMode, startGuardian = false)
+                                                requestRequiredPermissions()
+                                            } else {
+                                                awaitingArmPermission = false
+                                                viewModel.completeOnboarding(ramMode, startGuardian = startGuardian)
+                                            }
                                         }
                                     )
                                     1 -> MemoryScreen(

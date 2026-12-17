@@ -94,6 +94,7 @@ internal fun VoiceprintManagerSubpage(
     var expandedLabel by remember { mutableStateOf<String?>(null) }
     val boundCache = remember { mutableStateMapOf<String, List<SqlcipherSegmentStore.BoundSpeakerSegment>>() }
     var loadingBoundFor by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf<Voice?>(null) }
     var feedback by remember { mutableStateOf<Pair<String, BadgeTone>?>(null) }
 
@@ -124,16 +125,20 @@ internal fun VoiceprintManagerSubpage(
 
     suspend fun loadBoundSegments(label: String) {
         loadingBoundFor = label
-        val segments = withContext(Dispatchers.IO) {
+        val loaded = withContext(Dispatchers.IO) {
             runCatching {
                 val storage = StorageTierManager.create(context)
                 storage.requireCeAvailable()
                 SqlcipherSegmentStore(context, storage).use { db ->
                     db.segmentsForSpeaker(label)
                 }
-            }.getOrDefault(emptyList())
+            }
         }
-        boundCache[label] = segments
+        loaded.onSuccess { segments ->
+            boundCache[label] = segments
+        }.onFailure {
+            feedback = "暂时无法读取该声纹绑定的录音" to BadgeTone.Error
+        }
         if (loadingBoundFor == label) loadingBoundFor = null
     }
 
@@ -149,35 +154,42 @@ internal fun VoiceprintManagerSubpage(
             },
             confirmButton = {
                 Button(
+                    enabled = !busy,
                     onClick = {
+                        if (busy) return@Button
                         confirmDelete = null
+                        busy = true
                         scope.launch {
-                            val removed = withContext(Dispatchers.IO) {
-                                runCatching {
-                                    val storage = StorageTierManager.create(context)
-                                    storage.requireCeAvailable()
-                                    val prefs = context.getSharedPreferences("speaker", 0)
-                                    SqlcipherSegmentStore(context, storage).use { db ->
-                                        val count = db.speakers.remove(target.label)
-                                        val remaining = db.speakers.list()
-                                        if (remaining.isEmpty()) {
-                                            prefs.edit()
-                                                .putBoolean("knownOnly", false)
-                                                .putBoolean("redactUnenrolledAudio", false)
-                                                .commit()
+                            try {
+                                val removed = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        val storage = StorageTierManager.create(context)
+                                        storage.requireCeAvailable()
+                                        val prefs = context.getSharedPreferences("speaker", 0)
+                                        SqlcipherSegmentStore(context, storage).use { db ->
+                                            val count = db.speakers.remove(target.label)
+                                            val remaining = db.speakers.list()
+                                            if (remaining.isEmpty()) {
+                                                prefs.edit()
+                                                    .putBoolean("knownOnly", false)
+                                                    .putBoolean("redactUnenrolledAudio", false)
+                                                    .commit()
+                                            }
+                                            count > 0
                                         }
-                                        count > 0
-                                    }
-                                }.getOrDefault(false)
-                            }
-                            if (removed) {
-                                boundCache.remove(target.label)
-                                if (expandedLabel == target.label) expandedLabel = null
-                                reloadProfiles()
-                                onChanged()
-                                feedback = "已删除声纹「${target.label}」" to BadgeTone.Success
-                            } else {
-                                feedback = "删除声纹失败" to BadgeTone.Error
+                                    }.getOrDefault(false)
+                                }
+                                if (removed) {
+                                    boundCache.remove(target.label)
+                                    if (expandedLabel == target.label) expandedLabel = null
+                                    reloadProfiles()
+                                    onChanged()
+                                    feedback = "已删除声纹「${target.label}」" to BadgeTone.Success
+                                } else {
+                                    feedback = "删除声纹失败" to BadgeTone.Error
+                                }
+                            } finally {
+                                busy = false
                             }
                         }
                     },
@@ -334,24 +346,31 @@ internal fun VoiceprintManagerSubpage(
                             ) {
                                 if (voice.self) {
                                     OutlinedButton(
+                                        enabled = !busy,
                                         onClick = {
+                                            if (busy) return@OutlinedButton
+                                            busy = true
                                             scope.launch {
-                                                val ok = withContext(Dispatchers.IO) {
-                                                    runCatching {
-                                                        val storage = StorageTierManager.create(context)
-                                                        storage.requireCeAvailable()
-                                                        SqlcipherSegmentStore(context, storage).use { db ->
-                                                            db.speakers.setSelf(voice.label, false)
-                                                        }
-                                                    }.getOrDefault(false)
-                                                }
-                                                if (ok) {
-                                                    boundCache.clear()
-                                                    reloadProfiles(if (isExpanded) voice.label else null)
-                                                    onChanged()
-                                                    feedback = "已取消「${voice.label}」的本人身份" to BadgeTone.Success
-                                                } else {
-                                                    feedback = "更新身份失败" to BadgeTone.Error
+                                                try {
+                                                    val ok = withContext(Dispatchers.IO) {
+                                                        runCatching {
+                                                            val storage = StorageTierManager.create(context)
+                                                            storage.requireCeAvailable()
+                                                            SqlcipherSegmentStore(context, storage).use { db ->
+                                                                db.speakers.setSelf(voice.label, false)
+                                                            }
+                                                        }.getOrDefault(false)
+                                                    }
+                                                    if (ok) {
+                                                        boundCache.clear()
+                                                        reloadProfiles(if (isExpanded) voice.label else null)
+                                                        onChanged()
+                                                        feedback = "已取消「${voice.label}」的本人身份" to BadgeTone.Success
+                                                    } else {
+                                                        feedback = "更新身份失败" to BadgeTone.Error
+                                                    }
+                                                } finally {
+                                                    busy = false
                                                 }
                                             }
                                         },
@@ -361,24 +380,31 @@ internal fun VoiceprintManagerSubpage(
                                     }
                                 } else {
                                     FilledTonalButton(
+                                        enabled = !busy,
                                         onClick = {
+                                            if (busy) return@FilledTonalButton
+                                            busy = true
                                             scope.launch {
-                                                val ok = withContext(Dispatchers.IO) {
-                                                    runCatching {
-                                                        val storage = StorageTierManager.create(context)
-                                                        storage.requireCeAvailable()
-                                                        SqlcipherSegmentStore(context, storage).use { db ->
-                                                            db.speakers.setSelf(voice.label, true)
-                                                        }
-                                                    }.getOrDefault(false)
-                                                }
-                                                if (ok) {
-                                                    boundCache.clear()
-                                                    reloadProfiles(if (isExpanded) voice.label else null)
-                                                    onChanged()
-                                                    feedback = "已将「${voice.label}」设为「我」" to BadgeTone.Success
-                                                } else {
-                                                    feedback = "设置本人身份失败" to BadgeTone.Error
+                                                try {
+                                                    val ok = withContext(Dispatchers.IO) {
+                                                        runCatching {
+                                                            val storage = StorageTierManager.create(context)
+                                                            storage.requireCeAvailable()
+                                                            SqlcipherSegmentStore(context, storage).use { db ->
+                                                                db.speakers.setSelf(voice.label, true)
+                                                            }
+                                                        }.getOrDefault(false)
+                                                    }
+                                                    if (ok) {
+                                                        boundCache.clear()
+                                                        reloadProfiles(if (isExpanded) voice.label else null)
+                                                        onChanged()
+                                                        feedback = "已将「${voice.label}」设为「我」" to BadgeTone.Success
+                                                    } else {
+                                                        feedback = "设置本人身份失败" to BadgeTone.Error
+                                                    }
+                                                } finally {
+                                                    busy = false
                                                 }
                                             }
                                         },
@@ -391,7 +417,8 @@ internal fun VoiceprintManagerSubpage(
                                 }
 
                                 TextButton(
-                                    onClick = { confirmDelete = voice },
+                                    enabled = !busy,
+                                    onClick = { if (!busy) confirmDelete = voice },
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                                 ) {
                                     Icon(
@@ -482,26 +509,33 @@ internal fun VoiceprintManagerSubpage(
                                                         }
                                                     }
                                                     TextButton(
+                                                        enabled = !busy,
                                                         onClick = {
+                                                            if (busy) return@TextButton
+                                                            busy = true
                                                             scope.launch {
-                                                                val unbound = withContext(Dispatchers.IO) {
-                                                                    runCatching {
-                                                                        val storage = StorageTierManager.create(context)
-                                                                        storage.requireCeAvailable()
-                                                                        SqlcipherSegmentStore(context, storage).use { db ->
-                                                                            db.unbindSpeakerFromSegment(
-                                                                                seg.record.segmentUuid,
-                                                                                voice.label
-                                                                            )
-                                                                        }
-                                                                    }.getOrDefault(0)
-                                                                }
-                                                                if (unbound > 0) {
-                                                                    reloadProfiles(voice.label)
-                                                                    onChanged()
-                                                                    feedback = "已取消该录音与「${voice.label}」的绑定" to BadgeTone.Success
-                                                                } else {
-                                                                    feedback = "取消绑定失败" to BadgeTone.Error
+                                                                try {
+                                                                    val unbound = withContext(Dispatchers.IO) {
+                                                                        runCatching {
+                                                                            val storage = StorageTierManager.create(context)
+                                                                            storage.requireCeAvailable()
+                                                                            SqlcipherSegmentStore(context, storage).use { db ->
+                                                                                db.unbindSpeakerFromSegment(
+                                                                                    seg.record.segmentUuid,
+                                                                                    voice.label
+                                                                                )
+                                                                            }
+                                                                        }.getOrDefault(0)
+                                                                    }
+                                                                    if (unbound > 0) {
+                                                                        reloadProfiles(voice.label)
+                                                                        onChanged()
+                                                                        feedback = "已取消该录音与「${voice.label}」的绑定" to BadgeTone.Success
+                                                                    } else {
+                                                                        feedback = "取消绑定失败" to BadgeTone.Error
+                                                                    }
+                                                                } finally {
+                                                                    busy = false
                                                                 }
                                                             }
                                                         },

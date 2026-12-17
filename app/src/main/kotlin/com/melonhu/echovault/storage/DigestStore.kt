@@ -89,6 +89,18 @@ internal class DigestStore(private val connection: () -> SQLiteDatabase) {
         "SELECT day FROM daily_digest ORDER BY day DESC LIMIT 1", emptyArray<String>()
     ).use { if (it.moveToFirst()) it.getString(0) else null }
 
+    fun recentDigests(lookbackDays: Int = 7): List<Pair<String, String>> {
+        val cutoff = LocalDate.now().minusDays((lookbackDays.coerceAtLeast(1) - 1).toLong()).toString()
+        return connection().rawQuery(
+            "SELECT day, markdown FROM daily_digest WHERE day >= ? ORDER BY day DESC",
+            arrayOf(cutoff)
+        ).use { c ->
+            buildList {
+                while (c.moveToNext()) add(c.getString(0) to c.getString(1))
+            }
+        }
+    }
+
     fun sources(day: LocalDate): List<Source> {
         fun millis(date: LocalDate) = date.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli().toString()
         return connection().rawQuery(

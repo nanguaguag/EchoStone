@@ -62,4 +62,26 @@ class ContextAnchorAndSoundMapTest {
             assertEquals(0, proc.waitFor())
         }
     }
+
+    @Test fun soundMapDiskCacheSelectsOldestTilesAbove20MbCap() {
+        val entries = listOf(
+            "newest.png" to (8L * 1024 * 1024 to 3000L),
+            "oldest.png" to (9L * 1024 * 1024 to 1000L),
+            "middle.png" to (8L * 1024 * 1024 to 2000L)
+        )
+        // Total = 25 MB, cap = 20 MB -> evict oldest (9 MB), leaving 16 MB <= 20 MB.
+        val victims = com.melonhu.echovault.ui.SlippyTileCache.selectLruEvictions(
+            entries = entries,
+            maxBytes = 20L * 1024 * 1024
+        )
+        assertEquals(listOf("oldest.png"), victims)
+
+        // Under cap produces zero evictions.
+        assertTrue(
+            com.melonhu.echovault.ui.SlippyTileCache.selectLruEvictions(
+                entries = entries.take(2),
+                maxBytes = 20L * 1024 * 1024
+            ).isEmpty()
+        )
+    }
 }

@@ -200,6 +200,7 @@ internal fun AboutSubpage(onBack: () -> Unit) {
     }
 
     LaunchedEffect(viewingLicense) {
+        licenseText = ""
         val target = viewingLicense ?: return@LaunchedEffect
         licenseText = withContext(Dispatchers.IO) {
             runCatching {

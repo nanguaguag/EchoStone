@@ -101,7 +101,8 @@ internal data class GuardianActions(
     val onRefresh: () -> Unit,
     val onOpenSos: () -> Unit,
     val onReplayOnboarding: () -> Unit,
-    val onDisguiseModeChanged: (Boolean) -> Unit = {}
+    val onDisguiseModeChanged: (Boolean) -> Unit = {},
+    val onDismissIpcError: () -> Unit = {}
 )
 
 private data class SettingsRootSummary(
@@ -125,7 +126,7 @@ internal fun SettingsRootScreen(
 
     LaunchedEffect(sceneTick) {
         actions.onRefresh()
-        timelineVm.models()
+        timelineVm.refreshModelPresence()
         summary = loadSettingsRootSummary(context)
     }
 
@@ -161,7 +162,7 @@ internal fun SettingsSubpage(
         SettingsRoute.ROOT -> Unit
 
         SettingsRoute.CAPTURE -> {
-            LaunchedEffect(Unit) { timelineVm.models() }
+            LaunchedEffect(Unit) { timelineVm.refreshModelPresence() }
             Scaffold(
                 containerColor = MaterialTheme.colorScheme.background,
                 topBar = {

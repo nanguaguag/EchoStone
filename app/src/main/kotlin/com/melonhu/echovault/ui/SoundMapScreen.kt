@@ -70,6 +70,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -100,14 +101,22 @@ import com.melonhu.echovault.ui.components.StatusBadge
 import com.melonhu.echovault.ui.theme.VaultDimens
 import com.melonhu.echovault.ui.theme.tabular
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.text.DateFormat
 import java.util.Date
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.PI
 import kotlin.math.atan
 import kotlin.math.cos
@@ -125,41 +134,154 @@ internal const val DEFAULT_SOUND_MAP_STREET_TILES = true
 private val SOUND_MAP_RANGES = listOf(1 to "近 1 天", 7 to "近 7 天", 30 to "近 30 天", 0 to "全部")
 
 internal object SlippyTileCache {
+    private const val MAX_TILE_BYTES = 512 * 1024
+    internal const val MAX_DISK_CACHE_BYTES = 20L * 1024L * 1024L
     private val memory = object : android.util.LruCache<String, ImageBitmap>(64) {}
+    private val inFlight = ConcurrentHashMap<String, CompletableDeferred<ImageBitmap?>>()
+    private val networkPermits = Semaphore(4)
 
     fun clearMemory() = memory.evictAll()
 
     fun getCached(z: Int, x: Int, y: Int): ImageBitmap? = memory.get("$z/$x/$y")
 
-    suspend fun load(context: Context, z: Int, x: Int, y: Int): ImageBitmap? = withContext(Dispatchers.IO) {
-        val key = "$z/$x/$y"
-        memory.get(key)?.let { return@withContext it }
-        val dir = File(context.cacheDir, "osm_tiles").apply { mkdirs() }
-        val file = File(dir, "${z}_${x}_${y}.png")
-        val bmp: Bitmap? = if (file.isFile && file.length() > 100L) {
-            runCatching { BitmapFactory.decodeFile(file.path) }.getOrNull()
-        } else {
-            runCatching {
-                val conn = (URL("https://tile.openstreetmap.org/$z/$x/$y.png").openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 6000
-                    readTimeout = 6000
-                    setRequestProperty("User-Agent", "EchoStone/0.4 (+https://github.com/nanguaguag/EchoStone)")
-                }
-                try {
-                    if (conn.responseCode == 200) {
-                        val bytes = conn.inputStream.use { it.readBytes() }
-                        if (bytes.size in 100..512_000) {
-                            file.writeBytes(bytes)
-                            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                        } else null
-                    } else null
-                } finally {
-                    conn.disconnect()
-                }
-            }.getOrNull()
+    internal fun selectLruEvictions(
+        entries: List<Pair<String, Pair<Long, Long>>>,
+        maxBytes: Long = MAX_DISK_CACHE_BYTES
+    ): List<String> {
+        var total = entries.sumOf { it.second.first }
+        if (total <= maxBytes) return emptyList()
+        val victims = mutableListOf<String>()
+        for ((name, meta) in entries.sortedWith(compareBy<Pair<String, Pair<Long, Long>>> { it.second.second }.thenBy { it.first })) {
+            if (total <= maxBytes) break
+            victims.add(name)
+            total -= meta.first
         }
-        bmp?.asImageBitmap()?.also { memory.put(key, it) }
+        return victims
     }
+
+    private fun pruneDiskCache(dir: File) {
+        val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".png") }.orEmpty()
+        if (files.isEmpty()) return
+        val victims = selectLruEvictions(
+            files.map { it.name to (it.length() to it.lastModified()) },
+            MAX_DISK_CACHE_BYTES
+        )
+        for (name in victims) {
+            File(dir, name).delete()
+        }
+    }
+
+    private fun readBoundedBytes(stream: java.io.InputStream, maxBytes: Int): ByteArray? {
+        val out = ByteArrayOutputStream(minOf(maxBytes, 32_768))
+        val buf = ByteArray(8192)
+        var total = 0
+        while (true) {
+            val n = stream.read(buf)
+            if (n < 0) break
+            total += n
+            if (total > maxBytes) return null
+            out.write(buf, 0, n)
+        }
+        return out.toByteArray()
+    }
+
+    suspend fun load(context: Context, z: Int, x: Int, y: Int): ImageBitmap? {
+        val key = "$z/$x/$y"
+        memory.get(key)?.let { return it }
+
+        val created = CompletableDeferred<ImageBitmap?>()
+        val existing = inFlight.putIfAbsent(key, created)
+        if (existing != null) {
+            return existing.await()
+        }
+        try {
+            val loaded = withContext(Dispatchers.IO) {
+                memory.get(key)?.let { return@withContext it }
+                val dir = File(context.cacheDir, "osm_tiles").apply { mkdirs() }
+                val file = File(dir, "${z}_${x}_${y}.png")
+                if (file.isFile) {
+                    val decoded = if (file.length() in 101L..MAX_TILE_BYTES.toLong()) {
+                        runCatching { BitmapFactory.decodeFile(file.path) }.getOrNull()
+                    } else null
+                    if (decoded != null) {
+                        file.setLastModified(System.currentTimeMillis())
+                        return@withContext decoded.asImageBitmap().also { memory.put(key, it) }
+                    } else {
+                        // Heal corrupt or truncated cached tile files before falling back to network.
+                        file.delete()
+                    }
+                }
+                val fetched: Bitmap? = networkPermits.withPermit {
+                    runCatching {
+                        val conn = (URL("https://tile.openstreetmap.org/$z/$x/$y.png").openConnection() as HttpURLConnection).apply {
+                            connectTimeout = 6000
+                            readTimeout = 6000
+                            setRequestProperty("User-Agent", "EchoStone/0.4 (+https://github.com/nanguaguag/EchoStone)")
+                        }
+                        try {
+                            if (conn.responseCode == 200) {
+                                val cl = conn.contentLengthLong
+                                if (cl > MAX_TILE_BYTES) return@runCatching null
+                                val bytes = conn.inputStream.use { readBoundedBytes(it, MAX_TILE_BYTES) }
+                                    ?: return@runCatching null
+                                if (bytes.size in 101..MAX_TILE_BYTES) {
+                                    val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@runCatching null
+                                    val tmp = File.createTempFile("${z}_${x}_${y}_", ".tmp", dir)
+                                    try {
+                                        tmp.writeBytes(bytes)
+                                        try {
+                                            Files.move(
+                                                tmp.toPath(),
+                                                file.toPath(),
+                                                StandardCopyOption.REPLACE_EXISTING,
+                                                StandardCopyOption.ATOMIC_MOVE
+                                            )
+                                        } catch (_: Exception) {
+                                            Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                                        }
+                                        pruneDiskCache(dir)
+                                    } finally {
+                                        tmp.delete()
+                                    }
+                                    bitmap
+                                } else null
+                            } else null
+                        } finally {
+                            conn.disconnect()
+                        }
+                    }.getOrNull()
+                }
+                fetched?.asImageBitmap()?.also { memory.put(key, it) }
+            }
+            created.complete(loaded)
+            return loaded
+        } catch (cancel: CancellationException) {
+            created.cancel(cancel)
+            throw cancel
+        } catch (t: Throwable) {
+            created.complete(null)
+            return null
+        } finally {
+            inFlight.remove(key, created)
+        }
+    }
+}
+
+private data class TileGridWindow(
+    val minTx: Int,
+    val maxTx: Int,
+    val minTy: Int,
+    val maxTy: Int
+)
+
+private fun computeVisibleTileWindow(centerLat: Double, centerLon: Double, intZoom: Int, canvasSize: IntSize): TileGridWindow {
+    val (cx, cy) = latLonToWorldPx(centerLat, centerLon, intZoom.toFloat())
+    return TileGridWindow(
+        minTx = floor((cx - canvasSize.width / 2.0) / TILE_SIZE_PX).toInt(),
+        maxTx = floor((cx + canvasSize.width / 2.0) / TILE_SIZE_PX).toInt(),
+        minTy = floor((cy - canvasSize.height / 2.0) / TILE_SIZE_PX).toInt(),
+        maxTy = floor((cy + canvasSize.height / 2.0) / TILE_SIZE_PX).toInt()
+    )
 }
 
 internal fun latLonToWorldPx(lat: Double, lon: Double, zoom: Float): Pair<Double, Double> {
@@ -254,17 +376,24 @@ internal fun SoundMapScreen(
     var mapHint by remember { mutableStateOf<String?>(null) }
     var useStreetTiles by remember { mutableStateOf(DEFAULT_SOUND_MAP_STREET_TILES) }
     var anchorTick by remember { mutableIntStateOf(0) }
+    var focusTick by remember { mutableIntStateOf(0) }
+    var userPickedPlace by rememberSaveable { mutableStateOf(filters.cell != null) }
 
     val geoPoints = remember(points) { points.filter { it.lat != null && it.lon != null } }
 
     LaunchedEffect(days, anchorTick) {
-        val loadedPoints = runCatching { vm.soundMapPoints(days) }.getOrDefault(emptyList())
+        val loadedResult = runCatching { vm.soundMapPoints(days) }
+        val loadedPoints = loadedResult.getOrElse {
+            failed = true
+            return@LaunchedEffect
+        }
+        failed = false
         points = loadedPoints
         val loadedGeo = loadedPoints.filter { it.lat != null && it.lon != null }
         if (key == null || (key !in keys && loadedPoints.none { it.key == key })) {
             key = loadedGeo.firstOrNull()?.key ?: loadedPoints.firstOrNull()?.key ?: keys.firstOrNull()
-        } else if (filters.cell == null && loadedGeo.isNotEmpty() && loadedGeo.none { it.key == key }) {
-            // Prefer focusing a geo-tagged footprint when no explicit place filter is active.
+        } else if (!userPickedPlace && filters.cell == null && loadedGeo.isNotEmpty() && loadedGeo.none { it.key == key }) {
+            // Prefer focusing a geo-tagged footprint before any manual place selection.
             key = loadedGeo.first().key
         }
     }
@@ -353,16 +482,23 @@ internal fun SoundMapScreen(
                 selectedKey = key,
                 labelByKey = labelByKey,
                 useStreetTiles = useStreetTiles,
+                focusTick = focusTick,
                 isFullscreen = false,
                 onToggleStreetTiles = { useStreetTiles = !useStreetTiles },
-                onSelectPoint = { selectedKey -> key = selectedKey },
+                onSelectPoint = { selectedKey ->
+                    userPickedPlace = true
+                    key = selectedKey
+                    focusTick++
+                },
                 onAnchorCurrent = {
                     val target = key ?: return@BuiltInSoundMapCanvas
                     scope.launch {
                         val anchored = vm.anchorPlaceToCurrentLocation(target)
                         if (anchored != null) {
+                            userPickedPlace = true
                             mapHint = "已将「${labelByKey[target] ?: "此地点"}」锚定到当前位置"
                             anchorTick++
+                            focusTick++
                         } else {
                             mapHint = "暂未获取到当前位置，请确认已开启定位权限与系统定位"
                         }
@@ -399,7 +535,11 @@ internal fun SoundMapScreen(
                     val baseLabel = labelByKey[place] ?: place
                     FilterChip(
                         selected = place == key,
-                        onClick = { key = place },
+                        onClick = {
+                            userPickedPlace = true
+                            key = place
+                            focusTick++
+                        },
                         label = {
                             Text(
                                 text = if (count != null && count > 0) "$baseLabel · $count" else baseLabel,
@@ -524,17 +664,29 @@ internal fun FullScreenSoundMapSubpage(
     var loadingRows by remember { mutableStateOf(false) }
     var expandList by remember { mutableStateOf(false) }
     var mapHint by remember { mutableStateOf<String?>(null) }
+    var pointsError by remember { mutableStateOf(false) }
+    var rowsError by remember { mutableStateOf(false) }
     var anchorTick by remember { mutableIntStateOf(0) }
+    var focusTick by remember { mutableIntStateOf(0) }
+    var userPickedPlace by remember(initialKey) { mutableStateOf(initialKey != null || filters.cell != null) }
 
     val geoPoints = remember(points) { points.filter { it.lat != null && it.lon != null } }
     val labelByKey = remember(keys, points) { buildPlaceLabels(keys, points) }
+    val chipKeys = remember(geoPoints, keys) { (geoPoints.map { it.key } + keys).distinct() }
 
     LaunchedEffect(days, anchorTick) {
-        val loaded = runCatching { vm.soundMapPoints(days) }.getOrDefault(emptyList())
+        val loadedResult = runCatching { vm.soundMapPoints(days) }
+        val loaded = loadedResult.getOrElse {
+            pointsError = true
+            return@LaunchedEffect
+        }
+        pointsError = false
         points = loaded
         val loadedGeo = loaded.filter { it.lat != null && it.lon != null }
         if (key == null || (key !in keys && loaded.none { it.key == key })) {
             key = loadedGeo.firstOrNull()?.key ?: loaded.firstOrNull()?.key ?: keys.firstOrNull()
+        } else if (!userPickedPlace && filters.cell == null && loadedGeo.isNotEmpty() && loadedGeo.none { it.key == key }) {
+            key = loadedGeo.first().key
         }
     }
 
@@ -542,12 +694,22 @@ internal fun FullScreenSoundMapSubpage(
         val selected = key
         if (selected == null) {
             rows = emptyList()
+            rowsError = false
             loadingRows = false
             return@LaunchedEffect
         }
         loadingRows = true
-        rows = runCatching { vm.places(selected, days) }.getOrDefault(emptyList())
-        loadingRows = false
+        rowsError = false
+        try {
+            rows = vm.places(selected, days)
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            rows = emptyList()
+            rowsError = true
+        } finally {
+            loadingRows = false
+        }
     }
 
     Scaffold(
@@ -605,16 +767,23 @@ internal fun FullScreenSoundMapSubpage(
                     selectedKey = key,
                     labelByKey = labelByKey,
                     useStreetTiles = useStreetTiles,
+                    focusTick = focusTick,
                     isFullscreen = true,
                     onToggleStreetTiles = { useStreetTiles = !useStreetTiles },
-                    onSelectPoint = { selectedKey -> key = selectedKey },
+                    onSelectPoint = { selectedKey ->
+                        userPickedPlace = true
+                        key = selectedKey
+                        focusTick++
+                    },
                     onAnchorCurrent = {
                         val target = key ?: return@BuiltInSoundMapCanvas
                         scope.launch {
                             val anchored = vm.anchorPlaceToCurrentLocation(target)
                             if (anchored != null) {
+                                userPickedPlace = true
                                 mapHint = "已将「${labelByKey[target] ?: "此地点"}」锚定到当前位置"
                                 anchorTick++
+                                focusTick++
                             } else {
                                 mapHint = "暂未获取到当前位置，请确认已开启定位权限与系统定位"
                             }
@@ -623,6 +792,38 @@ internal fun FullScreenSoundMapSubpage(
                     onToggleFullscreen = onBack,
                     modifier = Modifier.fillMaxSize()
                 )
+            }
+
+            // Legacy / un-geolocated place selector strip so all discovered places remain switchable and anchorable
+            if (chipKeys.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = VaultDimens.ScreenHorizontal, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    chipKeys.forEach { place ->
+                        val pt = points.firstOrNull { it.key == place }
+                        val count = pt?.count
+                        val hasCoords = pt?.lat != null && pt.lon != null
+                        val baseLabel = labelByKey[place] ?: place
+                        val chipText = buildString {
+                            append(baseLabel)
+                            if (!hasCoords) append(" (无坐标)")
+                            if (count != null) append(" ($count)")
+                        }
+                        FilterChip(
+                            selected = place == key,
+                            onClick = {
+                                userPickedPlace = true
+                                key = place
+                                focusTick++
+                            },
+                            label = { Text(chipText) }
+                        )
+                    }
+                }
             }
 
             // Clean bottom summary & action bar for the active place
@@ -637,6 +838,13 @@ internal fun FullScreenSoundMapSubpage(
                         .padding(horizontal = VaultDimens.ScreenHorizontal, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    if (pointsError || rowsError) {
+                        InlineStatusBanner(
+                            message = if (pointsError) "地点索引读取失败，请确认设备已解锁" else "该地点录音列表读取失败，请稍后重试",
+                            icon = Icons.Outlined.Info,
+                            tone = BadgeTone.Error
+                        )
+                    }
                     mapHint?.let { hint ->
                         Text(
                             text = hint,
@@ -755,6 +963,7 @@ private fun BuiltInSoundMapCanvas(
     selectedKey: String?,
     labelByKey: Map<String, String>,
     useStreetTiles: Boolean,
+    focusTick: Int = 0,
     isFullscreen: Boolean,
     onToggleStreetTiles: () -> Unit,
     onSelectPoint: (String) -> Unit,
@@ -770,54 +979,88 @@ private fun BuiltInSoundMapCanvas(
     var zoom by remember { mutableFloatStateOf(DEFAULT_SOUND_MAP_ZOOM) }
     var centerLat by remember { mutableStateOf(31.2304) }
     var centerLon by remember { mutableStateOf(121.4737) }
+    var lastFocusedKey by remember { mutableStateOf<String?>(null) }
+    var lastFocusTick by remember { mutableIntStateOf(-1) }
+    var initialCenterApplied by remember { mutableStateOf(false) }
 
     // If no geo points exist yet, try centering the street map on last-known device location off-main.
     LaunchedEffect(hasGeo) {
-        if (!hasGeo) {
+        if (!hasGeo && !initialCenterApplied) {
             val coords = withContext(Dispatchers.IO) {
                 runCatching { PlaceSampler(context).currentLastKnownCoords() }.getOrNull()
             }
             if (coords != null) {
                 centerLat = coords.first / 100_000.0
                 centerLon = coords.second / 100_000.0
+                initialCenterApplied = true
             }
         }
     }
 
-    // Center map onto the selected geo-tagged footprint while preserving the 74 m (zoom 17) default scale.
-    LaunchedEffect(geoPoints, selectedKey) {
+    // Center onto the selected pin ONLY on initial open, key change, or explicit user focus request (avoid pan snapback).
+    LaunchedEffect(geoPoints, selectedKey, focusTick) {
         val target = geoPoints.firstOrNull { it.key == selectedKey } ?: geoPoints.firstOrNull()
-        if (target?.lat != null && target.lon != null) {
+        val shouldFocus = target != null && (
+            !initialCenterApplied ||
+                target.key != lastFocusedKey ||
+                focusTick != lastFocusTick
+            )
+        if (shouldFocus && target.lat != null && target.lon != null) {
             centerLat = target.lat
             centerLon = target.lon
+            lastFocusedKey = target.key
+            lastFocusTick = focusTick
+            initialCenterApplied = true
         }
     }
 
-    // Local-cached OpenStreetMap street tiles (loaded off-main on Dispatchers.IO).
+    // Local-cached OpenStreetMap street tiles: keyed on discrete tile window + 120 ms debounce; trims outside viewport.
     val loadedTiles = remember { mutableStateMapOf<String, ImageBitmap>() }
     val intZoom = zoom.roundToInt().coerceIn(3, 18)
-    LaunchedEffect(useStreetTiles, centerLat, centerLon, intZoom, canvasSize) {
-        if (!useStreetTiles || canvasSize.width <= 1) return@LaunchedEffect
-        val (cx, cy) = latLonToWorldPx(centerLat, centerLon, intZoom.toFloat())
-        val minTx = floor((cx - canvasSize.width / 2.0) / TILE_SIZE_PX).toInt()
-        val maxTx = floor((cx + canvasSize.width / 2.0) / TILE_SIZE_PX).toInt()
-        val minTy = floor((cy - canvasSize.height / 2.0) / TILE_SIZE_PX).toInt()
-        val maxTy = floor((cy + canvasSize.height / 2.0) / TILE_SIZE_PX).toInt()
+    val tileWindow = remember(centerLat, centerLon, intZoom, canvasSize) {
+        if (canvasSize.width <= 1) null
+        else computeVisibleTileWindow(centerLat, centerLon, intZoom, canvasSize)
+    }
+    LaunchedEffect(useStreetTiles, intZoom, tileWindow) {
+        if (!useStreetTiles || tileWindow == null) return@LaunchedEffect
         val maxIdx = (1 shl intZoom) - 1
-        for (tx in minTx..maxTx) {
-            val wrappedX = ((tx % (maxIdx + 1)) + (maxIdx + 1)) % (maxIdx + 1)
-            for (ty in minTy..maxTy) {
-                if (ty !in 0..maxIdx) continue
-                val tileKey = "$intZoom/$wrappedX/$ty"
-                if (tileKey in loadedTiles) continue
-                SlippyTileCache.getCached(intZoom, wrappedX, ty)?.let {
-                    loadedTiles[tileKey] = it
-                    continue
+        val needed = buildList {
+            for (tx in tileWindow.minTx..tileWindow.maxTx) {
+                val wrappedX = ((tx % (maxIdx + 1)) + (maxIdx + 1)) % (maxIdx + 1)
+                for (ty in tileWindow.minTy..tileWindow.maxTy) {
+                    if (ty !in 0..maxIdx) continue
+                    add(Triple(wrappedX, ty, "$intZoom/$wrappedX/$ty"))
                 }
-                launch {
-                    SlippyTileCache.load(context, intZoom, wrappedX, ty)?.let { img ->
-                        loadedTiles[tileKey] = img
-                    }
+            }
+        }
+        val keepKeys = buildSet {
+            for (tx in (tileWindow.minTx - 1)..(tileWindow.maxTx + 1)) {
+                val wrappedX = ((tx % (maxIdx + 1)) + (maxIdx + 1)) % (maxIdx + 1)
+                for (ty in (tileWindow.minTy - 1)..(tileWindow.maxTy + 1)) {
+                    if (ty in 0..maxIdx) add("$intZoom/$wrappedX/$ty")
+                }
+            }
+        }
+        val staleKeys = loadedTiles.keys.filter { it !in keepKeys }
+        for (stale in staleKeys) loadedTiles.remove(stale)
+
+        var anyNetworkFetchNeeded = false
+        for ((_, _, tileKey) in needed) {
+            if (tileKey in loadedTiles) continue
+            val hit = SlippyTileCache.getCached(intZoom, tileKey.substringAfter('/').substringBefore('/').toInt(), tileKey.substringAfterLast('/').toInt())
+            if (hit != null) {
+                loadedTiles[tileKey] = hit
+            } else {
+                anyNetworkFetchNeeded = true
+            }
+        }
+        if (!anyNetworkFetchNeeded) return@LaunchedEffect
+        delay(120)
+        for ((wx, ty, tileKey) in needed) {
+            if (tileKey in loadedTiles) continue
+            launch {
+                SlippyTileCache.load(context, intZoom, wx, ty)?.let { img ->
+                    loadedTiles[tileKey] = img
                 }
             }
         }
@@ -828,6 +1071,7 @@ private fun BuiltInSoundMapCanvas(
     val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
     val bgColor = if (isDark) Color(0xFF14191F) else Color(0xFFEEF3F7)
     val pathColor = primaryColor.copy(alpha = 0.55f)
+    val trajectoryDashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f) }
     val darkTileFilter = remember {
         ColorFilter.colorMatrix(
             ColorMatrix(
@@ -945,7 +1189,7 @@ private fun BuiltInSoundMapCanvas(
                             start = ordered[i].second,
                             end = ordered[i + 1].second,
                             strokeWidth = 3f,
-                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
+                            pathEffect = trajectoryDashEffect
                         )
                     }
                 }

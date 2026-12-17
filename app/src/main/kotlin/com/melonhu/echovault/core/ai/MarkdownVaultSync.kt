@@ -56,37 +56,61 @@ internal class MarkdownVaultSync(context: Context) {
         Unit
     }
 
-    fun sync(db: SqlcipherSegmentStore) = synchronized(lock) {
-        val tree = Uri.parse(prefs.getString("folder", null) ?: return@synchronized)
-        val day = db.digests.latestDay() ?: return@synchronized
-        val content = VaultNote.render(day, db.digests.latest(), db.digests.actionItems(day),
-            db.digests.recentCoachMetrics(100), db.health.recent().find { it.day == day })
-        val name = "$day-EchoStone.md"
-        val legacyName = "$day-EchoVault.md"
+    fun sync(db: SqlcipherSegmentStore) {
+        syncRecent(db, lookbackDays = 7)
+    }
+
+    fun syncRecent(db: SqlcipherSegmentStore, lookbackDays: Int = 7): Int = synchronized(lock) {
+        val tree = Uri.parse(prefs.getString("folder", null) ?: return@synchronized 0)
+        val entries = db.digests.recentDigests(lookbackDays)
+        if (entries.isEmpty()) return@synchronized 0
+
         val parent = Docs.getTreeDocumentId(tree)
         val children = Docs.buildChildDocumentsUriUsingTree(tree, parent)
         val columns = arrayOf(Docs.Document.COLUMN_DISPLAY_NAME, Docs.Document.COLUMN_DOCUMENT_ID)
-        val existing = checkNotNull(resolver.query(children, columns, null, null, null)).use { c ->
+        val existingByName = HashMap<String, Uri>()
+        checkNotNull(resolver.query(children, columns, null, null, null)).use { c ->
             while (c.moveToNext()) {
-                val display = c.getString(0)
-                if (display == name || display == "$name.md" || display == legacyName || display == "$legacyName.md") {
-                    return@use Docs.buildDocumentUriUsingTree(tree, c.getString(1))
+                val display = c.getString(0) ?: continue
+                val docId = c.getString(1) ?: continue
+                existingByName[display] = Docs.buildDocumentUriUsingTree(tree, docId)
+            }
+        }
+
+        val coach = db.digests.recentCoachMetrics(100)
+        val healthByDay = db.health.recent().associateBy { it.day }
+        var exported = 0
+        for ((day, markdown) in entries) {
+            val content = VaultNote.render(day, markdown, db.digests.actionItems(day), coach, healthByDay[day])
+            val name = "$day-EchoStone.md"
+            val legacyName = "$day-EchoVault.md"
+            val existing = existingByName[name]
+                ?: existingByName["$name.md"]
+                ?: existingByName[legacyName]
+                ?: existingByName["$legacyName.md"]
+            if (existing != null) {
+                val currentText = resolver.openInputStream(existing)?.bufferedReader()?.use { it.readText() }
+                    ?: error("Unable to read existing Obsidian note $name")
+                val headerLines = currentText.lineSequence().take(3).toList()
+                check(
+                    headerLines.size == 3 &&
+                        headerLines[0] == "---" &&
+                        headerLines[1] == "date: $day" &&
+                        (headerLines[2] == "source: EchoStone" || headerLines[2] == "source: EchoVault")
+                )
+                if (currentText == content) {
+                    exported++
+                    continue
                 }
             }
-            null
+            val target = existing ?: checkNotNull(
+                Docs.createDocument(resolver, Docs.buildDocumentUriUsingTree(tree, parent), "text/markdown", name)
+            )
+            checkNotNull(resolver.openOutputStream(target, "wt")).use { it.write(content.toByteArray()) }
+            existingByName[name] = target
+            exported++
         }
-        if (existing != null) {
-            check(resolver.openInputStream(existing)?.bufferedReader()?.use {
-                val first = it.readLine()
-                val second = it.readLine()
-                val third = it.readLine()
-                first == "---" && second == "date: $day" && (third == "source: EchoStone" || third == "source: EchoVault")
-            } == true)
-        }
-        val target = existing ?: checkNotNull(Docs.createDocument(
-            resolver, Docs.buildDocumentUriUsingTree(tree, parent), "text/markdown", name
-        ))
-        checkNotNull(resolver.openOutputStream(target, "wt")).use { it.write(content.toByteArray()) }
+        exported
     }
 
     private companion object { val lock = Any() }

@@ -15,12 +15,28 @@ class V4UiStateTest {
         assertEquals(listOf(true, null), rows.filter { it.target == SetupTarget.SCOPE }.map { it.ready })
         assertEquals(false, rows.first().ready)
         assertEquals(true, rows.single { it.target == SetupTarget.MODELS }.ready)
-        assertNull(rows.single { it.target == SetupTarget.VAULT }.ready)
+        assertNull(rows.single { it.target == SetupTarget.VOIP_SCOPE }.ready)
         assertFalse(state.copy(backgroundRestricted = true).readiness().last { it.target == SetupTarget.APP }.ready!!)
 
         val fullScope = state.copy(systemUiHookConnected = true, voipHookConnected = true)
         assertEquals(listOf(true, true), fullScope.readiness().filter { it.target == SetupTarget.SCOPE }.map { it.ready })
-        assertEquals(true, fullScope.readiness().single { it.target == SetupTarget.VAULT }.ready)
+        assertEquals(true, fullScope.readiness().single { it.target == SetupTarget.VOIP_SCOPE }.ready)
+    }
+
+    @Test fun batch5UiContractsAndStates() {
+        val ui = File("src/main/kotlin/com/melonhu/echovault/ui")
+        val briefing = File(ui, "Briefing.kt").readText()
+        assertFalse("Briefing must not claim Wi-Fi is required for digest", "充电 + 熄屏 + Wi-Fi" in briefing)
+        assertTrue("Daily briefing supports manual DIGEST trigger", "AiTaskStage.DIGEST" in briefing)
+
+        // Default TimelineState tracks totalSegments so empty filtered results won't falsely claim zero recordings.
+        val hiddenDefault = TimelineState(totalSegments = 4L)
+        assertTrue(hiddenDefault.hits.isEmpty())
+        assertEquals(4L, hiddenDefault.totalSegments)
+
+        // Hybrid semantic search is automatically bypassed when categorical filters are active.
+        assertFalse(SearchFilters(term = "项目", hybrid = true, speaker = "张三").related)
+        assertTrue(SearchFilters(term = "项目", hybrid = true).related)
     }
 
     @Test fun mapRetainsQuestionAndFilters() {

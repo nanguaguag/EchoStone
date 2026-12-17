@@ -4,6 +4,37 @@
 
 ## Current Status
 
+### Batch 5: Sound Map Performance, Core UI Polish, Insights, Memo, Evidence, Custody & SOS · 2026-12-17
+
+1. **Sound Map `SlippyTileCache` & `BuiltInSoundMapCanvas` (`SoundMapScreen.kt`, `TimelineViewModel.kt`, `PlaceSampler.kt`)**:
+   - Preserved `DEFAULT_SOUND_MAP_STREET_TILES = true` and `DEFAULT_SOUND_MAP_ZOOM = 17f` (ADR-025), synced `PlaceSampler` docstrings, and wrapped `anchorPlaceToCurrentLocation()` in `runCatching`.
+   - Added discrete `TileGridWindow` loading keys + 120 ms debounce, out-of-viewport tile pruning in `loadedTiles`, `ConcurrentHashMap` in-flight request deduplication, `Semaphore(4)` HTTP concurrency cap, bounded streaming reads (`<= 512 KB`), corrupt tile self-healing delete + atomic temp-file writes, and 20 MB disk LRU eviction (`SlippyTileCache.selectLruEvictions`).
+   - Added legacy/non-geo filter chips in `FullScreenSoundMapSubpage`, preserved selection & camera pan position across background refreshes, surfaced DB load errors, and hoisted dashed trajectory `PathEffect` outside `Canvas`.
+2. **Voiceprints, Onboarding, Settings, Navigation & Timeline UX (`VoiceprintManagerScreen.kt`, `TimelineViewModel.kt`, `MemoryScreen.kt`, `OnboardingFlow.kt`, `SettingsHub.kt`, `ReadinessChecklist.kt`, `DebugConsoleScreen.kt`, `VaultSettings.kt`, `AboutScreen.kt`, `VaultComponents.kt`, `DiagnosticsViewModel.kt`, `ModelDownloadManager.kt`, `MainActivity.kt`, `SqlcipherSegmentStore.kt`)**:
+   - Added `TimelineState.totalSegments` + `SqlcipherSegmentStore.visibleSegmentCount()` so `EchoHome` avoids falsely reporting `"还没有录音记忆"` when recordings are hidden by default `minTokens = 2` (offering `"显示全部录音"`), corrected `hybrid` chip display when filters bypass vector search, auto-cleared stale `filters.speaker`, refreshed open `Conversation` turns/frames cleanly (with `lastConversationRow` across exit transition and expanded `"失败"`/`"不足"` banner matching), added `onDismiss` to `InlineStatusBanner`, and refreshed timeline/AI pipeline after `enroll()`.
+   - Added `perAsset` Mutex locking + active connection `disconnect()` on pause/cancel (`ModelDownloadManager` + `TimelineViewModel`), lightweight `refreshModelPresence()` for `SettingsHub` navigation (deferring full SHA-256 to `verifyModelsOnFirstOpen()` / manual refresh), `busy` guards & error surfacing in `VoiceprintManagerScreen`, full-row accessible `SettingSwitchRow.toggleable()`, license text reset in `AboutScreen`, duplicate `VoiceSettings` load removal, `IllegalStateException`/`GeneralSecurityException` guards in `DiagnosticsViewModel.refreshVault()`, and `clearPins()` error handling.
+   - Added `SetupTarget.VOIP_SCOPE` in `ReadinessChecklist` (keeping clicks on `SYSTEM` screen pointing to `VoipScopeStatusCard` and skipping duplicate ZIP export when already installed), reciprocal `preferHotword` / `notificationsGranted` blocker hints in `DebugConsoleScreen`, and `OnboardingFlow` `BackHandler`, preserved `ramModeChoice` on skip/serialized `completeOnboarding()`, cellular download override, IPC error banner, and permanent permission denial detection opening App Settings.
+3. **Insights, Classroom, Evidence, Memo, Cold Key Custody & Playback/SOS (`Briefing.kt`, `BriefingSync.kt`, `MarkdownVaultSync.kt`, `DigestStore.kt`, `Classroom.kt`, `EvidenceActions.kt`, `EvidenceAnchorManager.kt`, `ColdKeyCustody.kt`, `MemoDisguiseScreen.kt`, `EncryptedOpusPlayer.kt`, `SosActivity.kt`, `SosContextCollector.kt`, `SosShareProvider.kt`)**:
+   - Fixed `Briefing` manual `DIGEST` trigger button, removed outdated `+ Wi-Fi` claim, isolated per-item rollback in `toggleAction()`, cleared stale errors on `reload()`, decoupled first Obsidian folder bind in `BriefingSync`, and added 7-day backfill sync (`MarkdownVaultSync.syncRecent` + `DigestStore.recentDigests`).
+   - Raised `Classroom` history notes limit to `10` with scrollable detail dialog and clean cancellation status reset on `ON_PAUSE`.
+   - Added `busy` lock & disabled online TSA submission when `hasResponse == true` in `EvidenceActions`; verified digests before writing SAF streams in `EvidenceAnchorManager.export()` and persisted DB TSQ/TSR only after `submitOnline()` verification passes; enabled `ColdKeyCustody` hardware keystore recovery/re-wrap (`assertHardwareBacked`, `clearEscrow()` + `"解除托管"` UI); upgraded `MemoStore` with lock serialization, unique `.tmp` atomic writes, `.bak` corrupt-recovery, application-scoped writes, and debounced editor auto-save; wrapped `EncryptedOpusPlayer` `AudioTrack.STATE_INITIALIZED` inside `try/finally` with `minBuf`-based drain wait; updated `SosActivity` `NetworkCallback` (`onCapabilitiesChanged` + `runOnUiThread`), `SosContextCollector` multi-provider location + `(flags & 4)=0`, and `SosShareProvider` `projection`/`OpenableColumns.SIZE`.
+4. **Verification (`bash scripts/verify_v4_device.sh`, `task-935`)**:
+   ```text
+   1/1 Test #1: echovault_dsp_host_tests ......... Passed 0.08 sec (ECHOVAULT_HAS_OPUS=1)
+   app [136, 0, 0, 0]
+   xposed-module [21, 0, 0, 0]
+   PASS Xposed runtime
+   PASS arm64-v8a 21425888 bytes, 8 libraries, signature, identity, ZIP and Xposed (EchoDebug)
+   PASS x86_64 23315500 bytes, 8 libraries, signature, identity, ZIP and Xposed (EchoDebug)
+   PASS arm64-v8a 21429204 bytes, 8 libraries, signature, identity, ZIP and Xposed (com.melonhu.echovault)
+   PASS module 34139737 bytes (+8 pre-extracted libs in system/priv-app/EchoVault/lib/arm64/)
+   PENDING_DEVICE no device accessed during host checks
+   ```
+
+Next focus — Batch 6: Native C++20 DSP / JNI hardening, edge resource leaks & dead code cleanup, external `JAVA_HOME` respect in `scripts/verify_v4_device.sh`, and final full verification.
+
+---
+
 ### Batch 4: `:guardian` Capture Resilience, Single-Point Config Sync & `libxposed` 102 Refactor · 2026-12-17
 
 1. **`:guardian` Capture Loop Resilience & Single-Point Config Sync (`EchoKeepAliveService.kt`, `VoiceCallRecorder.kt`, `GuardianControlService.kt`, `IGuardianControl.aidl`, `RecordingStartPolicy.kt`, `SceneSettings.kt`, `LsposedServiceBridge.kt`, `EchoBridgeProvider.kt`, `KwsTriggerDetector.kt`, `AudioHealthTagger.kt`, `Classroom.kt`, `RuntimeRegistry.kt`, `GuardianControlClient.kt`, `DiagnosticsViewModel.kt`, `TimelineViewModel.kt`, `SettingsHub.kt`, `MemoryScreen.kt`)**:

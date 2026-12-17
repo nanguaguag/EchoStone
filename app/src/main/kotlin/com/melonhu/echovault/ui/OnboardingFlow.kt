@@ -1,10 +1,15 @@
 package com.melonhu.echovault.ui
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import android.text.format.Formatter
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
+import androidx.core.app.ActivityCompat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -77,6 +82,7 @@ import kotlinx.coroutines.withContext
 internal object OnboardingPrefs {
     private const val PREF_NAME = "onboarding_prefs"
     private const val KEY_COMPLETED = "completed"
+    private const val KEY_PERM_PROMPTED = "perm_prompted"
 
     suspend fun isCompleted(context: Context): Boolean = withContext(Dispatchers.IO) {
         runCatching {
@@ -95,6 +101,22 @@ internal object OnboardingPrefs {
                 .commit()
         }
     }
+
+    fun isPermissionPrompted(context: Context): Boolean = runCatching {
+        context.createDeviceProtectedStorageContext()
+            .getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_PERM_PROMPTED, false)
+    }.getOrDefault(false)
+
+    fun markPermissionPromptedSync(context: Context) {
+        runCatching {
+            context.createDeviceProtectedStorageContext()
+                .getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_PERM_PROMPTED, true)
+                .apply()
+        }
+    }
 }
 
 @Composable
@@ -102,7 +124,8 @@ internal fun OnboardingFlow(
     diagnostics: DiagnosticsUiState,
     actions: GuardianActions,
     timelineVm: TimelineViewModel,
-    onComplete: (startGuardian: Boolean) -> Unit
+    permissionResultTick: Int = 0,
+    onComplete: (ramMode: Boolean, startGuardian: Boolean) -> Unit
 ) {
     val context = LocalContext.current
     val activity = LocalActivity.current as? MainActivity
@@ -111,10 +134,22 @@ internal fun OnboardingFlow(
     var ramModeChoice by rememberSaveable { mutableStateOf(diagnostics.dashcam) }
     var ramModeUserTouched by rememberSaveable { mutableStateOf(false) }
     var chainSenseAfterTokens by rememberSaveable { mutableStateOf(false) }
+    var allowCellularOnce by rememberSaveable { mutableStateOf(false) }
+    var permPrompted by rememberSaveable { mutableStateOf(OnboardingPrefs.isPermissionPrompted(context)) }
+
+    BackHandler(enabled = step > 0) {
+        step--
+    }
+
+    LaunchedEffect(permissionResultTick) {
+        if (permissionResultTick > 0 || OnboardingPrefs.isPermissionPrompted(context)) {
+            permPrompted = OnboardingPrefs.isPermissionPrompted(context)
+        }
+    }
 
     LaunchedEffect(Unit) {
         actions.onRefresh()
-        timelineVm.models()
+        timelineVm.refreshModelPresence()
     }
     LaunchedEffect(diagnostics.pid, diagnostics.dashcam) {
         if (!ramModeUserTouched && diagnostics.pid > 0) {
@@ -129,12 +164,14 @@ internal fun OnboardingFlow(
         if (chainSenseAfterTokens && tokensReady && !tokensRunning) {
             chainSenseAfterTokens = false
             if (!senseReadyGlobal && !senseRunning) {
-                timelineVm.download(ModelManager.sense, timelineState.wifiOnlyDownload)
+                val wifiOnly = !allowCellularOnce && timelineState.wifiOnlyDownload
+                timelineVm.download(ModelManager.sense, wifiOnly)
             }
         }
     }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         actions.onRefresh()
+        permPrompted = OnboardingPrefs.isPermissionPrompted(context)
     }
 
     val isPrivilegedUser = diagnostics.privileges.systemInstall || diagnostics.bridgeApiVersion != null
@@ -173,7 +210,17 @@ internal fun OnboardingFlow(
                         )
                     }
                 }
-                TextButton(onClick = { onComplete(false) }) { Text("跳过") }
+                TextButton(onClick = { onComplete(ramModeChoice, false) }) { Text("跳过") }
+            }
+
+            diagnostics.ipcError?.let { err ->
+                InlineStatusBanner(
+                    message = err,
+                    icon = Icons.Outlined.Info,
+                    tone = BadgeTone.Error,
+                    onDismiss = actions.onDismissIpcError,
+                    modifier = Modifier.padding(bottom = 8.dp)
+                )
             }
 
             // Step content
@@ -202,7 +249,19 @@ internal fun OnboardingFlow(
                             )
                             2 -> StepPermissions(
                                 diagnostics = diagnostics,
+                                permPrompted = permPrompted,
                                 onRequestPermissions = actions.onRequestPermissions,
+                                onOpenAppSettings = {
+                                    activity?.gate?.suppressNextStopLock()
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(
+                                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                                Uri.fromParts("package", context.packageName, null)
+                                            )
+                                        )
+                                    }.onFailure { activity?.gate?.clearSuppressedStopLock() }
+                                },
                                 onOpenBattery = {
                                     activity?.gate?.suppressNextStopLock()
                                     runCatching {
@@ -224,18 +283,20 @@ internal fun OnboardingFlow(
                                 diagnostics = diagnostics,
                                 timelineState = timelineState,
                                 onToggleStealth = actions.onToggleStealthMode,
-                                onDownloadSenseVoice = {
-                                    val wifi = timelineState.wifiOnlyDownload
+                                onDownloadSenseVoice = { allowCellular ->
+                                    allowCellularOnce = allowCellular
+                                    val wifiOnly = !allowCellular && timelineState.wifiOnlyDownload
                                     if (timelineState.models[ModelManager.tokens.name] != true) {
                                         chainSenseAfterTokens = true
-                                        timelineVm.download(ModelManager.tokens, wifi)
+                                        timelineVm.download(ModelManager.tokens, wifiOnly)
                                     } else {
                                         chainSenseAfterTokens = false
-                                        timelineVm.download(ModelManager.sense, wifi)
+                                        timelineVm.download(ModelManager.sense, wifiOnly)
                                     }
                                 },
                                 onPauseDownload = {
                                     chainSenseAfterTokens = false
+                                    allowCellularOnce = false
                                     timelineVm.pauseDownload()
                                 }
                             )
@@ -279,14 +340,11 @@ internal fun OnboardingFlow(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Button(
-                            onClick = {
-                                if (!diagnostics.serviceRunning) actions.onDashcam(ramModeChoice)
-                                onComplete(true)
-                            },
+                            onClick = { onComplete(ramModeChoice, true) },
                             modifier = Modifier.fillMaxWidth()
                         ) { Text("开启守护并进入") }
                         TextButton(
-                            onClick = { onComplete(false) },
+                            onClick = { onComplete(ramModeChoice, false) },
                             modifier = Modifier.fillMaxWidth()
                         ) { Text("先逛逛，稍后再开") }
                     }
@@ -453,12 +511,20 @@ private fun WelcomePillar(icon: ImageVector, title: String, subtitle: String) {
 @Composable
 private fun StepPermissions(
     diagnostics: DiagnosticsUiState,
+    permPrompted: Boolean,
     onRequestPermissions: () -> Unit,
+    onOpenAppSettings: () -> Unit,
     onOpenBattery: () -> Unit
 ) {
+    val activity = LocalActivity.current
     val micOk = diagnostics.privileges.recordAudioGranted
     val notifyOk = diagnostics.privileges.notificationsGranted
     val batteryOk = diagnostics.dozeExempt
+    val micPermanentlyDenied = !micOk && permPrompted && activity != null &&
+        !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.RECORD_AUDIO)
+    val notifyPermanentlyDenied = !notifyOk && permPrompted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        activity != null &&
+        !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.POST_NOTIFICATIONS)
 
     Text("开启基础权限", style = MaterialTheme.typography.headlineMedium)
     Text(
@@ -472,16 +538,16 @@ private fun StepPermissions(
             title = "麦克风权限（必需）",
             subtitle = "用于环境音与课堂字幕采集",
             granted = micOk,
-            actionLabel = "授权",
-            onAction = onRequestPermissions
+            actionLabel = if (micPermanentlyDenied) "去系统设置" else "授权",
+            onAction = if (micPermanentlyDenied) onOpenAppSettings else onRequestPermissions
         )
         VaultDivider()
         PermissionRow(
             title = "通知权限（推荐）",
             subtitle = "防止系统清理后台录音服务",
             granted = notifyOk,
-            actionLabel = "授权",
-            onAction = onRequestPermissions
+            actionLabel = if (notifyPermanentlyDenied) "去系统设置" else "授权",
+            onAction = if (notifyPermanentlyDenied) onOpenAppSettings else onRequestPermissions
         )
         VaultDivider()
         PermissionRow(
@@ -493,7 +559,16 @@ private fun StepPermissions(
         )
     }
 
-    if (!micOk) {
+    if (micPermanentlyDenied || notifyPermanentlyDenied) {
+        InlineStatusBanner(
+            message = "部分权限已被系统永久拒绝，请前往系统「应用信息 → 权限」手动开启后返回。",
+            icon = Icons.Outlined.Info,
+            tone = BadgeTone.Warning,
+            action = {
+                TextButton(onClick = onOpenAppSettings) { Text("前往设置") }
+            }
+        )
+    } else if (!micOk) {
         FilledTonalButton(
             onClick = onRequestPermissions,
             modifier = Modifier.fillMaxWidth()
@@ -626,7 +701,7 @@ private fun StepAdvancedAndModel(
     diagnostics: DiagnosticsUiState,
     timelineState: TimelineState,
     onToggleStealth: (Boolean) -> Unit,
-    onDownloadSenseVoice: () -> Unit,
+    onDownloadSenseVoice: (allowCellular: Boolean) -> Unit,
     onPauseDownload: () -> Unit
 ) {
     val context = LocalContext.current
@@ -635,6 +710,7 @@ private fun StepAdvancedAndModel(
     val activeTransfer = timelineState.downloads[ModelManager.sense.name]
         ?: timelineState.downloads[ModelManager.tokens.name]
     val anyDownloading = timelineState.downloads.values.any { it.running }
+    val onUnmeteredWifi = com.melonhu.echovault.core.ai.ModelDownloadManager.unmetered(context)
 
     Text("离线转写与增强", style = MaterialTheme.typography.headlineMedium)
     Text(
@@ -670,11 +746,32 @@ private fun StepAdvancedAndModel(
                     Text("暂停下载")
                 }
             } else {
-                FilledTonalButton(
-                    onClick = onDownloadSenseVoice,
-                    enabled = !anyDownloading,
-                    modifier = Modifier.fillMaxWidth()
-                ) { Text("现在下载核心转写引擎") }
+                val wifiBlocked = timelineState.wifiOnlyDownload && !onUnmeteredWifi
+                if (wifiBlocked) {
+                    InlineStatusBanner(
+                        message = "当前未连接 Wi-Fi，默认设置仅在 Wi-Fi 下下载。",
+                        icon = Icons.Outlined.Info,
+                        tone = BadgeTone.Warning
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (!wifiBlocked) {
+                        FilledTonalButton(
+                            onClick = { onDownloadSenseVoice(false) },
+                            enabled = !anyDownloading,
+                            modifier = Modifier.weight(1f)
+                        ) { Text(if (activeTransfer != null) "继续下载转写引擎" else "现在下载核心转写引擎") }
+                    } else {
+                        OutlinedButton(
+                            onClick = { onDownloadSenseVoice(true) },
+                            enabled = !anyDownloading,
+                            modifier = Modifier.weight(1f)
+                        ) { Text("使用移动流量下载") }
+                    }
+                }
             }
         }
         if (timelineState.models[ModelManager.silero.name] != true) {

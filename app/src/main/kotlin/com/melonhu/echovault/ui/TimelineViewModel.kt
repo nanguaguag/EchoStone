@@ -27,7 +27,12 @@ import com.melonhu.echovault.crypto.ColdKeyCustody
 import com.melonhu.echovault.storage.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.File
+import java.net.HttpURLConnection
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 internal data class SearchFilters(
     val term: String = "", val source: String? = null, val emotion: String? = null, val anchor: String? = null,
@@ -49,6 +54,7 @@ internal data class ForegroundAsrProgress(
 internal data class TimelineState(
     val filters: SearchFilters = SearchFilters(),
     val hits: List<Triple<SegmentRecord, String, Long>> = emptyList(),
+    val totalSegments: Long = 0L,
     val conflicts: Set<String> = emptySet(),
     val speakers: List<String> = emptyList(),
     val cells: List<String> = emptyList(),
@@ -128,6 +134,8 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
 
     fun filters(value: SearchFilters) = mutable.update { it.copy(filters = value) }
 
+    fun dismissStatus() = mutable.update { it.copy(status = "") }
+
     suspend fun places(key: String, days: Int) = withContext(Dispatchers.IO) {
         val until = System.currentTimeMillis() + 1
         val from = if (days <= 0) 0L else until - days * 86400000L
@@ -141,9 +149,11 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
     }
 
     suspend fun anchorPlaceToCurrentLocation(placeKey: String): Pair<Double, Double>? = withContext(Dispatchers.IO) {
-        val coords = com.melonhu.echovault.audio.PlaceSampler(app).currentLastKnownCoords() ?: return@withContext null
-        store.savePlaceCoord(placeKey, coords.first, coords.second)
-        (coords.first / 100_000.0) to (coords.second / 100_000.0)
+        runCatching {
+            val coords = com.melonhu.echovault.audio.PlaceSampler(app).currentLastKnownCoords() ?: return@withContext null
+            store.savePlaceCoord(placeKey, coords.first, coords.second)
+            (coords.first / 100_000.0) to (coords.second / 100_000.0)
+        }.getOrNull()
     }
 
     private suspend fun load(filter: SearchFilters) {
@@ -173,12 +183,33 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
             val speakers = store.facets(true)
             val cells = store.facets(false) + store.wifiPlaces()
             val conflicts = store.conflictUuids()
+            val totalSegments = runCatching { store.visibleSegmentCount() }.getOrDefault(results.size.toLong())
+            val openSelected = state.value.selected
+            val refreshedTurns = openSelected?.let { sel ->
+                runCatching { store.transcripts.utterancesForSegment(sel.segmentUuid) }.getOrNull()
+            }
             mutable.update {
                 if (it.filters == filter) {
                     val clearedStatus = if (it.status == "暂时无法读取加密索引") "" else it.status
+                    val nextFilters = if (it.filters.speaker != null && it.filters.speaker !in speakers) {
+                        it.filters.copy(speaker = null)
+                    } else {
+                        it.filters
+                    }
+                    val nextSelected = it.selected?.let { sel ->
+                        results.firstOrNull { (r, _, _) -> r.id == sel.id }?.first ?: sel
+                    }
                     it.copy(
-                        hits = results, conflicts = conflicts, anchors = anchors,
-                        speakers = speakers, cells = cells, status = clearedStatus
+                        filters = nextFilters,
+                        hits = results,
+                        totalSegments = totalSegments,
+                        conflicts = conflicts,
+                        anchors = anchors,
+                        speakers = speakers,
+                        cells = cells,
+                        turns = if (it.selected != null && refreshedTurns != null) refreshedTurns else it.turns,
+                        selected = nextSelected,
+                        status = clearedStatus
                     )
                 } else it
             }
@@ -478,9 +509,12 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
                             } else it
                         }
                         load(state.value.filters)
+                        runCatching { ManualAiCoordinator.refresh(app) }
                         return@launch
                     }
                 }
+                load(state.value.filters)
+                runCatching { ManualAiCoordinator.refresh(app) }
                 mutable.update {
                     it.copy(
                         status = if (self) "已登记「本人 · $clean」，新转写将自动识别"
@@ -597,21 +631,38 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
     private val downloadLock = Any()
     private val downloadJobs = mutableMapOf<String, Job>()
     private val pausedPayloads = mutableSetOf<String>()
+    private val activeConnections = mutableMapOf<String, HttpURLConnection>()
+    private val assetLocks = ConcurrentHashMap<String, Mutex>()
+    private val initialModelsVerified = AtomicBoolean(false)
+
+    private fun assetMutex(payloadName: String): Mutex =
+        assetLocks.computeIfAbsent(payloadName) { Mutex() }
 
     fun pauseDownload() {
-        synchronized(downloadLock) { pausedPayloads.addAll(downloadJobs.keys) }
+        val toDisconnect = synchronized(downloadLock) {
+            pausedPayloads.addAll(downloadJobs.keys)
+            downloadJobs.keys.mapNotNull { activeConnections[it] }
+        }
+        if (toDisconnect.isNotEmpty()) {
+            viewModelScope.launch(Dispatchers.IO) {
+                toDisconnect.forEach { conn -> runCatching { conn.disconnect() } }
+            }
+        }
     }
 
     fun cancelDownload(asset: ModelAsset) {
         val payloadName = Downloads.payload(asset).name
-        val running = synchronized(downloadLock) {
+        val (running, conn) = synchronized(downloadLock) {
             pausedPayloads.remove(payloadName)
-            downloadJobs.remove(payloadName)
+            downloadJobs.remove(payloadName) to activeConnections[payloadName]
         }
         running?.cancel()
         viewModelScope.launch(Dispatchers.IO) {
+            runCatching { conn?.disconnect() }
             running?.join()
-            File(storage.ceModelsDir(), "$payloadName.part").delete()
+            assetMutex(payloadName).withLock {
+                File(storage.ceModelsDir(), "$payloadName.part").delete()
+            }
             mutable.update { it.copy(downloads = it.downloads - asset.name) }
         }
     }
@@ -631,18 +682,30 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
                 }
                 report("连接中", true)
                 try {
-                    Downloads.fetch(storage.ceModelsDir(), asset, {
-                        ensureActive()
-                        val now = android.os.SystemClock.elapsedRealtime()
-                        if (synchronized(downloadLock) { payloadName in pausedPayloads }) throw Pause()
-                        if (wifi && now - checked >= 500) {
-                            checked = now
-                            if (!Downloads.unmetered(app)) throw Pause()
-                        }
-                    }) {
-                        if (it - bytes >= 262144 || it == target.size) {
-                            bytes = it
-                            report(if (it == target.size) "正在校验" else "下载中", true)
+                    assetMutex(payloadName).withLock {
+                        Downloads.fetch(
+                            dir = storage.ceModelsDir(),
+                            asset = asset,
+                            active = {
+                                ensureActive()
+                                val now = android.os.SystemClock.elapsedRealtime()
+                                if (synchronized(downloadLock) { payloadName in pausedPayloads }) throw Pause()
+                                if (wifi && now - checked >= 500) {
+                                    checked = now
+                                    if (!Downloads.unmetered(app)) throw Pause()
+                                }
+                            },
+                            onConnectionChanged = { conn ->
+                                synchronized(downloadLock) {
+                                    if (conn != null) activeConnections[payloadName] = conn
+                                    else activeConnections.remove(payloadName)
+                                }
+                            }
+                        ) {
+                            if (it - bytes >= 262144 || it == target.size) {
+                                bytes = it
+                                report(if (it == target.size) "正在校验" else "下载中", true)
+                            }
                         }
                     }
                     ensureActive()
@@ -656,10 +719,16 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
                 } catch (_: Pause) {
                     report("已暂停，请检查网络", false)
                 } catch (_: Exception) {
-                    if (isActive) report("失败，请检查网络、空间或文件版本", false)
+                    val wasPaused = synchronized(downloadLock) { payloadName in pausedPayloads }
+                    if (wasPaused) {
+                        report("已暂停，可随时继续", false)
+                    } else if (isActive) {
+                        report("失败，请检查网络、空间或文件版本", false)
+                    }
                 } finally {
                     val selfJob = currentCoroutineContext()[Job]
                     synchronized(downloadLock) {
+                        activeConnections.remove(payloadName)
                         if (downloadJobs[payloadName] === selfJob) {
                             downloadJobs.remove(payloadName)
                             pausedPayloads.remove(payloadName)
@@ -672,40 +741,106 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
         job.start()
     }
 
-    fun models(asset: ModelAsset? = null, uri: Uri? = null, delete: Boolean = false) {
+    fun refreshModelPresence() {
         viewModelScope.launch(Dispatchers.IO) {
-            mutable.update { it.copy(status = "正在校验本地模型…") }
+            val modelsDir = storage.ceModelsDir()
+            val modelsMap = ModelManager.assets.associate { asset ->
+                val f = File(modelsDir, asset.name)
+                asset.name to (f.isFile && f.length() == asset.size)
+            }
+            val savedKws = runCatching {
+                app.getSharedPreferences("kws", 0).getString("phrase", "").orEmpty()
+            }.getOrDefault("")
+            val savedWifiOnly = runCatching {
+                app.getSharedPreferences("model_prefs", 0).getBoolean("wifi_only", true)
+            }.getOrDefault(true)
+            val savedTranscription = TranscriptionPrefs.load(app)
+            mutable.update { current ->
+                current.copy(
+                    models = modelsMap,
+                    kwsPhrase = savedKws,
+                    wifiOnlyDownload = savedWifiOnly,
+                    transcriptionSettings = savedTranscription
+                )
+            }
+        }
+    }
+
+    fun verifyModelsOnFirstOpen() {
+        if (initialModelsVerified.compareAndSet(false, true)) {
+            models(verifyAllChecksums = true)
+        } else {
+            refreshModelPresence()
+        }
+    }
+
+    fun models(
+        asset: ModelAsset? = null,
+        uri: Uri? = null,
+        delete: Boolean = false,
+        verifyAllChecksums: Boolean = true
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            if (verifyAllChecksums || asset != null) {
+                mutable.update { it.copy(status = "正在校验本地模型…") }
+            }
             try {
                 val manager = ModelManager(storage)
-                if (asset != null && uri != null) {
-                    manager.install(asset) { requireNotNull(app.contentResolver.openInputStream(uri)) }
-                    if (asset == ModelManager.qwen) {
-                        com.melonhu.echovault.core.ai.LocalLlmEngine.invalidateVerifyCache(app)
+                if (asset != null) {
+                    val payloadName = Downloads.payload(asset).name
+                    val (running, conn) = synchronized(downloadLock) {
+                        pausedPayloads.remove(payloadName)
+                        downloadJobs.remove(payloadName) to activeConnections[payloadName]
                     }
-                    if (asset in ModelManager.kws && !ModelManager.kws.all { manager.installed(it) }) {
-                        app.getSharedPreferences("kws", 0).edit().remove("phrase").commit()
-                        runCatching {
-                            com.melonhu.echovault.ipc.GuardianControlClient(app).call { it.setLiveKwsPhrase("") }
+                    running?.cancel()
+                    runCatching { conn?.disconnect() }
+                    running?.join()
+                    assetMutex(payloadName).withLock {
+                        if (uri != null) {
+                            manager.install(asset) { requireNotNull(app.contentResolver.openInputStream(uri)) }
+                            if (asset == ModelManager.qwen) {
+                                com.melonhu.echovault.core.ai.LocalLlmEngine.invalidateVerifyCache(app)
+                            }
+                            if (asset in ModelManager.kws && !ModelManager.kws.all { manager.installed(it) }) {
+                                app.getSharedPreferences("kws", 0).edit().remove("phrase").commit()
+                                runCatching {
+                                    com.melonhu.echovault.ipc.GuardianControlClient(app).call { it.setLiveKwsPhrase("") }
+                                }
+                            }
+                            ManualAiCoordinator.clearBlockedAutoStages()
+                        } else if (delete) {
+                            java.nio.file.Files.deleteIfExists(File(storage.ceModelsDir(), asset.name).toPath())
+                            java.nio.file.Files.deleteIfExists(
+                                File(storage.ceModelsDir(), "$payloadName.part").toPath()
+                            )
+                            if (asset == ModelManager.qwen) {
+                                com.melonhu.echovault.core.ai.LocalLlmEngine.invalidateVerifyCache(app)
+                            }
+                            if (asset in ModelManager.kws && !ModelManager.kws.all { manager.installed(it) }) {
+                                app.getSharedPreferences("kws", 0).edit().remove("phrase").commit()
+                                runCatching {
+                                    com.melonhu.echovault.ipc.GuardianControlClient(app).call { it.setLiveKwsPhrase("") }
+                                }
+                            }
+                            ManualAiCoordinator.clearBlockedAutoStages()
                         }
                     }
-                    ManualAiCoordinator.clearBlockedAutoStages()
-                } else if (asset != null && delete) {
-                    java.nio.file.Files.deleteIfExists(File(storage.ceModelsDir(), asset.name).toPath())
-                    java.nio.file.Files.deleteIfExists(
-                        File(storage.ceModelsDir(), Downloads.payload(asset).name + ".part").toPath()
-                    )
-                    if (asset == ModelManager.qwen) {
-                        com.melonhu.echovault.core.ai.LocalLlmEngine.invalidateVerifyCache(app)
-                    }
-                    if (asset in ModelManager.kws && !ModelManager.kws.all { manager.installed(it) }) {
-                        app.getSharedPreferences("kws", 0).edit().remove("phrase").commit()
-                        runCatching {
-                            com.melonhu.echovault.ipc.GuardianControlClient(app).call { it.setLiveKwsPhrase("") }
-                        }
-                    }
-                    ManualAiCoordinator.clearBlockedAutoStages()
                 }
-                val models = ModelManager.assets.associate { it.name to runCatching { manager.verified(it) }.isSuccess }
+                if (verifyAllChecksums && asset == null) {
+                    initialModelsVerified.set(true)
+                }
+                val modelsDir = storage.ceModelsDir()
+                val models = ModelManager.assets.associate { item ->
+                    val ok = when {
+                        verifyAllChecksums -> runCatching { manager.verified(item) }.isSuccess
+                        item == asset && !delete -> runCatching { manager.verified(item) }.isSuccess
+                        else -> {
+                            val f = File(modelsDir, item.name)
+                            f.isFile && f.length() == item.size
+                        }
+                    }
+                    item.name to ok
+                }
                 val savedKws = runCatching {
                     app.getSharedPreferences("kws", 0).getString("phrase", "").orEmpty()
                 }.getOrDefault("")
@@ -726,7 +861,7 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
                         kwsPhrase = savedKws,
                         wifiOnlyDownload = savedWifiOnly,
                         transcriptionSettings = savedTranscription,
-                        status = "校验完成"
+                        status = if (verifyAllChecksums || asset != null) "校验完成" else current.status
                     )
                 }
             } catch (_: Exception) {

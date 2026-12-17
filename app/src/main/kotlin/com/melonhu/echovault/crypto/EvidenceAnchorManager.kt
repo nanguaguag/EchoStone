@@ -109,18 +109,31 @@ internal class EvidenceAnchorManager(
         )
     }
 
-    fun prepare(id: Long): ByteArray {
+    private class PreparedEvidence(
+        val uuid: String,
+        val sealedHex: String,
+        val audio: ByteArray,
+        val imprint: ByteArray,
+        val req: ByteArray
+    )
+
+    private fun buildRequest(id: Long): PreparedEvidence {
         val row = pinned(id)
         val file = source(row)
         val sealed = file.inputStream().use { digest(it) }
         val audio = RandomAccessFile(file, "r").use { fd -> storage.keys().audio.open(fd).use { digest(it) } }
         val imprint = sha256(sealed + audio)
         val req = EvidenceToken.request(imprint)
+        return PreparedEvidence(row.segmentUuid, sealed.hex(), audio, imprint, req)
+    }
+
+    fun prepare(id: Long): ByteArray {
+        val built = buildRequest(id)
         storage.withPublicationLock {
-            require(pinned(id).segmentUuid == row.segmentUuid)
-            store.saveEvidence(row.segmentUuid, sealed.hex(), audio, req)
+            require(pinned(id).segmentUuid == built.uuid)
+            store.saveEvidence(built.uuid, built.sealedHex, built.audio, built.req)
         }
-        return req
+        return built.req
     }
 
     /** Explicit user-initiated HTTPS RFC 3161 submission to an owner-chosen TSA URL. */
@@ -129,7 +142,7 @@ internal class EvidenceAnchorManager(
         require(uri.scheme == "https" && !uri.host.isNullOrBlank() && uri.userInfo == null)
         val existing = runCatching { store.evidence(pinned(id).segmentUuid) }.getOrNull()
         check(existing?.response == null) { "Timestamp proof already anchored" }
-        val req = prepare(id)
+        val built = buildRequest(id)
         val connection = connect(uri)
         val response = try {
             connection.instanceFollowRedirects = false
@@ -139,7 +152,7 @@ internal class EvidenceAnchorManager(
             connection.doOutput = true
             connection.setRequestProperty("Content-Type", "application/timestamp-query")
             connection.setRequestProperty("Accept", "application/timestamp-reply")
-            connection.outputStream.use { it.write(req) }
+            connection.outputStream.use { it.write(built.req) }
             check(connection.responseCode == 200) { "TSA HTTP ${connection.responseCode}" }
             val ct = connection.contentType?.lowercase()
             require(ct == null || ct.startsWith("application/timestamp-reply")) { "Unexpected TSA Content-Type" }
@@ -159,7 +172,13 @@ internal class EvidenceAnchorManager(
         } finally {
             connection.disconnect()
         }
-        return accept(id, req, response, signer)
+        val genTime = EvidenceToken.verify(built.req, response, built.imprint, signer)
+        storage.withPublicationLock {
+            check(pinned(id).segmentUuid == built.uuid)
+            store.saveEvidence(built.uuid, built.sealedHex, built.audio, built.req)
+            store.saveToken(built.uuid, built.imprint, built.req, response)
+        }
+        return genTime
     }
 
     fun accept(id: Long, request: ByteArray?, response: ByteArray, signer: X509Certificate): Long {
@@ -176,45 +195,57 @@ internal class EvidenceAnchorManager(
 
     /** Explicit user export to a caller-selected stream. Closes the destination. */
     fun export(id: Long, destination: OutputStream, includeDecryptedAudio: Boolean = false) {
-        val row = pinned(id)
-        val proof = store.evidence(row.segmentUuid)
-        val token = requireNotNull(proof.response)
-        val request = requireNotNull(proof.request)
-        val file = source(row)
-        ZipOutputStream(destination).use { zip ->
-            zip.putNextEntry(ZipEntry("record.opus.enc"))
-            val sealed = file.inputStream().use { digest(it, zip) }
-            require(sha256(sealed + proof.audio).contentEquals(proof.imprint))
-            zip.closeEntry()
+        try {
+            val row = pinned(id)
+            val proof = store.evidence(row.segmentUuid)
+            val token = requireNotNull(proof.response)
+            val request = requireNotNull(proof.request)
+            val file = source(row)
+            val preSealed = file.inputStream().use { digest(it) }
+            require(sha256(preSealed + proof.audio).contentEquals(proof.imprint))
             if (includeDecryptedAudio) {
-                zip.putNextEntry(ZipEntry("record.opus"))
-                val plainDigest = RandomAccessFile(file, "r").use { fd ->
-                    storage.keys().audio.open(fd).use { digest(it, zip) }
+                val prePlain = RandomAccessFile(file, "r").use { fd ->
+                    storage.keys().audio.open(fd).use { digest(it) }
                 }
-                require(plainDigest.contentEquals(proof.audio))
-                zip.closeEntry()
+                require(prePlain.contentEquals(proof.audio))
             }
-            val manifest = buildString {
-                appendLine("EchoStone RFC 3161 Evidence Bundle v1")
-                appendLine("segment_uuid=${row.segmentUuid}")
-                appendLine("sealed_sha256=${sealed.hex()}")
-                appendLine("audio_sha256=${proof.audio.hex()}")
-                appendLine("imprint_formula=SHA256(raw_bytes(sealed_sha256) || raw_bytes(audio_sha256))")
-                appendLine("imprint_sha256=${proof.imprint.hex()}")
-                appendLine("includes_decrypted_opus=$includeDecryptedAudio")
-            }.toByteArray()
-            for ((name, bytes) in listOf(
-                "record.tsq" to request,
-                "record.tsr" to token,
-                "audio.sha256" to proof.audio.hex().toByteArray(),
-                "sealed.sha256" to sealed.hex().toByteArray(),
-                "imprint.sha256" to proof.imprint.hex().toByteArray(),
-                "manifest.txt" to manifest
-            )) {
-                zip.putNextEntry(ZipEntry(name))
-                zip.write(bytes)
+            ZipOutputStream(destination).use { zip ->
+                zip.putNextEntry(ZipEntry("record.opus.enc"))
+                val sealed = file.inputStream().use { digest(it, zip) }
+                require(sealed.contentEquals(preSealed))
                 zip.closeEntry()
+                if (includeDecryptedAudio) {
+                    zip.putNextEntry(ZipEntry("record.opus"))
+                    val plainDigest = RandomAccessFile(file, "r").use { fd ->
+                        storage.keys().audio.open(fd).use { digest(it, zip) }
+                    }
+                    require(plainDigest.contentEquals(proof.audio))
+                    zip.closeEntry()
+                }
+                val manifest = buildString {
+                    appendLine("EchoStone RFC 3161 Evidence Bundle v1")
+                    appendLine("segment_uuid=${row.segmentUuid}")
+                    appendLine("sealed_sha256=${sealed.hex()}")
+                    appendLine("audio_sha256=${proof.audio.hex()}")
+                    appendLine("imprint_formula=SHA256(raw_bytes(sealed_sha256) || raw_bytes(audio_sha256))")
+                    appendLine("imprint_sha256=${proof.imprint.hex()}")
+                    appendLine("includes_decrypted_opus=$includeDecryptedAudio")
+                }.toByteArray()
+                for ((name, bytes) in listOf(
+                    "record.tsq" to request,
+                    "record.tsr" to token,
+                    "audio.sha256" to proof.audio.hex().toByteArray(),
+                    "sealed.sha256" to sealed.hex().toByteArray(),
+                    "imprint.sha256" to proof.imprint.hex().toByteArray(),
+                    "manifest.txt" to manifest
+                )) {
+                    zip.putNextEntry(ZipEntry(name))
+                    zip.write(bytes)
+                    zip.closeEntry()
+                }
             }
+        } finally {
+            runCatching { destination.close() }
         }
     }
 }

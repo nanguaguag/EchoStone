@@ -20,6 +20,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -83,13 +84,14 @@ internal fun Classroom() {
     var outline by remember { mutableStateOf("") }
     var quiz by remember { mutableStateOf("") }
     var savedNotes by remember { mutableStateOf(emptyList<ClassroomNote>()) }
+    var viewingNote by remember { mutableStateOf<ClassroomNote?>(null) }
 
     fun loadNotes() {
         scope.launch {
             savedNotes = withContext(Dispatchers.IO) {
                 runCatching {
                     SqlcipherSegmentStore(context, StorageTierManager.create(context)).use {
-                        it.digests.recentClassroomNotes(5)
+                        it.digests.recentClassroomNotes(10)
                     }
                 }.getOrDefault(emptyList())
             }
@@ -98,8 +100,59 @@ internal fun Classroom() {
 
     LaunchedEffect(Unit) { loadNotes() }
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) {
-        job?.cancel()
-        noteJob?.cancel()
+        if (job != null) {
+            job?.cancel()
+            job = null
+        }
+        if (noteJob != null) {
+            noteJob?.cancel()
+            noteJob = null
+        }
+        val currentMsg = status?.first
+        if (currentMsg == "正在使用本地 3B LLM 生成提纲与自测…" ||
+            currentMsg == "实时识别中…" ||
+            currentMsg == "正在准备课堂实时字幕…"
+        ) {
+            status = if (transcript.isNotEmpty()) {
+                "切到后台已暂停生成，保留已转写文字" to BadgeTone.Neutral
+            } else {
+                null
+            }
+        }
+    }
+
+    viewingNote?.let { active ->
+        AlertDialog(
+            onDismissRequest = { viewingNote = null },
+            title = { Text(active.title) },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (active.outlineMarkdown.isNotBlank()) {
+                        Text("课程提纲", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                        Text(active.outlineMarkdown, style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (active.quizMarkdown.isNotBlank()) {
+                        VaultDivider()
+                        Text("课后自测", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                        Text(active.quizMarkdown, style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (active.transcript.isNotBlank()) {
+                        VaultDivider()
+                        Text("课堂字幕原文", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                        Text(active.transcript, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { viewingNote = null }) { Text("关闭") }
+            }
+        )
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -222,6 +275,11 @@ internal fun Classroom() {
                             }
                             loadNotes()
                         } catch (cancel: CancellationException) {
+                            withContext(Dispatchers.Main + NonCancellable) {
+                                if (status?.first == "正在使用本地 3B LLM 生成提纲与自测…") {
+                                    status = "已暂停生成，保留当前字幕" to BadgeTone.Neutral
+                                }
+                            }
                             throw cancel
                         } catch (_: Exception) {
                             withContext(Dispatchers.Main) {
@@ -310,6 +368,7 @@ internal fun Classroom() {
             Text("历史课堂笔记 (${savedNotes.size})", style = MaterialTheme.typography.titleSmall.tabular())
             savedNotes.forEach { saved ->
                 Surface(
+                    onClick = { viewingNote = saved },
                     shape = MaterialTheme.shapes.medium,
                     color = MaterialTheme.colorScheme.surfaceContainer,
                     modifier = Modifier.fillMaxWidth()

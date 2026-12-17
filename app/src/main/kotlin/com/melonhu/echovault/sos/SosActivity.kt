@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -239,11 +240,18 @@ internal class SosActivity : ComponentActivity() {
             val cm = getSystemService(ConnectivityManager::class.java)
             val callback = object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
-                    online = runCatching { SosContextCollector.online(this@SosActivity) }.getOrDefault(false)
+                    val nowOnline = runCatching { SosContextCollector.online(this@SosActivity) }.getOrDefault(false)
+                    runOnUiThread { online = nowOnline }
+                }
+
+                override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                    val nowOnline = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                    runOnUiThread { online = nowOnline }
                 }
 
                 override fun onLost(network: Network) {
-                    online = runCatching { SosContextCollector.online(this@SosActivity) }.getOrDefault(false)
+                    val nowOnline = runCatching { SosContextCollector.online(this@SosActivity) }.getOrDefault(false)
+                    runOnUiThread { online = nowOnline }
                 }
             }
             val registered = runCatching { cm?.registerDefaultNetworkCallback(callback); cm != null }.getOrDefault(false)
