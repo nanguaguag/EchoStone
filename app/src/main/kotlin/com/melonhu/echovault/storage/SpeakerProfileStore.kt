@@ -19,9 +19,22 @@ internal fun normalize(values: FloatArray): FloatArray {
 }
 
 internal class SpeakerProfileStore(private val connection: () -> SQLiteDatabase) {
+    companion object {
+        const val SELF_PREFIX = "本人 · "
+        const val AUTHORIZED_PREFIX = "已授权 · "
+
+        fun validateLabel(raw: String): String {
+            val clean = raw.trim()
+            require(clean.isNotBlank() && clean.length <= 32) { "Speaker label must be 1..32 chars" }
+            require(!clean.startsWith(SELF_PREFIX) && !clean.startsWith(AUTHORIZED_PREFIX)) {
+                "Speaker label must not start with reserved prefix"
+            }
+            return clean
+        }
+    }
+
     fun queue(uuid: String, label: String, self: Boolean) {
-        val clean = label.trim()
-        require(clean.isNotBlank() && clean.length <= 32)
+        val clean = validateLabel(label)
         val profiles = list()
         val prior = profiles.singleOrNull { it.label == clean }
         require(prior != null || profiles.size < 64)
@@ -83,15 +96,37 @@ internal class SpeakerProfileStore(private val connection: () -> SQLiteDatabase)
         }
     }
 
+    private fun demoteOtherSelfProfiles(db: SQLiteDatabase, keepLabel: String, now: Long) {
+        val previousSelf = db.rawQuery(
+            "SELECT label FROM speaker_profiles WHERE role='self' AND label!=?",
+            arrayOf(keepLabel)
+        ).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
+        for (oldLabel in previousSelf) {
+            db.execSQL(
+                "UPDATE speaker_profiles SET role='other', updated_epoch_ms=? WHERE label=?",
+                arrayOf<Any>(now, oldLabel)
+            )
+            db.execSQL(
+                "UPDATE transcript_segments SET speaker_label=? WHERE speaker_label=? OR speaker_label=?",
+                arrayOf("$AUTHORIZED_PREFIX$oldLabel", "$SELF_PREFIX$oldLabel", oldLabel)
+            )
+            db.execSQL(
+                "UPDATE enrollment_queue SET self=0 WHERE label=?",
+                arrayOf(oldLabel)
+            )
+        }
+    }
+
     fun enroll(label: String, self: Boolean, sample: FloatArray) {
+        val clean = validateLabel(label)
         val db = connection()
         db.beginTransaction()
         try {
             val profiles = list()
-            val prior = profiles.singleOrNull { it.label == label }
+            val prior = profiles.singleOrNull { it.label == clean }
             require(prior != null || profiles.size < 64)
             val unit = normalize(sample)
-            val voice = Voice(label, self, unit)
+            val voice = Voice(clean, self, unit)
             if (prior != null) {
                 require(prior.embedding.size == unit.size && prior.self == self)
                 for (i in unit.indices) unit[i] += prior.embedding[i] * prior.count
@@ -99,11 +134,15 @@ internal class SpeakerProfileStore(private val connection: () -> SQLiteDatabase)
             val centroid = runCatching { normalize(unit) }.getOrElse { prior?.embedding ?: normalize(sample) }
             val bytes = ByteBuffer.allocate(centroid.size * 4)
             centroid.forEach { bytes.putFloat(it) }
+            val now = System.currentTimeMillis()
+            if (self) {
+                demoteOtherSelfProfiles(db, clean, now)
+            }
             db.execSQL(
                 "INSERT INTO speaker_profiles(label,role,embedding_blob,updated_epoch_ms,enrolled_sample_count) " +
                     "VALUES(?,?,?,?,?) ON CONFLICT(label) DO UPDATE SET embedding_blob=excluded.embedding_blob," +
                     "updated_epoch_ms=excluded.updated_epoch_ms,enrolled_sample_count=excluded.enrolled_sample_count",
-                arrayOf<Any>(voice.label, if (self) "self" else "other", bytes.array(), System.currentTimeMillis(),
+                arrayOf<Any>(voice.label, if (self) "self" else "other", bytes.array(), now,
                     (prior?.count ?: 0) + 1)
             )
             db.setTransactionSuccessful()
@@ -127,31 +166,14 @@ internal class SpeakerProfileStore(private val connection: () -> SQLiteDatabase)
             if (!exists) return false
             val now = System.currentTimeMillis()
             if (isSelf) {
-                val previousSelf = db.rawQuery(
-                    "SELECT label FROM speaker_profiles WHERE role='self' AND label!=?",
-                    arrayOf(label)
-                ).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
-                for (oldLabel in previousSelf) {
-                    db.execSQL(
-                        "UPDATE speaker_profiles SET role='other', updated_epoch_ms=? WHERE label=?",
-                        arrayOf<Any>(now, oldLabel)
-                    )
-                    db.execSQL(
-                        "UPDATE transcript_segments SET speaker_label=? WHERE speaker_label=?",
-                        arrayOf("已授权 · $oldLabel", "本人 · $oldLabel")
-                    )
-                    db.execSQL(
-                        "UPDATE enrollment_queue SET self=0 WHERE label=?",
-                        arrayOf(oldLabel)
-                    )
-                }
+                demoteOtherSelfProfiles(db, label, now)
                 db.execSQL(
                     "UPDATE speaker_profiles SET role='self', updated_epoch_ms=? WHERE label=?",
                     arrayOf<Any>(now, label)
                 )
                 db.execSQL(
                     "UPDATE transcript_segments SET speaker_label=? WHERE speaker_label=? OR speaker_label=?",
-                    arrayOf("本人 · $label", "已授权 · $label", label)
+                    arrayOf("$SELF_PREFIX$label", "$AUTHORIZED_PREFIX$label", label)
                 )
                 db.execSQL("UPDATE enrollment_queue SET self=1 WHERE label=?", arrayOf(label))
             } else {
@@ -160,8 +182,8 @@ internal class SpeakerProfileStore(private val connection: () -> SQLiteDatabase)
                     arrayOf<Any>(now, label)
                 )
                 db.execSQL(
-                    "UPDATE transcript_segments SET speaker_label=? WHERE speaker_label=?",
-                    arrayOf("已授权 · $label", "本人 · $label")
+                    "UPDATE transcript_segments SET speaker_label=? WHERE speaker_label=? OR speaker_label=?",
+                    arrayOf("$AUTHORIZED_PREFIX$label", "$SELF_PREFIX$label", label)
                 )
                 db.execSQL("UPDATE enrollment_queue SET self=0 WHERE label=?", arrayOf(label))
             }

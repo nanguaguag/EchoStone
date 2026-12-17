@@ -4,6 +4,36 @@
 
 ## Current Status
 
+### Batch 3: Magisk Privileged Native-Lib Packaging & SQLCipher Locks/Query Integrity · 2026-12-17
+
+1. **Magisk `/system/priv-app` Native-Lib Pre-Extraction & Packaging Security (`app/build.gradle.kts`, `magisk-module/customize.sh`, `MagiskModuleExporter.kt`, `scripts/verify_v2_apks.py`)**:
+   - Added `prepareMagiskNativeLibs` in `app/build.gradle.kts` and pre-extraction support in `MagiskModuleExporter` so compressed (`extractNativeLibs=true` / `useLegacyPackaging=true`) APK `lib/<abi>/*.so` binaries are unpacked into `system/priv-app/EchoVault/lib/arm64/` (or `x86_64`) inside the Magisk module ZIP, validated and `0755`-permissioned by `customize.sh` to prevent clean-flash `UnsatisfiedLinkError`.
+   - Removed duplicate `assets.srcDir` in `app/build.gradle.kts`, enabled `isShrinkResources = true` on `release`, added optional `-PechoMagiskVariant=release` non-`debuggable` Magisk module packaging (with safe keystore fallback & ComposeMapping API 37 ASM guard, verified `16,197,967 B` release APK / `29,002,090 B` release module ZIP), and replaced hardcoded `build-tools/36.0.0` with dynamic resolution.
+   - Enforced production `applicationId == "com.melonhu.echovault"` in `MagiskModuleExporter.exportToDownloads()` and queried back actual saved MediaStore `DISPLAY_NAME`.
+   - Updated `scripts/verify_v2_apks.py` to auto-detect host platform/`llvm-readelf` & build-tools and verify priv-app native library parity plus permissions/sysconfig XMLs inside `--module` ZIPs.
+2. **SQLCipher Concurrency & Query Integrity (`SqlcipherSegmentStore.kt`, `segment_schema.sql`, `SpeakerProfileStore.kt`, `TranscriptStore.kt`, `TimelineViewModel.kt`)**:
+   - Wrapped `pruneMissingLocalSegments()` inside `storage.withPublicationLock` and re-verified `relative_path` & disk absence inside the deletion transaction before pruning rows.
+   - Upgraded SQLCipher schema to v13 (`place_coords.manual INTEGER NOT NULL DEFAULT 0`) so explicit manual anchors (`savePlaceCoord`) take precedence over historical segment `avg(lat_e5)`, while `insert()` only upserts `place_coords` on new rows (`row != -1L`) `WHERE place_coords.manual=0`.
+   - Trimmed `term` in `timeline()` before computing FTS5 codepoint length (preventing `>= 3` whitespace FTS5 `bm25` `SQLiteException`), applied `minTokens` consistently in `related()` + `TimelineViewModel`, and added `(flags & 4)=0` soft-delete guards to `facets(true)`, `conflictUuids()`, `anchors()`, and `TranscriptStore.searchSql()`.
+   - Rejected reserved speaker prefixes (`"本人 · "`, `"已授权 · "`) in `SpeakerProfileStore.validateLabel()`, demoted existing `self` profiles when `enroll()` creates a new `self`, and cleaned bare speaker labels alongside `"本人 · $label"` in `setSelf(false)`.
+3. **Verification (`bash scripts/verify_v4_device.sh`, `task-457` & `-PechoMagiskVariant=release`, `task-453`)**:
+   ```text
+   1/1 Test #1: echovault_dsp_host_tests ......... Passed 0.08 sec (ECHOVAULT_HAS_OPUS=1)
+   app [132, 0, 0, 0]
+   xposed-module [17, 0, 0, 0]
+   PASS Xposed runtime
+   PASS arm64-v8a 21349220 bytes, 8 libraries, signature, identity, ZIP and Xposed (EchoDebug)
+   PASS x86_64 23238832 bytes, 8 libraries, signature, identity, ZIP and Xposed (EchoDebug)
+   PASS arm64-v8a 21352072 bytes, 8 libraries, signature, identity, ZIP and Xposed (com.melonhu.echovault)
+   PASS module 34061852 bytes (+8 pre-extracted libs in system/priv-app/EchoVault/lib/arm64/)
+   Release check (-PechoMagiskVariant=release): arm64-v8a 16197967 bytes, module 29002090 bytes PASS
+   PENDING_DEVICE no device accessed during host checks
+   ```
+
+Next focus — Batch 4: `:guardian` capture resilience, single-point config sync, and `libxposed` 102 VoIP/SystemServer refactor.
+
+---
+
 ### Batch 2: Offline AI Pipeline State Machine, Cross-Process Policy & Hardware Gates (`ADR-025`) · 2026-12-17
 
 1. **Cross-Process Policy Single Source of Truth & `ACTION_SCREEN_ON` Guard (`AiBatchPolicy.kt`, `AiInferenceService.kt`, `IAiInference.aidl`, `LocalLlmEngine.kt`, `SenseVoiceAsrEngine.kt`)**:

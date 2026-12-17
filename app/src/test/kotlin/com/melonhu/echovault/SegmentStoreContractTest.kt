@@ -1,5 +1,6 @@
 package com.melonhu.echovault
 
+import com.melonhu.echovault.boot.MagiskModuleExporter
 import com.melonhu.echovault.storage.CallDirection
 import com.melonhu.echovault.storage.PeerMetadata
 import com.melonhu.echovault.storage.SegmentIndex
@@ -106,12 +107,53 @@ class SegmentStoreContractTest {
         val statements = com.melonhu.echovault.storage.SqlcipherSegmentStore.schemaStatements(schema)
         assertTrue(statements.any { it.contains("idx_segments_start_ms") })
         assertTrue(statements.any { it.contains("idx_segments_tier") })
+        assertTrue(statements.any { it.contains("place_coords") && it.contains("manual INTEGER NOT NULL DEFAULT 0") })
         for (stmt in statements) {
             if (!stmt.uppercase().startsWith("CREATE TRIGGER")) {
                 assertEquals("Each non-trigger DDL chunk must hold exactly one statement: $stmt",
                     1, stmt.count { it == ';' })
             }
         }
+    }
+
+    @Test
+    fun magiskExporterAbiMappingAndPublicationLockSerialization() {
+        assertEquals("arm64", MagiskModuleExporter.libArchDirForAbi("arm64-v8a"))
+        assertEquals("x86_64", MagiskModuleExporter.libArchDirForAbi("x86_64"))
+        assertEquals(
+            "arm64-v8a",
+            MagiskModuleExporter.selectPrimaryAbi(setOf("arm64-v8a", "x86_64"), arrayOf("arm64-v8a", "x86_64"))
+        )
+
+        val de = temp.newFolder("deLock")
+        val ce = temp.newFolder("ceLock")
+        val storage = StorageTierManager(de, { ce }, { true })
+        val enteredSecond = java.util.concurrent.CountDownLatch(1)
+        val firstHolding = java.util.concurrent.CountDownLatch(1)
+        val releaseFirst = java.util.concurrent.CountDownLatch(1)
+        val overlap = java.util.concurrent.atomic.AtomicBoolean(false)
+        val t1 = Thread {
+            storage.withPublicationLock {
+                firstHolding.countDown()
+                releaseFirst.await(2, java.util.concurrent.TimeUnit.SECONDS)
+                if (enteredSecond.count == 0L) overlap.set(true)
+            }
+        }
+        val t2 = Thread {
+            firstHolding.await(2, java.util.concurrent.TimeUnit.SECONDS)
+            storage.withPublicationLock {
+                enteredSecond.countDown()
+            }
+        }
+        t1.start()
+        t2.start()
+        Thread.sleep(60)
+        assertEquals(1L, enteredSecond.count)
+        releaseFirst.countDown()
+        t1.join(2000)
+        t2.join(2000)
+        assertEquals(0L, enteredSecond.count)
+        assertFalse(overlap.get())
     }
 
     private fun ceRecord(uuid: String, start: Long) = deRecord(uuid, start).copy(

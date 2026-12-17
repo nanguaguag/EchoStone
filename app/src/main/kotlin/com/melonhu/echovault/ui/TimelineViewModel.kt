@@ -163,7 +163,7 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
                     }.getOrNull()
                 } else null
                 currentCoroutineContext().ensureActive()
-                runCatching { store.related(lexical, query) }.getOrDefault(lexical)
+                runCatching { store.related(lexical, query, minTokens = filter.minTokens) }.getOrDefault(lexical)
             } else lexical
             val elapsed = VerificationMetrics.now() - start
             if (term.codePointCount(0, term.length) >= 3) {

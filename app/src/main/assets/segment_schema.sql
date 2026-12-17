@@ -163,5 +163,6 @@ CREATE TABLE IF NOT EXISTS place_coords (
     place_key TEXT PRIMARY KEY NOT NULL,
     lat_e5 INTEGER NOT NULL,
     lon_e5 INTEGER NOT NULL,
-    updated_epoch_ms INTEGER NOT NULL
+    updated_epoch_ms INTEGER NOT NULL,
+    manual INTEGER NOT NULL DEFAULT 0
 );

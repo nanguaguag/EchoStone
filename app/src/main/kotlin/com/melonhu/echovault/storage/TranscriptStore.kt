@@ -115,6 +115,7 @@ internal class TranscriptStore(private val connection: () -> SQLiteDatabase) {
             append(" JOIN audio_segments a ON a.segment_uuid=t.segment_uuid")
             if (fts) append(" JOIN transcript_fts ON transcript_fts.rowid=t.id WHERE transcript_fts MATCH ?")
             else append(" WHERE instr(lower(t.text),lower(?))>0")
+            append(" AND (a.flags & 4)=0")
             if (filter) append(" AND a.foreground_app_pkg=?")
             append(" ORDER BY ")
             if (fts) append("bm25(transcript_fts),")

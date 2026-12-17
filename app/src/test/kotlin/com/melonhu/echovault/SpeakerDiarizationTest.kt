@@ -3,6 +3,7 @@ package com.melonhu.echovault
 import com.melonhu.echovault.core.ai.ModelManager
 import com.melonhu.echovault.core.ai.SpeakerClusters
 import com.melonhu.echovault.core.ai.trimSilenceForEmbedding
+import com.melonhu.echovault.storage.SpeakerProfileStore
 import com.melonhu.echovault.storage.Voice
 import com.melonhu.echovault.storage.normalize
 import org.junit.Assert.*
@@ -93,5 +94,19 @@ class SpeakerDiarizationTest {
             )
         )
         assertEquals(listOf("未识别", "本人 · 测试", "未识别", "说话人 A"), batch)
+    }
+
+    @Test
+    fun speakerLabelValidationRejectsReservedPrefixes() {
+        assertEquals("张三", SpeakerProfileStore.validateLabel("  张三  "))
+        assertThrows(IllegalArgumentException::class.java) {
+            SpeakerProfileStore.validateLabel("${SpeakerProfileStore.SELF_PREFIX}张三")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            SpeakerProfileStore.validateLabel("${SpeakerProfileStore.AUTHORIZED_PREFIX}李四")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            SpeakerProfileStore.validateLabel("   ")
+        }
     }
 }

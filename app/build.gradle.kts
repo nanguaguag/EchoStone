@@ -1,6 +1,8 @@
 import org.gradle.api.tasks.bundling.Zip
 import java.net.URI
 import java.security.MessageDigest
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
 
 plugins {
     alias(libs.plugins.android.application)
@@ -25,9 +27,7 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-        sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/magiskAssets"))
-
-    externalNativeBuild {
+        externalNativeBuild {
             cmake {
                 abiFilters += listOf("arm64-v8a", "x86_64")
                 arguments += listOf("-DANDROID_STL=c++_shared")
@@ -38,6 +38,19 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = true
+            isShrinkResources = true
+            val hasReleaseStore = providers.gradleProperty("echoReleaseStoreFile").isPresent
+            signingConfig = if (hasReleaseStore) {
+                signingConfigs.create("release") {
+                    storeFile = file(providers.gradleProperty("echoReleaseStoreFile").get())
+                    storePassword = providers.gradleProperty("echoReleaseStorePassword").orNull
+                    keyAlias = providers.gradleProperty("echoReleaseKeyAlias").orNull
+                    keyPassword = providers.gradleProperty("echoReleaseKeyPassword").orNull
+                }
+            } else {
+                // Allow non-debuggable module verification builds when no local release keystore is present.
+                signingConfigs.getByName("debug")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -194,10 +207,56 @@ dependencies {
     testImplementation(libs.kotlinx.coroutines.test)
 }
 
+val magiskVariant = providers.gradleProperty("echoMagiskVariant").orElse("debug").get()
+require(magiskVariant in setOf("debug", "release")) { "Unsupported echoMagiskVariant: $magiskVariant" }
+val magiskAbi = providers.gradleProperty("echoMagiskAbi").orElse("arm64-v8a").get()
+require(magiskAbi in setOf("arm64-v8a", "x86_64")) { "Unsupported echoMagiskAbi: $magiskAbi" }
+val magiskLibArch = when (magiskAbi) {
+    "arm64-v8a" -> "arm64"
+    "x86_64" -> "x86_64"
+    else -> magiskAbi
+}
+val magiskAssembleTask = if (magiskVariant == "release") "assembleRelease" else "assembleDebug"
+val magiskApkFile = layout.buildDirectory.file("outputs/apk/$magiskVariant/app-$magiskAbi-$magiskVariant.apk")
+
+val prepareMagiskNativeLibs by tasks.registering {
+    val outDir = layout.buildDirectory.dir("intermediates/magisk_native_libs/$magiskVariant/$magiskAbi")
+    val legacyJniPackaging = android.packaging.jniLibs.useLegacyPackaging ?: true
+    dependsOn(magiskAssembleTask)
+    inputs.file(magiskApkFile)
+    inputs.property("abi", magiskAbi)
+    inputs.property("legacyJniPackaging", legacyJniPackaging)
+    outputs.dir(outDir)
+    doLast {
+        val destRoot = outDir.get().asFile
+        destRoot.deleteRecursively()
+        val apkFile = magiskApkFile.get().asFile
+        check(apkFile.isFile) { "Missing APK: ${apkFile.path}" }
+        val prefix = "lib/$magiskAbi/"
+        ZipFile(apkFile).use { zip ->
+            val entries = zip.entries().asSequence()
+                .filter { !it.isDirectory && it.name.startsWith(prefix) && it.name.endsWith(".so") }
+                .toList()
+            val needsExtraction = legacyJniPackaging || entries.any { it.method == ZipEntry.DEFLATED }
+            if (needsExtraction) {
+                val libOut = destRoot.resolve("system/priv-app/EchoVault/lib/$magiskLibArch")
+                libOut.mkdirs()
+                for (entry in entries) {
+                    val soName = entry.name.removePrefix(prefix)
+                    require('/' !in soName && soName.isNotEmpty())
+                    zip.getInputStream(entry).use { input ->
+                        libOut.resolve(soName).outputStream().use { output -> input.copyTo(output) }
+                    }
+                }
+            }
+        }
+    }
+}
+
 tasks.register<Zip>("packageMagiskModule") {
     group = "distribution"
-    description = "Packages debug APK and magisk-module/ into a flashable Magisk/KernelSU ZIP."
-    dependsOn("assembleDebug")
+    description = "Packages $magiskVariant APK, pre-extracted native libraries, and magisk-module/ into a flashable Magisk/KernelSU ZIP."
+    dependsOn(magiskAssembleTask, prepareMagiskNativeLibs)
 
     archiveFileName.set("EchoVault-magisk-${android.defaultConfig.versionName}.zip")
     destinationDirectory.set(layout.buildDirectory.dir("outputs/magisk"))
@@ -205,39 +264,60 @@ tasks.register<Zip>("packageMagiskModule") {
     from(rootProject.layout.projectDirectory.dir("magisk-module")) {
         exclude("**/.DS_Store")
     }
-    val abi = providers.gradleProperty("echoMagiskAbi").orElse("arm64-v8a").get()
-    require(abi in setOf("arm64-v8a", "x86_64"))
-    val apk = layout.buildDirectory.file("outputs/apk/debug/app-$abi-debug.apk")
+    from(prepareMagiskNativeLibs)
     val installId = android.defaultConfig.applicationId
-    inputs.property("targetAbi", abi)
+    inputs.property("targetAbi", magiskAbi)
+    inputs.property("variant", magiskVariant)
     inputs.property("installId", requireNotNull(installId))
     duplicatesStrategy = DuplicatesStrategy.FAIL
     doFirst {
         check(installId == "com.melonhu.echovault") { "Production application ID required" }
-        check(apk.get().asFile.length() in 1L until 30_000_000L)
+        check(magiskApkFile.get().asFile.length() in 1L until 30_000_000L)
     }
-    from(apk) {
+    from(magiskApkFile) {
         rename { "EchoVault.apk" }
         into("system/priv-app/EchoVault")
     }
 }
 
+fun resolveLatestBuildToolsDir(sdkDir: File, configuredVersion: String): File {
+    val buildToolsRoot = sdkDir.resolve("build-tools")
+    val detected = buildToolsRoot.listFiles { f -> f.isDirectory }
+        ?.filter { dir -> dir.resolve("zipalign").exists() && dir.resolve("apksigner").exists() }
+        ?.maxWithOrNull(Comparator { a, b ->
+            val pa = a.name.split('.', '-', '_').map { it.toIntOrNull() ?: 0 }
+            val pb = b.name.split('.', '-', '_').map { it.toIntOrNull() ?: 0 }
+            for (i in 0 until maxOf(pa.size, pb.size)) {
+                val cmp = pa.getOrElse(i) { 0 }.compareTo(pb.getOrElse(i) { 0 })
+                if (cmp != 0) return@Comparator cmp
+            }
+            a.name.compareTo(b.name)
+        })
+    return detected ?: buildToolsRoot.resolve(configuredVersion)
+}
+
 // Incremental APK updates can retain the previous DEX-sized ZIP gap. Repack the
-// two generated debug outputs from scratch without invalidating compilation.
+// generated debug/release outputs from scratch without invalidating compilation.
 val prepareCompactDebugApks by tasks.registering(Delete::class) {
     for (abi in listOf("arm64-v8a", "x86_64")) {
         delete(layout.buildDirectory.file("outputs/apk/debug/app-$abi-debug.apk"))
     }
 }
-tasks.matching { it.name == "packageDebug" }.configureEach {
-    dependsOn(prepareCompactDebugApks)
+tasks.matching { it.name == "packageDebug" || it.name == "packageRelease" }.configureEach {
+    val isReleaseTask = name == "packageRelease"
+    if (!isReleaseTask) dependsOn(prepareCompactDebugApks)
     val compact = rootProject.file("scripts/compact_echo_debug.py")
-    val toolsDir = androidComponents.sdkComponents.sdkDirectory.get().dir("build-tools/36.0.0").asFile
-    val signer = android.signingConfigs.getByName("debug")
+    val sdkDir = androidComponents.sdkComponents.sdkDirectory.get().asFile
+    val configuredTools = android.buildToolsVersion
+    val variantDir = if (isReleaseTask) "release" else "debug"
+    val signingConfigName = if (isReleaseTask && android.signingConfigs.findByName("release") != null) "release" else "debug"
     inputs.file(compact)
     doLast {
+        val toolsDir = resolveLatestBuildToolsDir(sdkDir, configuredTools)
+        val signer = android.signingConfigs.getByName(signingConfigName)
         for (abi in listOf("arm64-v8a", "x86_64")) {
-            val apk = layout.buildDirectory.file("outputs/apk/debug/app-$abi-debug.apk").get().asFile
+            val apk = layout.buildDirectory.file("outputs/apk/$variantDir/app-$abi-$variantDir.apk").get().asFile
+            if (!apk.isFile) continue
             if (apk.length() >= 30_000_000L) {
                 val process = ProcessBuilder(
                     "python3", compact.path, apk.path, toolsDir.path,
@@ -250,7 +330,7 @@ tasks.matching { it.name == "packageDebug" }.configureEach {
                 val report = process.inputStream.bufferedReader().readText()
                 check(process.waitFor() == 0) { "APK compression failed $report" }
             }
-            check(apk.length() in 1L until 30_000_000L) { "Unexpected APK size for $abi: ${apk.length()}" }
+            check(apk.length() in 1L until 30_000_000L) { "Unexpected APK size for $abi ($variantDir): ${apk.length()}" }
         }
     }
 }
@@ -268,4 +348,9 @@ val prepareSearch by tasks.registering(Exec::class) {
 tasks.matching { it.name.startsWith("configureCMake") || it.name == "preBuild" }.configureEach {
     dependsOn(prepareSearch)
 }
+tasks.matching { it.name.contains("ComposeMapping") }.configureEach {
+    // Kotlin 2.3.0 Compose mapping ASM reader rejects API 37 classfile version 69 in release builds.
+    enabled = false
+}
+
 tasks.named("preBuild").configure { dependsOn(syncMagiskTemplateAssets) }

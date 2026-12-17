@@ -40,21 +40,23 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
 
     fun savePlaceCoord(placeKey: String, latE5: Int, lonE5: Int) {
         writable().execSQL(
-            "INSERT OR REPLACE INTO place_coords(place_key,lat_e5,lon_e5,updated_epoch_ms) VALUES(?,?,?,?)",
+            "INSERT OR REPLACE INTO place_coords(place_key,lat_e5,lon_e5,updated_epoch_ms,manual) VALUES(?,?,?,?,1)",
             arrayOf<Any>(placeKey, latE5, lonE5, System.currentTimeMillis())
         )
     }
 
     fun soundMapPoints(fromMs: Long, untilMs: Long): List<SoundMapPoint> {
         val db = readable()
-        val savedCoords = db.rawQuery(
-            "SELECT place_key,lat_e5,lon_e5 FROM place_coords",
+        val manualCoords = mutableMapOf<String, Pair<Double, Double>>()
+        val autoCoords = mutableMapOf<String, Pair<Double, Double>>()
+        db.rawQuery(
+            "SELECT place_key,lat_e5,lon_e5,manual FROM place_coords",
             emptyArray<String>()
         ).use { c ->
-            buildMap {
-                while (c.moveToNext()) {
-                    put(c.getString(0), (c.getInt(1) / 100_000.0) to (c.getInt(2) / 100_000.0))
-                }
+            while (c.moveToNext()) {
+                val coord = (c.getInt(1) / 100_000.0) to (c.getInt(2) / 100_000.0)
+                if (c.getInt(3) != 0) manualCoords[c.getString(0)] = coord
+                else autoCoords[c.getString(0)] = coord
             }
         }
         val args = arrayOf(fromMs.toString(), untilMs.toString())
@@ -69,17 +71,18 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
             buildList {
                 while (c.moveToNext()) {
                     val key = c.getString(0)
+                    val anchored = manualCoords[key]
+                    val fallback = autoCoords[key]
                     val segLat = if (c.isNull(3)) null else c.getDouble(3) / 100_000.0
                     val segLon = if (c.isNull(4)) null else c.getDouble(4) / 100_000.0
-                    val fallback = savedCoords[key]
                     add(
                         SoundMapPoint(
                             key = key,
                             isWifi = isWifi,
                             count = c.getInt(1),
                             latestEpochMs = c.getLong(2),
-                            lat = segLat ?: fallback?.first,
-                            lon = segLon ?: fallback?.second
+                            lat = anchored?.first ?: segLat ?: fallback?.first,
+                            lon = anchored?.second ?: segLon ?: fallback?.second
                         )
                     )
                 }
@@ -96,7 +99,7 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
 
     fun related(
         lexical: List<Triple<SegmentRecord, String, Long>>, embedding: FloatArray?,
-        digestIds: List<Long> = emptyList()
+        digestIds: List<Long> = emptyList(), minTokens: Int = 0
     ): List<Triple<SegmentRecord, String, Long>> {
         val seed = embedding ?: lexical.firstOrNull()?.let { hit ->
             readable().rawQuery(
@@ -118,9 +121,17 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
             "AND t.id IN (" + ids.joinToString(",") { "?" } + ")"
         val hits = readable().rawQuery(sql, ids.map(Long::toString).toTypedArray()).use { c ->
             buildMap {
-                while (c.moveToNext()) put(c.getLong(c.getColumnIndexOrThrow("utterance_id")),
-                    Triple(c.toRecord(), c.getString(c.getColumnIndexOrThrow("text")),
-                        c.getLong(c.getColumnIndexOrThrow("start_offset_ms"))))
+                while (c.moveToNext()) {
+                    val record = c.toRecord()
+                    val text = c.getString(c.getColumnIndexOrThrow("text"))
+                    if (minTokens > 0 && record.asrStatus != 0 && TranscriptTextMetrics.count(text) < minTokens) {
+                        continue
+                    }
+                    put(
+                        c.getLong(c.getColumnIndexOrThrow("utterance_id")),
+                        Triple(record, text, c.getLong(c.getColumnIndexOrThrow("start_offset_ms")))
+                    )
+                }
             }
         }
         return HybridSearchEngine.fuse(lexical, ranked.mapNotNull(hits::get), digestIds.mapNotNull(hits::get))
@@ -229,28 +240,28 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
     override fun insert(record: SegmentRecord): Long {
         val database = writable()
         val row = database.insertWithOnConflict(TABLE, null, record.toValues(), SQLiteDatabase.CONFLICT_IGNORE)
-        val lat = record.latE5
-        val lon = record.lonE5
-        if (lat != null && lon != null) {
-            val now = System.currentTimeMillis()
-            record.cellId?.let {
-                runCatching {
-                    database.execSQL(
-                        "INSERT OR REPLACE INTO place_coords(place_key,lat_e5,lon_e5,updated_epoch_ms) VALUES(?,?,?,?)",
-                        arrayOf<Any>(it, lat, lon, now)
-                    )
+        if (row != -1L) {
+            val lat = record.latE5
+            val lon = record.lonE5
+            if (lat != null && lon != null) {
+                val now = System.currentTimeMillis()
+                val upsertPlaceCoordSql =
+                    "INSERT INTO place_coords(place_key,lat_e5,lon_e5,updated_epoch_ms,manual) VALUES(?,?,?,?,0) " +
+                        "ON CONFLICT(place_key) DO UPDATE SET lat_e5=excluded.lat_e5," +
+                        "lon_e5=excluded.lon_e5,updated_epoch_ms=excluded.updated_epoch_ms WHERE place_coords.manual=0"
+                record.cellId?.let {
+                    runCatching {
+                        database.execSQL(upsertPlaceCoordSql, arrayOf<Any>(it, lat, lon, now))
+                    }
+                }
+                record.wifiSsid?.let {
+                    runCatching {
+                        database.execSQL(upsertPlaceCoordSql, arrayOf<Any>(it, lat, lon, now))
+                    }
                 }
             }
-            record.wifiSsid?.let {
-                runCatching {
-                    database.execSQL(
-                        "INSERT OR REPLACE INTO place_coords(place_key,lat_e5,lon_e5,updated_epoch_ms) VALUES(?,?,?,?)",
-                        arrayOf<Any>(it, lat, lon, now)
-                    )
-                }
-            }
+            return row
         }
-        if (row != -1L) return row
         return database.query(
             TABLE, arrayOf("id"), "segment_uuid = ?", arrayOf(record.segmentUuid), null, null, null
         ).use { cursor ->
@@ -481,19 +492,48 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
     }
 
     /** Removes local CE index rows whose audio file no longer exists and has no cold-archive copy. */
-    fun pruneMissingLocalSegments(audioRoot: File): Int {
-        val missingIds = ArrayList<Long>()
-        readable().rawQuery(
-            "SELECT id, relative_path FROM $TABLE WHERE storage_tier=? AND cold_archive_key IS NULL " +
-                "AND segment_uuid NOT IN (SELECT segment_uuid FROM cold_entries WHERE evicted=1)",
-            arrayOf(StorageTier.CE_HOT_VAULT.storageKey)
-        ).use { c ->
-            while (c.moveToNext()) {
-                val rel = c.getString(1)
-                if (rel.isNullOrBlank() || !File(audioRoot, rel).exists()) missingIds.add(c.getLong(0))
+    fun pruneMissingLocalSegments(audioRoot: File): Int = storage.withPublicationLock {
+        val db = writable()
+        db.beginTransaction()
+        try {
+            val missingIds = ArrayList<Long>()
+            db.rawQuery(
+                "SELECT id, relative_path FROM $TABLE WHERE storage_tier=? AND cold_archive_key IS NULL " +
+                    "AND segment_uuid NOT IN (SELECT segment_uuid FROM cold_entries WHERE evicted=1)",
+                arrayOf(StorageTier.CE_HOT_VAULT.storageKey)
+            ).use { c ->
+                while (c.moveToNext()) {
+                    val rel = c.getString(1)
+                    if (rel.isNullOrBlank() || !File(audioRoot, rel).exists()) missingIds.add(c.getLong(0))
+                }
             }
+            var deleted = 0
+            missingIds.toSet().chunked(500).forEach { batch ->
+                val placeholders = batch.joinToString(",") { "?" }
+                val confirmedIds = ArrayList<Long>(batch.size)
+                db.rawQuery(
+                    "SELECT id, relative_path FROM $TABLE WHERE id IN ($placeholders) " +
+                        "AND storage_tier=? AND cold_archive_key IS NULL",
+                    (batch.map(Long::toString) + StorageTier.CE_HOT_VAULT.storageKey).toTypedArray()
+                ).use { c ->
+                    while (c.moveToNext()) {
+                        val rel = c.getString(1)
+                        if (rel.isNullOrBlank() || !File(audioRoot, rel).exists()) {
+                            confirmedIds.add(c.getLong(0))
+                        }
+                    }
+                }
+                if (confirmedIds.isNotEmpty()) {
+                    val confirmedPh = confirmedIds.joinToString(",") { "?" }
+                    deleted += db.delete(TABLE, "id IN ($confirmedPh)", confirmedIds.map(Long::toString).toTypedArray())
+                }
+            }
+            if (deleted > 0) db.execSQL(TranscriptStore.PRUNE)
+            db.setTransactionSuccessful()
+            deleted
+        } finally {
+            db.endTransaction()
         }
-        return deleteByIds(missingIds)
     }
 
     override fun recentSegments(limit: Int): List<SegmentRecord> {
@@ -522,8 +562,9 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
             "SELECT label FROM speaker_profiles", emptyArray<String>()
         ).use { c -> buildSet { while (c.moveToNext()) add(c.getString(0)) } }
         val raw = readable().rawQuery(
-            "SELECT DISTINCT speaker_label FROM transcript_segments " +
-                "WHERE speaker_label IS NOT NULL AND length(trim(speaker_label)) > 0 ORDER BY 1 LIMIT 48",
+            "SELECT DISTINCT t.speaker_label FROM transcript_segments t " +
+                "JOIN audio_segments a USING(segment_uuid) " +
+                "WHERE (a.flags & 4)=0 AND t.speaker_label IS NOT NULL AND length(trim(t.speaker_label)) > 0 ORDER BY 1 LIMIT 48",
             emptyArray<String>()
         ).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
         return raw.filter { label ->
@@ -542,7 +583,9 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
     ).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
 
     fun conflictUuids(): Set<String> = readable().rawQuery(
-        "SELECT DISTINCT segment_uuid FROM transcript_segments WHERE emotion_tag='ANGRY' LIMIT 200",
+        "SELECT DISTINCT t.segment_uuid FROM transcript_segments t " +
+            "JOIN audio_segments a USING(segment_uuid) " +
+            "WHERE (a.flags & 4)=0 AND t.emotion_tag='ANGRY' LIMIT 200",
         emptyArray<String>()
     ).use { c -> buildSet { while (c.moveToNext()) add(c.getString(0)) } }
 
@@ -553,8 +596,9 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
         minTokens: Int = 0
     ): List<Triple<SegmentRecord, String, Long>> {
         val args = mutableListOf<String>()
-        val fts = term.codePointCount(0, term.length) >= 3
-        val browsingAll = term.isBlank() && emotion == null && speaker == null
+        val queryTerm = term.trim()
+        val fts = queryTerm.codePointCount(0, queryTerm.length) >= 3
+        val browsingAll = queryTerm.isEmpty() && emotion == null && speaker == null
         val fetchLimit = if (minTokens > 0) 320 else 100
         val sql = buildString {
             if (browsingAll) {
@@ -576,9 +620,9 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
             if (pinnedOnly) {
                 append("AND (a.flags & ${SegmentRecord.FLAG_PINNED})!=0 ")
             }
-            if (term.isNotBlank()) {
+            if (queryTerm.isNotEmpty()) {
                 append(if (fts) "AND transcript_fts MATCH ? " else "AND instr(lower(t.text),lower(?))>0 ")
-                args.add(if (fts) TranscriptStore.quotePhrase(term) else term)
+                args.add(if (fts) TranscriptStore.quotePhrase(queryTerm) else queryTerm)
             }
             if (source != null) {
                 append("AND a.source_type=? ")
@@ -634,8 +678,8 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
     }
 
     fun anchors(): List<String> = readable().rawQuery(
-        "SELECT foreground_app_pkg FROM audio_segments WHERE foreground_app_pkg IS NOT NULL " +
-            "UNION SELECT bt_device_name FROM audio_segments WHERE bt_device_name IS NOT NULL LIMIT 30",
+        "SELECT foreground_app_pkg FROM audio_segments WHERE (flags & 4)=0 AND foreground_app_pkg IS NOT NULL " +
+            "UNION SELECT bt_device_name FROM audio_segments WHERE (flags & 4)=0 AND bt_device_name IS NOT NULL LIMIT 30",
         emptyArray<String>()
     ).use { cursor -> buildList { while (cursor.moveToNext()) add(cursor.getString(0)) } }
 
@@ -812,7 +856,7 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
                         val schema = context.assets.open("segment_schema.sql").bufferedReader().use { it.readText() }
                         schemaStatements(schema).forEach { db.execSQL(it) }
                         if (legacy.exists()) importRows(legacy, db)
-                        db.version = 12
+                        db.version = 13
                         db.setTransactionSuccessful()
                     } finally {
                         db.endTransaction()
@@ -823,7 +867,7 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
             }
             val db = connect(target, key)
             try {
-                if (db.version in 2..11) {
+                if (db.version in 2..12) {
                     db.beginTransaction()
                     try {
                         val schema = context.assets.open("segment_schema.sql").bufferedReader().use { it.readText() }
@@ -848,6 +892,9 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
                         if (!hasColumn("daily_digest", "updated_epoch_ms")) {
                             db.execSQL("ALTER TABLE daily_digest ADD COLUMN updated_epoch_ms INTEGER NOT NULL DEFAULT 0")
                         }
+                        if (!hasColumn("place_coords", "manual")) {
+                            db.execSQL("ALTER TABLE place_coords ADD COLUMN manual INTEGER NOT NULL DEFAULT 0")
+                        }
                         db.execSQL("DROP VIEW IF EXISTS daily_health_metrics")
                         db.execSQL(
                             "CREATE VIEW daily_health_metrics AS " +
@@ -856,13 +903,13 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
                                 "coalesce(sum(exposure_ms), 0) AS exposure_ms " +
                                 "FROM health_events JOIN audio_segments USING(segment_uuid) WHERE (flags & 4)=0 GROUP BY day"
                         )
-                        db.version = 12
+                        db.version = 13
                         db.setTransactionSuccessful()
                     } finally {
                         db.endTransaction()
                     }
                 }
-                if (db.version != 12) throw IOException("Unsupported encrypted schema")
+                if (db.version != 13) throw IOException("Unsupported encrypted schema")
                 if (legacy.exists() && !LegacyDatabase.deleteDatabase(legacy)) {
                     throw IOException("Legacy database cleanup failed")
                 }

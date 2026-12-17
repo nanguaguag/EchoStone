@@ -3,6 +3,7 @@
 import argparse
 import os
 from pathlib import Path
+import platform
 import re
 import subprocess
 import tempfile
@@ -10,14 +11,48 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SDK = Path(os.environ["ANDROID_HOME"])
-TOOLS = SDK / "build-tools/36.0.0"
-READELF = SDK / "ndk/28.2.13676358/toolchains/llvm/prebuilt/darwin-x86_64/bin/llvm-readelf"
-IDENTITY = "com.melonhu.echodebug"
 
 
 def require(condition, message):
     if not condition:
         raise SystemExit("FAIL " + message)
+
+
+def resolve_build_tools(sdk_root: Path) -> Path:
+    bt_root = sdk_root / "build-tools"
+    candidates = []
+    if bt_root.is_dir():
+        for child in bt_root.iterdir():
+            if child.is_dir() and (child / "aapt2").exists() and (child / "zipalign").exists():
+                parts = [int(p) if p.isdigit() else 0 for p in re.split(r"[._-]", child.name)]
+                candidates.append((parts, child))
+    require(candidates, f"no usable Android build-tools found under {bt_root}")
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    return candidates[0][1]
+
+
+def resolve_readelf(sdk_root: Path) -> Path:
+    ndk_root = sdk_root / "ndk"
+    ndk_dirs = sorted([d for d in ndk_root.iterdir() if d.is_dir()], reverse=True) if ndk_root.is_dir() else []
+    preferred_host = {
+        "darwin": ["darwin-arm64", "darwin-x86_64"],
+        "linux": ["linux-x86_64", "linux-aarch64"],
+    }.get(platform.system().lower(), [])
+    for ndk_dir in ndk_dirs:
+        prebuilt = ndk_dir / "toolchains/llvm/prebuilt"
+        if not prebuilt.is_dir():
+            continue
+        ordered = [prebuilt / h for h in preferred_host] + sorted(prebuilt.iterdir())
+        for host_dir in ordered:
+            candidate = host_dir / "bin/llvm-readelf"
+            if candidate.exists():
+                return candidate
+    raise SystemExit(f"FAIL llvm-readelf not found under {ndk_root}")
+
+
+TOOLS = resolve_build_tools(SDK)
+READELF = resolve_readelf(SDK)
+IDENTITY = "com.melonhu.echodebug"
 
 
 def run(*args):
@@ -112,6 +147,7 @@ def audit(abi, apk, identity=IDENTITY):
         "server:intercept", "systemui:intercept", "voip:intercept",
     }, f"Xposed callback missing: {sorted(callbacks)}")
     print(f"PASS {abi} {size} bytes, {len(libraries)} libraries, signature, identity, ZIP and Xposed")
+    return libraries
 
 
 if __name__ == "__main__":
@@ -123,11 +159,34 @@ if __name__ == "__main__":
         with zipfile.ZipFile(args.module) as archive, tempfile.TemporaryDirectory() as directory:
             entry = "system/priv-app/EchoVault/EchoVault.apk"
             require([path for path in archive.namelist() if path.endswith(".apk")] == [entry], "APK entries")
-            require(archive.testzip() is None and args.module.stat().st_size < 30_000_000, "module")
-            for script in ("customize.sh", "service.sh", "uninstall.sh"):
-                require(archive.read(script) == (ROOT / "magisk-module" / script).read_bytes(), script)
-            audit(args.abi, Path(archive.extract(entry, directory)), "com.melonhu.echovault")
-            print(f"PASS module {args.module.stat().st_size} bytes")
+            require(archive.testzip() is None and 0 < args.module.stat().st_size < 64_000_000, "module")
+            for required_entry in (
+                "module.prop",
+                "customize.sh",
+                "service.sh",
+                "uninstall.sh",
+                "system/etc/permissions/privapp-permissions-echovault.xml",
+                "system/etc/sysconfig/echovault-sysconfig.xml",
+            ):
+                require(archive.read(required_entry) == (ROOT / "magisk-module" / required_entry).read_bytes(), required_entry)
+            extracted_apk = Path(archive.extract(entry, directory))
+            expected_libs = audit(args.abi, extracted_apk, "com.melonhu.echovault")
+            lib_arch = "arm64" if args.abi == "arm64-v8a" else "x86_64"
+            lib_prefix = f"system/priv-app/EchoVault/lib/{lib_arch}/"
+            zip_libs = {
+                name.removeprefix(lib_prefix): name
+                for name in archive.namelist()
+                if name.startswith(lib_prefix) and name.endswith(".so")
+            }
+            require(expected_libs <= set(zip_libs.keys()),
+                    f"missing pre-extracted priv-app native libs: {sorted(expected_libs - set(zip_libs.keys()))}")
+            with zipfile.ZipFile(extracted_apk) as inner_apk:
+                for so_name in expected_libs:
+                    require(
+                        archive.read(zip_libs[so_name]) == inner_apk.read(f"lib/{args.abi}/{so_name}"),
+                        f"mismatched native lib in module: {so_name}",
+                    )
+            print(f"PASS module {args.module.stat().st_size} bytes (+{len(zip_libs)} pre-extracted libs in {lib_prefix})")
     else:
         for target in ("arm64-v8a", "x86_64"):
             audit(target, ROOT / f"app/build/outputs/apk/debug/app-{target}-debug.apk")
