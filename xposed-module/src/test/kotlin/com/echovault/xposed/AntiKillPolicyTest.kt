@@ -1,9 +1,11 @@
 package com.echovault.xposed
 
+import com.melonhu.echovault.xposed.BuildConfig
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -198,5 +200,24 @@ class AntiKillPolicyTest {
         // Third-party apps' microphone indicators NEVER hidden.
         assertFalse(AntiKillPolicy.shouldHidePrivacyItem(pkg, otherPkg, "TYPE_MICROPHONE", true))
         assertFalse(AntiKillPolicy.shouldHideMicAppOp(pkg, otherPkg, 27, "android:record_audio", true))
+    }
+
+    @Test
+    fun systemServerHelpersReturnArrayListAndPreferTargetIdentityAndRethrowVmErrors() {
+        val listRet = SystemServerHook.safeReturnForReturnType(java.util.ArrayList::class.java)
+        assertTrue(listRet is java.util.ArrayList<*>)
+
+        val identity = SystemServerHook.extractTargetIdentity(listOf("com.android.systemui", BuildConfig.TARGET_PACKAGE))
+        assertEquals(BuildConfig.TARGET_PACKAGE, identity.first)
+
+        val vmBomber = object {
+            @Suppress("unused")
+            fun boom() {
+                throw OutOfMemoryError("simulated OOM")
+            }
+        }
+        assertThrows(OutOfMemoryError::class.java) {
+            XposedReflect.callNoArgMethodOrNull(vmBomber, "boom")
+        }
     }
 }

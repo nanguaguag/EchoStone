@@ -219,16 +219,21 @@ internal object SystemServerHook {
             })
             XposedReflect.hookAllMethods(module, ams, "appDiedLocked", object : XposedInterface.Hooker {
                 override fun intercept(chain: XposedInterface.Chain): Any? {
-                    val result = chain.proceed()
+                    var isGuardian = false
+                    var dyingPid = -1
                     guardCallback {
                         val app = chain.args.firstOrNull() ?: return@guardCallback
                         val (_, procName) = extractTargetIdentity(listOf(app))
                         if (AntiKillPolicy.isGuardianProcess(procName, TARGET_PACKAGE)) {
+                            isGuardian = true
                             ensureProcessRecordFields(app.javaClass)
-                            val dyingPid = prPidField?.getInt(app) ?: (chain.args.getOrNull(1) as? Int ?: -1)
-                            if (dyingPid <= 0 || dyingPid == guardianPid) {
-                                guardianPid = -1
-                            }
+                            dyingPid = prPidField?.getInt(app) ?: (chain.args.getOrNull(1) as? Int ?: -1)
+                        }
+                    }
+                    val result = chain.proceed()
+                    guardCallback {
+                        if (isGuardian && (dyingPid <= 0 || dyingPid == guardianPid)) {
+                            guardianPid = -1
                         }
                     }
                     return result
@@ -497,28 +502,50 @@ internal object SystemServerHook {
             )
         }
 
-    private fun extractTargetIdentity(args: List<Any?>): Pair<String?, String?> {
-        var pkg: String? = null
-        var proc: String? = null
+    internal fun extractTargetIdentity(args: List<Any?>): Pair<String?, String?> {
+        var fallbackPkg: String? = null
+        var fallbackProc: String? = null
+        var targetPkg: String? = null
+        var targetProc: String? = null
         for (arg in args) {
             if (arg == null) continue
             if (arg is String) {
-                if (arg == TARGET_PACKAGE && pkg == null) pkg = arg
-                else if (arg.startsWith("$TARGET_PACKAGE:") && proc == null) proc = arg
+                if (arg == TARGET_PACKAGE) {
+                    targetPkg = arg
+                } else if (arg.startsWith("$TARGET_PACKAGE:")) {
+                    targetProc = arg
+                    targetPkg = TARGET_PACKAGE
+                } else if (looksLikeBarePackageName(arg) && fallbackPkg == null) {
+                    fallbackPkg = arg
+                }
                 continue
             }
             if (!shouldInspectForIdentity(arg)) continue
             val fields = identityFieldsFor(arg.javaClass)
             val pName = fields.processName?.get(arg) as? String
                 ?: fields.altProcessName?.get(arg) as? String
-            if (pName != null && proc == null) proc = pName
+            if (pName != null) {
+                if (AntiKillPolicy.isGuardianProcess(pName, TARGET_PACKAGE) ||
+                    pName == TARGET_PACKAGE || pName.startsWith("$TARGET_PACKAGE:")
+                ) {
+                    targetProc = pName
+                } else if (fallbackProc == null) {
+                    fallbackProc = pName
+                }
+            }
             val info = fields.info?.get(arg) as? ApplicationInfo
-            if (info?.packageName != null && pkg == null) pkg = info.packageName
-            val rawPkg = fields.packageName?.get(arg) as? String
-                ?: fields.altPackageName?.get(arg) as? String
-            if (rawPkg != null && pkg == null) pkg = rawPkg
+            val pkgCandidate = info?.packageName
+                ?: (fields.packageName?.get(arg) as? String)
+                ?: (fields.altPackageName?.get(arg) as? String)
+            if (pkgCandidate != null) {
+                if (pkgCandidate == TARGET_PACKAGE) {
+                    targetPkg = TARGET_PACKAGE
+                } else if (fallbackPkg == null) {
+                    fallbackPkg = pkgCandidate
+                }
+            }
         }
-        return pkg to proc
+        return (targetPkg ?: fallbackPkg) to (targetProc ?: fallbackProc)
     }
 
     private fun extractReason(args: List<Any?>): String? {
@@ -539,12 +566,15 @@ internal object SystemServerHook {
         return value.all { it.isLetterOrDigit() || it == '.' || it == '_' }
     }
 
-    private fun safeReturnFor(chain: XposedInterface.Chain): Any? {
-        val returnType = (chain.executable as? Method)?.returnType
+    private fun safeReturnFor(chain: XposedInterface.Chain): Any? =
+        safeReturnForReturnType((chain.executable as? Method)?.returnType)
+
+    internal fun safeReturnForReturnType(returnType: Class<*>?): Any? {
         return when {
             returnType == Boolean::class.javaPrimitiveType || returnType == Boolean::class.javaObjectType -> false
             returnType == Int::class.javaPrimitiveType || returnType == Int::class.javaObjectType -> 0
             returnType == Long::class.javaPrimitiveType || returnType == Long::class.javaObjectType -> 0L
+            returnType != null && ArrayList::class.java.isAssignableFrom(returnType) -> ArrayList<Any>()
             returnType != null && List::class.java.isAssignableFrom(returnType) -> emptyList<Any>()
             else -> null
         }

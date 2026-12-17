@@ -44,7 +44,9 @@ internal data class GuardianSnapshot(
     val queued: List<String> = emptyList(),
     val minimalNotification: Boolean = true,
     val preferHotword: Boolean = false,
-    val stealthMode: Boolean = false
+    val stealthMode: Boolean = false,
+    val liveKwsActive: Boolean = false,
+    val liveKwsError: String? = null
 ) {
     companion object {
         fun decode(mode: String?, stats: LongArray?, events: Array<String>?) = GuardianSnapshot(
@@ -72,7 +74,9 @@ internal data class GuardianSnapshot(
             queued = b.getStringArray("queue").orEmpty().toList(),
             minimalNotification = b.getBoolean("minimalNotification", true),
             preferHotword = b.getBoolean("preferHotword"),
-            stealthMode = b.getBoolean("stealthMode", false)
+            stealthMode = b.getBoolean("stealthMode", false),
+            liveKwsActive = b.getBoolean("liveKwsActive", false),
+            liveKwsError = b.getString("liveKwsError")
         )
     }
 }

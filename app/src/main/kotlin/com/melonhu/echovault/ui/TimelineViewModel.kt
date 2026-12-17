@@ -682,6 +682,12 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
                     if (asset == ModelManager.qwen) {
                         com.melonhu.echovault.core.ai.LocalLlmEngine.invalidateVerifyCache(app)
                     }
+                    if (asset in ModelManager.kws && !ModelManager.kws.all { manager.installed(it) }) {
+                        app.getSharedPreferences("kws", 0).edit().remove("phrase").commit()
+                        runCatching {
+                            com.melonhu.echovault.ipc.GuardianControlClient(app).call { it.setLiveKwsPhrase("") }
+                        }
+                    }
                     ManualAiCoordinator.clearBlockedAutoStages()
                 } else if (asset != null && delete) {
                     java.nio.file.Files.deleteIfExists(File(storage.ceModelsDir(), asset.name).toPath())
@@ -690,6 +696,12 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
                     )
                     if (asset == ModelManager.qwen) {
                         com.melonhu.echovault.core.ai.LocalLlmEngine.invalidateVerifyCache(app)
+                    }
+                    if (asset in ModelManager.kws && !ModelManager.kws.all { manager.installed(it) }) {
+                        app.getSharedPreferences("kws", 0).edit().remove("phrase").commit()
+                        runCatching {
+                            com.melonhu.echovault.ipc.GuardianControlClient(app).call { it.setLiveKwsPhrase("") }
+                        }
                     }
                     ManualAiCoordinator.clearBlockedAutoStages()
                 }

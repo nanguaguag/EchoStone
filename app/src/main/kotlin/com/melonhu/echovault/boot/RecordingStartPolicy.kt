@@ -31,6 +31,7 @@ internal object RecordingStartPolicy {
     private const val DE_PREFS_NAME = "echovault_de_boot_prefs"
     private const val KEY_GUARDIAN_ARMED = "guardian_armed"
     private const val KEY_MINIMAL_NOTIFICATION = "minimal_notification"
+    private const val KEY_SPEAKER_ANTI_POLLUTION = "speaker_anti_pollution"
     private const val HOTWORD = "prefer_hotword_source"
     @Volatile var sourceRevision = 0L
         private set
@@ -84,6 +85,12 @@ internal object RecordingStartPolicy {
 
     fun isStealthModeInDePrefs(context: Context): Boolean =
         dePrefs(context).getBoolean(KEY_STEALTH_MODE, defaultStealthEnabled())
+
+    fun setSpeakerAntiPollutionInDePrefs(context: Context, enabled: Boolean): Boolean =
+        dePrefs(context).edit().putBoolean(KEY_SPEAKER_ANTI_POLLUTION, enabled).commit()
+
+    fun isSpeakerAntiPollutionInDePrefs(context: Context): Boolean =
+        dePrefs(context).getBoolean(KEY_SPEAKER_ANTI_POLLUTION, true)
 
     fun setStealthModeInDePrefs(context: Context, enabled: Boolean): Boolean =
         dePrefs(context)

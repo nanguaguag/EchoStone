@@ -4,6 +4,34 @@
 
 ## Current Status
 
+### Batch 4: `:guardian` Capture Resilience, Single-Point Config Sync & `libxposed` 102 Refactor · 2026-12-17
+
+1. **`:guardian` Capture Loop Resilience & Single-Point Config Sync (`EchoKeepAliveService.kt`, `VoiceCallRecorder.kt`, `GuardianControlService.kt`, `IGuardianControl.aidl`, `RecordingStartPolicy.kt`, `SceneSettings.kt`, `LsposedServiceBridge.kt`, `EchoBridgeProvider.kt`, `KwsTriggerDetector.kt`, `AudioHealthTagger.kt`, `Classroom.kt`, `RuntimeRegistry.kt`, `GuardianControlClient.kt`, `DiagnosticsViewModel.kt`, `TimelineViewModel.kt`, `SettingsHub.kt`, `MemoryScreen.kt`)**:
+   - Hardened `EchoKeepAliveService.captureAmbient()` and `VoiceCallRecorder.record()`/`worker` to rethrow `CancellationException` before catching general `Exception`s, logging redacted class names and retrying cleanly instead of silently terminating; added `5x 500ms` retries in `VoiceCallRecorder` when `openCallFormat() == null` at call setup.
+   - Persisted `speakerAntiPollutionEnabled` in DE prefs (`RecordingStartPolicy`) and restored on `:guardian` startup; added `IGuardianControl.notifyScenesUpdated()` wired through `SceneRulesSubpage` and `BluetoothMicRouter.notifyScenesUpdated()`, plus `interruptActiveCapture()` on config changes; eliminated main-process direct DE `voip_hooks` writes in `LsposedServiceBridge` in favor of `:guardian` `setVoipHookPackages()`.
+   - Surfaced live KWS open errors and activation state (`liveKwsActive` / `liveKwsError`) across `SherpaLiveKwsBackend.tryOpenDetailed`, `GuardianSnapshot`, and `ModelsSection`; cleared KWS phrase on KWS model asset deletion in `TimelineViewModel.models()`; isolated `AudioHealthTagger` KWS `encodeCustomKeywords()` / `createStream()` / `drainKws()` inside `runCatching` so invalid phrases never crash CED tagging.
+   - Fixed `Classroom` & `GuardianControlService` mic lease: linked death recipient before unlinking old token, removed orphan `setClassroomMicActive()`, verified `acquireClassroomMic()` return value and `AudioRecord.STATE_INITIALIZED`, and `cancelAndJoin()`ed the capture reader before releasing the lease.
+2. **`libxposed` API 102 `VoipAudioHook`, `VoipCaptureReceiver`, `HookEntry`, `SystemServerHook` & `XposedReflect`**:
+   - Added `ReentrancyDepth` (`ThreadLocal<Int>`) guards on `AudioTrack.write` and `AudioRecord.read` to prevent delegated 3-arg/4-arg overloads from duplicating frames or clobbering `ByteBuffer` positions; implemented zero-allocation `AlignedVoipFrameMixer` (20 ms frame pairing with 60 ms single-side holdoff + flush) in `runPipeLoop` to eliminate 1.5x–2x stretch, and switched idle polling to indefinite `LockSupport.park()` until `wakeWorker()`.
+   - Enforced `param.isFirstPackage` in `HookEntry.onPackageReady` and exact `$packageName:` prefix matching in `VoipAudioHook.shouldHookProcess`.
+   - Fixed `VoipCaptureReceiver.acquireAudioPipe()` to stop and `join(500)` any previous worker BEFORE spawning the new `.capture-voip` worker (and recorded native/sink init failures); fixed `SystemServerHook.safeReturnForReturnType` to return `ArrayList<Any>()` for `ArrayList`, prioritized `TARGET_PACKAGE` across all args in `extractTargetIdentity()`, read `appDiedLocked` PID before `chain.proceed()`, and rethrew `VirtualMachineError` across all `XposedReflect` helpers (including unwrapped `InvocationTargetException`).
+3. **Verification (`bash scripts/verify_v4_device.sh`, `task-619`)**:
+   ```text
+   1/1 Test #1: echovault_dsp_host_tests ......... Passed 0.09 sec (ECHOVAULT_HAS_OPUS=1)
+   app [133, 0, 0, 0]
+   xposed-module [21, 0, 0, 0]
+   PASS Xposed runtime
+   PASS arm64-v8a 21358260 bytes, 8 libraries, signature, identity, ZIP and Xposed (EchoDebug)
+   PASS x86_64 23247872 bytes, 8 libraries, signature, identity, ZIP and Xposed (EchoDebug)
+   PASS arm64-v8a 21365212 bytes, 8 libraries, signature, identity, ZIP and Xposed (com.melonhu.echovault)
+   PASS module 34075353 bytes (+8 pre-extracted libs in system/priv-app/EchoVault/lib/arm64/)
+   PENDING_DEVICE no device accessed during host checks
+   ```
+
+Next focus — Batch 5: Sound Map tile cache & performance, VoiceprintManager, OnboardingFlow, SettingsHub, Insights, Classroom, Evidence, Memo, ColdKeyCustody, EncryptedOpusPlayer, and SOS end-to-end polish.
+
+---
+
 ### Batch 3: Magisk Privileged Native-Lib Packaging & SQLCipher Locks/Query Integrity · 2026-12-17
 
 1. **Magisk `/system/priv-app` Native-Lib Pre-Extraction & Packaging Security (`app/build.gradle.kts`, `magisk-module/customize.sh`, `MagiskModuleExporter.kt`, `scripts/verify_v2_apks.py`)**:

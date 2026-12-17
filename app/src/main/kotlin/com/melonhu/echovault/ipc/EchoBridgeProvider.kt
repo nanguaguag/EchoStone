@@ -192,6 +192,7 @@ class EchoBridgeProvider : ContentProvider() {
             return pkg.all { it.isLetterOrDigit() || it == '.' || it == '_' }
         }
 
+        @Synchronized
         fun enabledVoipPackages(context: Context): Set<String> {
             val ownPkg = context.packageName
             val prefs = context.createDeviceProtectedStorageContext()
@@ -201,6 +202,7 @@ class EchoBridgeProvider : ContentProvider() {
                 .toSet()
         }
 
+        @Synchronized
         fun setEnabledVoipPackages(context: Context, packages: Set<String>): Boolean {
             val ownPkg = context.packageName
             val allowed = packages.map { it.trim() }

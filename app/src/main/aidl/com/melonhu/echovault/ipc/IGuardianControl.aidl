@@ -5,7 +5,7 @@ import android.os.Bundle;
 interface IGuardianControl {
     Bundle snapshot();
     boolean setArmed(boolean enabled);
-    void setSpeakerAntiPollution(boolean enabled);
+    boolean setSpeakerAntiPollution(boolean enabled);
     boolean setRamMode(boolean enabled);
     void requestRamFreeze();
     boolean shredActiveCapture();
@@ -19,8 +19,8 @@ interface IGuardianControl {
     boolean setVoipHookPackages(in String[] packages);
     String[] getVoipHookPackages();
     boolean setLiveKwsPhrase(String phrase);
-    void setClassroomMicActive(boolean active);
-    void acquireClassroomMic(IBinder owner);
+    boolean acquireClassroomMic(IBinder owner);
     void releaseClassroomMic(IBinder owner);
     boolean setPreferHotword(boolean enabled);
+    void notifyScenesUpdated();
 }

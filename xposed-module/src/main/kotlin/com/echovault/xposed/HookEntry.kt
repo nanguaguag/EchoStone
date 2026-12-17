@@ -27,6 +27,7 @@ class HookEntry : XposedModule() {
 
     override fun onPackageReady(param: XposedModuleInterface.PackageReadyParam) = guardCallback {
         activeModule = this
+        if (!param.isFirstPackage) return@guardCallback
         val pkg = param.packageName
         when {
             pkg == SYSTEM_UI_PKG -> SystemUiPrivacyHook.init(this, pkg, currentProcessName, param.classLoader)

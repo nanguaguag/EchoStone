@@ -93,4 +93,68 @@ class VoipAudioHookTest {
         guardCallback { throw LinkageError("simulated ART linkage change") }
         guardCallback { throw IllegalStateException("simulated runtime mismatch") }
     }
+
+    @Test
+    fun processFilterRequiresTargetPackagePrefix() {
+        assertFalse(VoipAudioHook.shouldHookProcess("com.tencent.mm", "com.other.app:voip"))
+        assertTrue(VoipAudioHook.shouldHookProcess("com.tencent.mm", "com.tencent.mm:call"))
+    }
+
+    @Test
+    fun reentrancyDepthPreventsNestedOverloadDoubleEnqueue() {
+        val guard = ReentrancyDepth()
+        val captured = mutableListOf<String>()
+        fun writeOverload3Args() {
+            val prev = guard.enter()
+            try {
+                // Delegates internally to 4-arg write overload
+                val innerPrev = guard.enter()
+                try {
+                    if (innerPrev == 0) captured.add("inner")
+                } finally {
+                    guard.exit(innerPrev)
+                }
+                if (prev == 0) captured.add("outer")
+            } finally {
+                guard.exit(prev)
+            }
+        }
+        writeOverload3Args()
+        assertEquals(listOf("outer"), captured)
+        // Fresh subsequent call on same thread starts cleanly at depth 0 again.
+        assertEquals(0, guard.enter().also { guard.exit(it) })
+    }
+
+    @Test
+    fun alignedMixerPairsBidirectionalFramesWithout2xStretch() {
+        val mixer = AlignedVoipFrameMixer()
+        val out = ByteArray(640)
+        // Push one 20 ms mono downlink frame (320 samples @ 16 kHz = 640 bytes, value +1000).
+        val down20ms = ByteArray(640)
+        ByteBuffer.wrap(down20ms).order(ByteOrder.LITTLE_ENDIAN).apply {
+            repeat(320) { putShort(1000) }
+        }
+        mixer.pushDownlink(down20ms, down20ms.size, 16000, 1)
+        // Uplink hasn't arrived yet -> wait within 60 ms holdoff window instead of emitting half-mixed frame.
+        assertEquals(0, mixer.pollAlignedFrame(out, flush = false))
+
+        // Push matching 20 ms mono uplink frame (+2000).
+        val up20ms = ByteArray(640)
+        ByteBuffer.wrap(up20ms).order(ByteOrder.LITTLE_ENDIAN).apply {
+            repeat(320) { putShort(2000) }
+        }
+        mixer.pushUplink(up20ms, up20ms.size, 16000, 1)
+
+        // Both paired into exactly ONE 20 ms aligned frame (640 bytes = +3000), NOT 1280 bytes (2x stretch)!
+        assertEquals(640, mixer.pollAlignedFrame(out, flush = false))
+        assertEquals(3000.toShort(), ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN).short)
+        assertEquals(0, mixer.pollAlignedFrame(out, flush = false))
+
+        // Unidirectional audio drains steadily after reaching 60 ms holdoff (3 x 320 = 960 samples).
+        repeat(3) { mixer.pushDownlink(down20ms, down20ms.size, 16000, 1) }
+        assertEquals(640, mixer.pollAlignedFrame(out, flush = false))
+        assertEquals(640, mixer.pollAlignedFrame(out, flush = true))
+        assertEquals(640, mixer.pollAlignedFrame(out, flush = true))
+        assertEquals(0, mixer.pollAlignedFrame(out, flush = true))
+    }
 }

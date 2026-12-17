@@ -24,6 +24,8 @@ class GuardianProcessControlTest {
         assertEquals(CaptureSourceMode.AMBIENT_GUARDIAN, snapshot.mode)
         assertEquals(42L, snapshot.events.single().id)
         assertEquals(4L, snapshot.metrics.bytesEncoded)
+        assertFalse(snapshot.liveKwsActive)
+        assertNull(snapshot.liveKwsError)
         assertEquals(GuardianSnapshot(), GuardianSnapshot.decode("future", longArrayOf(1), null))
     }
 

@@ -166,14 +166,16 @@ internal object LsposedServiceBridge {
 
         mutable.value = snap
 
-        // Automatically sync LSPosed-checked user apps to DE VoIP hook policy (no manual Settings toggle needed).
+        // Sync LSPosed-checked user apps strictly through :guardian's single-point GuardianControlService.
         if (ctx != null) {
             val voipPkgs = snap.voipScopedPackages
                 .filterNot { it == ctx.packageName }
                 .toSet()
-            runCatching { EchoBridgeProvider.setEnabledVoipPackages(ctx, voipPkgs) }
-            runCatching {
+            val synced = runCatching {
                 GuardianControlClient(ctx).call { it.setVoipHookPackages(voipPkgs.toTypedArray()) }
+            }.getOrNull() == true
+            if (!synced) {
+                Log.w(TAG, "Failed to sync VoIP hook packages to guardian service")
             }
         }
     }

@@ -59,6 +59,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -362,7 +364,8 @@ private suspend fun capture(context: Context, emit: suspend (String) -> Unit) = 
     check(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
     val guardian = GuardianControlClient(context)
     val lease = android.os.Binder()
-    runCatching { guardian.call { it.acquireClassroomMic(lease) } }
+    val acquired = runCatching { guardian.call { it.acquireClassroomMic(lease) } }.getOrNull() == true
+    check(acquired) { "无法暂停守护录音，请检查守护服务连接" }
     try {
         delay(150) // Allow :guardian ambient capture to yield microphone cleanly.
         val engine = SenseVoiceAsrEngine(context, StorageTierManager.create(context))
@@ -374,6 +377,7 @@ private suspend fun capture(context: Context, emit: suspend (String) -> Unit) = 
                         .setChannelMask(AudioFormat.CHANNEL_IN_MONO).setEncoding(AudioFormat.ENCODING_PCM_FLOAT).build())
                     .setBufferSizeInBytes(192000).build()
                 try {
+                    check(recorder.state == AudioRecord.STATE_INITIALIZED) { "课堂麦克风初始化失败" }
                     ensureActive()
                     recorder.startRecording()
                     while (isActive) {
@@ -401,14 +405,14 @@ private suspend fun capture(context: Context, emit: suspend (String) -> Unit) = 
                     if (line.isNotBlank()) emit(line)
                 }
             } finally {
-                reader.cancel()
-                withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
+                withContext(NonCancellable + Dispatchers.IO) {
+                    runCatching { reader.cancelAndJoin() }
                     runCatching { remote.finishCaptions() }
                 }
             }
         }
     } finally {
-        withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
+        withContext(NonCancellable + Dispatchers.IO) {
             runCatching { guardian.call { it.releaseClassroomMic(lease) } }
         }
     }

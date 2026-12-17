@@ -97,29 +97,40 @@ internal class AudioHealthTagger(private val models: ModelManager, private val c
                     keywordsFile = models.verified(ModelManager.keywords).path
                 })
             }.getOrNull()
-            try {
-                val kwSpec = if (kws == null) "" else {
+            var stream = try {
+                val kwSpec = if (kws == null) null else runCatching {
                     com.melonhu.echovault.audio.SherpaLiveKwsBackend.encodeCustomKeywords(
                         phrase,
                         models.verified(ModelManager.kwsTokens).readText(),
                         models.verified(ModelManager.keywords).readText()
-                    ) ?: ""
-                }
-                val stream = kws?.createStream(kwSpec)
+                    )
+                }.getOrNull()
+                if (kws != null && kwSpec != null) {
+                    runCatching { kws.createStream(kwSpec) }.getOrNull()
+                } else null
+            } catch (_: Exception) {
+                null
+            }
+            try {
                 val samples = FloatArray(80000)
                 val counts = AcousticCounts()
                 var position = 0L
                 var used = 0
                 fun drainKws() {
                     val s = stream ?: return
-                    val spotter = checkNotNull(kws)
-                    while (spotter.isReady(s)) {
-                        spotter.decode(s)
-                        val word = spotter.getResult(s).keyword
-                        if (word.isNotEmpty()) {
-                            detector.observe(word)
-                            spotter.reset(s)
+                    val spotter = kws ?: return
+                    runCatching {
+                        while (spotter.isReady(s)) {
+                            spotter.decode(s)
+                            val word = spotter.getResult(s).keyword
+                            if (word.isNotEmpty()) {
+                                detector.observe(word)
+                                spotter.reset(s)
+                            }
                         }
+                    }.onFailure {
+                        runCatching { s.release() }
+                        stream = null
                     }
                 }
                 fun submit() {
@@ -140,9 +151,10 @@ internal class AudioHealthTagger(private val models: ModelManager, private val c
                     } else {
                         counts.observe(emptySet(), position, duration, sleep, calibratedDb = db)
                     }
-                    if (stream != null) {
+                    val activeKwsStream = stream
+                    if (activeKwsStream != null) {
                         checkpoint()
-                        stream.acceptWaveform(slice, 16000)
+                        runCatching { activeKwsStream.acceptWaveform(slice, 16000) }
                         drainKws()
                     }
                     if (slice !== samples) slice.fill(0f)
@@ -161,8 +173,9 @@ internal class AudioHealthTagger(private val models: ModelManager, private val c
                         }
                     }
                     submit()
-                    if (stream != null) {
-                        stream.inputFinished()
+                    val tailStream = stream
+                    if (tailStream != null) {
+                        runCatching { tailStream.inputFinished() }
                         drainKws()
                     }
                     checkpoint()

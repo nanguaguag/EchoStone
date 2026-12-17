@@ -16,6 +16,12 @@ import kotlinx.coroutines.runBlocking
 
 /** Non-exported. Transactions execute on Binder workers, never on the audio owner. */
 internal class GuardianControlService : Service() {
+    override fun onCreate() {
+        super.onCreate()
+        val persistedSpeaker = RecordingStartPolicy.isSpeakerAntiPollutionInDePrefs(applicationContext)
+        Runtime.arbitrator.updateSignals { it.copy(speakerAntiPollutionEnabled = persistedSpeaker) }
+    }
+
     private val control = object : IGuardianControl.Stub() {
         override fun onTransact(code: Int, data: android.os.Parcel, reply: android.os.Parcel?, flags: Int): Boolean {
             if (Binder.getCallingUid() != Process.myUid()) throw SecurityException("Private control")
@@ -54,6 +60,8 @@ internal class GuardianControlService : Service() {
             putBoolean("minimalNotification", RecordingStartPolicy.isMinimalNotificationInDePrefs(applicationContext))
             putBoolean("preferHotword", RecordingStartPolicy.preferHotword(applicationContext))
             putBoolean("stealthMode", RecordingStartPolicy.isStealthModeInDePrefs(applicationContext))
+            putBoolean("liveKwsActive", Runtime.liveKwsActive.value)
+            Runtime.liveKwsError.value?.let { putString("liveKwsError", it) }
         }
 
         override fun setArmed(enabled: Boolean): Boolean {
@@ -62,9 +70,13 @@ internal class GuardianControlService : Service() {
             return saved
         }
 
-        override fun setSpeakerAntiPollution(enabled: Boolean) {
-            Runtime.arbitrator.updateSignals { it.copy(speakerAntiPollutionEnabled = enabled) }
-            Runtime.recordEvent("Arbiter", "Speaker anti-pollution=$enabled")
+        override fun setSpeakerAntiPollution(enabled: Boolean): Boolean {
+            val saved = RecordingStartPolicy.setSpeakerAntiPollutionInDePrefs(applicationContext, enabled)
+            if (saved) {
+                Runtime.arbitrator.updateSignals { it.copy(speakerAntiPollutionEnabled = enabled) }
+                Runtime.recordEvent("Arbiter", "Speaker anti-pollution=$enabled")
+            }
+            return saved
         }
 
         override fun setRamMode(enabled: Boolean) = !Runtime.serviceRunning.value &&
@@ -99,16 +111,25 @@ internal class GuardianControlService : Service() {
                     )
                 }
             }
-            if (saved) Runtime.recordEvent("Service", "Minimal notification=$enabled")
+            if (saved) {
+                Runtime.recordEvent("Service", "Minimal notification=$enabled")
+                EchoKeepAliveService.interruptActiveCapture()
+            }
             return saved
         }
 
-        override fun setPreferHotword(enabled: Boolean) =
-            RecordingStartPolicy.setPreferHotword(applicationContext, enabled)
+        override fun setPreferHotword(enabled: Boolean): Boolean {
+            val saved = RecordingStartPolicy.setPreferHotword(applicationContext, enabled)
+            if (saved) EchoKeepAliveService.interruptActiveCapture()
+            return saved
+        }
 
         override fun setStealthMode(enabled: Boolean): Boolean {
             val saved = RecordingStartPolicy.setStealthModeInDePrefs(applicationContext, enabled)
-            if (saved) Runtime.recordEvent("Stealth", "Mic indicator stealth=$enabled")
+            if (saved) {
+                Runtime.recordEvent("Stealth", "Mic indicator stealth=$enabled")
+                EchoKeepAliveService.interruptActiveCapture()
+            }
             return saved
         }
 
@@ -163,31 +184,42 @@ internal class GuardianControlService : Service() {
             EchoBridgeProvider.enabledVoipPackages(applicationContext).sorted().toTypedArray()
 
         override fun setLiveKwsPhrase(phrase: String): Boolean {
+            val clean = phrase.trim()
             val prefs = applicationContext.createDeviceProtectedStorageContext().getSharedPreferences("live_kws", 0)
-            val saved = prefs.edit().putString("phrase", phrase.trim()).commit()
-            if (saved) RecordingStartPolicy.bumpSourceRevision()
+            val saved = prefs.edit().putString("phrase", clean).commit()
+            if (saved) {
+                if (clean.isEmpty()) Runtime.setLiveKwsStatus(false, null)
+                RecordingStartPolicy.bumpSourceRevision()
+                EchoKeepAliveService.interruptActiveCapture()
+            }
             return saved
+        }
+
+        override fun notifyScenesUpdated() {
+            EchoKeepAliveService.notifyScenesUpdated()
         }
 
         private val classroomLock = Any()
         private var classroomToken: IBinder? = null
         private var classroomDeath: IBinder.DeathRecipient? = null
 
-        override fun setClassroomMicActive(active: Boolean) {
-            Runtime.arbitrator.updateSignals { it.copy(classroomMicActive = active) }
-        }
-
-        override fun acquireClassroomMic(owner: IBinder) {
+        override fun acquireClassroomMic(owner: IBinder): Boolean {
             synchronized(classroomLock) {
-                classroomToken?.let { prev ->
-                    classroomDeath?.let { d -> runCatching { prev.unlinkToDeath(d, 0) } }
+                if (classroomToken === owner) {
+                    Runtime.arbitrator.updateSignals { it.copy(classroomMicActive = true) }
+                    return true
                 }
                 val recipient = IBinder.DeathRecipient { releaseClassroomMic(owner) }
                 val linked = runCatching { owner.linkToDeath(recipient, 0) }.isSuccess
-                if (!linked) return
+                if (!linked) return false
+                classroomToken?.let { prev ->
+                    classroomDeath?.let { d -> runCatching { prev.unlinkToDeath(d, 0) } }
+                }
                 classroomToken = owner
                 classroomDeath = recipient
                 Runtime.arbitrator.updateSignals { it.copy(classroomMicActive = true) }
+                EchoKeepAliveService.interruptActiveCapture()
+                return true
             }
         }
 

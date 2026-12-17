@@ -40,6 +40,7 @@ import com.melonhu.echovault.storage.StorageTier
 import com.melonhu.echovault.sos.SosBuffer
 import com.melonhu.echovault.storage.StorageTierManager
 import com.melonhu.echovault.ui.MainActivity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -105,7 +106,13 @@ class EchoKeepAliveService : Service() {
         activeOwner = this
         EchoBridgeProvider.guardianActiveFlag = true
         EchoRuntimeCoordinator.setServiceRunning(true)
-        EchoRuntimeCoordinator.arbitrator.updateSignals { it.copy(guardianEnabled = true, privacyMuted = true) }
+        EchoRuntimeCoordinator.arbitrator.updateSignals {
+            it.copy(
+                guardianEnabled = true,
+                privacyMuted = true,
+                speakerAntiPollutionEnabled = RecordingStartPolicy.isSpeakerAntiPollutionInDePrefs(this)
+            )
+        }
 
         modeJob = serviceScope.launch {
             activeMode.collect { mode ->
@@ -130,6 +137,7 @@ class EchoKeepAliveService : Service() {
                 if (EchoRuntimeCoordinator.serviceRunning.value) {
                     EchoVaultApp.ensureNotificationChannels(this)
                     if (!RecordingStartPolicy.tryStartForeground(::promoteToForeground)) {
+                        foregroundReady = false
                         EchoRuntimeCoordinator.recordEvent("Service", "Notification refresh failed; stopping service")
                         stopSelf()
                         return START_NOT_STICKY
@@ -286,13 +294,22 @@ class EchoKeepAliveService : Service() {
                                     val livePhrase = createDeviceProtectedStorageContext()
                                         .getSharedPreferences("live_kws", 0).getString("phrase", "").orEmpty().trim()
                                     if (livePhrase.isNotEmpty()) {
-                                        val backend = com.melonhu.echovault.audio.SherpaLiveKwsBackend.tryOpen(
+                                        val openResult = com.melonhu.echovault.audio.SherpaLiveKwsBackend.tryOpenDetailed(
                                             storage, livePhrase
                                         )
-                                        if (backend != null) {
-                                            it.kws = com.melonhu.echovault.audio.KwsTriggerDetector(livePhrase, backend)
+                                        if (openResult.backend != null) {
+                                            it.kws = com.melonhu.echovault.audio.KwsTriggerDetector(livePhrase, openResult.backend)
+                                            EchoRuntimeCoordinator.setLiveKwsStatus(true, null)
+                                        } else {
+                                            val err = openResult.error ?: "灵感唤醒引擎启动失败"
+                                            EchoRuntimeCoordinator.setLiveKwsStatus(false, err)
+                                            EchoRuntimeCoordinator.recordEvent("KWS", err)
                                         }
+                                    } else {
+                                        EchoRuntimeCoordinator.setLiveKwsStatus(false, null)
                                     }
+                                } else {
+                                    EchoRuntimeCoordinator.setLiveKwsStatus(false, null)
                                 }
                                 loop.capture(
                                     microphone, it,
@@ -310,8 +327,16 @@ class EchoKeepAliveService : Service() {
                             }
                         } ?: CaptureResult.PROCESS_FAILED
                     }
-                } catch (_: IOException) {
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (error: Exception) {
+                    EchoRuntimeCoordinator.recordEvent(
+                        "Capture",
+                        "Ambient capture error (${error.javaClass.simpleName})"
+                    )
                     CaptureResult.PROCESS_FAILED
+                } finally {
+                    source = null
                 }
                 if (plan.input != null && result == CaptureResult.OPEN_FAILED) router.reject(plan.input)
                 if (result == CaptureResult.YIELDED) {
@@ -371,6 +396,15 @@ class EchoKeepAliveService : Service() {
         @Volatile private var activeOwner: EchoKeepAliveService? = null
         val ACTION_STOP = "${BuildConfig.APPLICATION_ID}.action.STOP_GUARDIAN"
         val ACTION_REFRESH_NOTIFICATION = "${BuildConfig.APPLICATION_ID}.action.REFRESH_NOTIFICATION"
+
+        internal fun notifyScenesUpdated() {
+            val owner = activeOwner ?: return
+            if (owner::router.isInitialized) owner.router.notifyScenesUpdated()
+        }
+
+        internal fun interruptActiveCapture() {
+            activeOwner?.source?.interruptRead()
+        }
 
         suspend fun stopAndAwaitForDuress(context: android.content.Context, timeoutMs: Long = 3_000L): Boolean {
             val owner = activeOwner

@@ -1858,6 +1858,8 @@ private fun officialModelUrl(asset: ModelAsset): String =
 internal fun ModelsSection(
     state: TimelineState,
     vm: TimelineViewModel,
+    liveKwsActive: Boolean = false,
+    liveKwsError: String? = null,
     header: (@Composable () -> Unit)? = null,
     syncFooter: (@Composable () -> Unit)? = null
 ) {
@@ -1987,6 +1989,19 @@ internal fun ModelsSection(
                         tone = BadgeTone.Warning
                     )
                 } else {
+                    if (kwsEnabled && liveKwsError != null) {
+                        InlineStatusBanner(
+                            message = liveKwsError,
+                            icon = Icons.Outlined.Info,
+                            tone = BadgeTone.Error
+                        )
+                    } else if (kwsEnabled && liveKwsActive) {
+                        InlineStatusBanner(
+                            message = "后台实时灵感唤醒已激活（零二次开麦）",
+                            icon = Icons.Outlined.Check,
+                            tone = BadgeTone.Success
+                        )
+                    }
                     AnimatedVisibility(
                         visible = kwsEnabled,
                         enter = expandVertically(tween(220, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),

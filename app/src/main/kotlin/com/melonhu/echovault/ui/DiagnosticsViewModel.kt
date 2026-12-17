@@ -85,6 +85,8 @@ internal data class DiagnosticsUiState(
     val minimalNotification: Boolean = true,
     val preferHotword: Boolean = false,
     val stealthMode: Boolean = false,
+    val liveKwsActive: Boolean = false,
+    val liveKwsError: String? = null,
     val nativeLoaded: Boolean = false,
     val littleCoresPinned: Boolean? = null,
     val privileges: PrivilegeSnapshot = PrivilegeSnapshot(),
@@ -125,6 +127,7 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
             guardianArmed = snapshot.armed, activeMode = snapshot.mode, ambientSourceTag = snapshot.ambientTag, speakerAntiPollutionEnabled = snapshot.speaker,
             preferHotword = snapshot.preferHotword,
             minimalNotification = snapshot.minimalNotification, stealthMode = snapshot.stealthMode,
+            liveKwsActive = snapshot.liveKwsActive, liveKwsError = snapshot.liveKwsError,
             nativeLoaded = snapshot.loaded, littleCoresPinned = snapshot.pinned, nativeMetrics = snapshot.metrics,
             bridgeApiVersion = snapshot.bridge,
             systemUiHookConnected = snapshot.systemUiHook,
@@ -274,7 +277,7 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun setSpeakerAntiPollution(enabled: Boolean) =
-        runIpcToggle("无法更新外放暂停设置") { it.setSpeakerAntiPollution(enabled); true }
+        runIpcToggle("无法更新外放暂停设置") { it.setSpeakerAntiPollution(enabled) }
 
     fun setMinimalNotification(enabled: Boolean) =
         runIpcToggle("无法更新低打扰通知设置") { it.setMinimalNotification(enabled) }

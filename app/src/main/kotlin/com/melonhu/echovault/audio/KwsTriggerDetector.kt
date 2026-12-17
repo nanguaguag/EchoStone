@@ -65,14 +65,28 @@ internal class SherpaLiveKwsBackend(
             return if (encoded.isEmpty()) null else encoded.joinToString(" ") + " @" + clean
         }
 
-        fun tryOpen(storage: StorageTierManager, customKeywords: String = ""): SherpaLiveKwsBackend? {
-            if (storage.currentTier() != StorageTier.CE_HOT_VAULT) return null
-            return runCatching {
-                val models = ModelManager(storage)
+        fun tryOpen(storage: StorageTierManager, customKeywords: String = ""): SherpaLiveKwsBackend? =
+            tryOpenDetailed(storage, customKeywords).backend
+
+        internal data class LiveKwsOpenResult(
+            val backend: SherpaLiveKwsBackend? = null,
+            val error: String? = null
+        )
+
+        internal fun tryOpenDetailed(storage: StorageTierManager, customKeywords: String = ""): LiveKwsOpenResult {
+            if (storage.currentTier() != StorageTier.CE_HOT_VAULT) {
+                return LiveKwsOpenResult(error = "设备尚未解锁，无法加载唤醒模型")
+            }
+            val models = ModelManager(storage)
+            if (!ModelManager.kws.all { models.installed(it) }) {
+                return LiveKwsOpenResult(error = "灵感唤醒词 5 件套尚未完整安装")
+            }
+            return try {
                 val kwSpec = if (customKeywords.isBlank()) "" else {
                     val tokensFile = models.verified(ModelManager.kwsTokens)
                     val keywordsFile = models.verified(ModelManager.keywords)
-                    encodeCustomKeywords(customKeywords, tokensFile.readText(), keywordsFile.readText()) ?: return null
+                    encodeCustomKeywords(customKeywords, tokensFile.readText(), keywordsFile.readText())
+                        ?: return LiveKwsOpenResult(error = "唤醒词包含词表不支持的字符")
                 }
                 val spotter = KeywordSpotter(null, KeywordSpotterConfig().apply {
                     modelConfig.transducer.encoder = models.verified(ModelManager.encoder).path
@@ -83,9 +97,16 @@ internal class SherpaLiveKwsBackend(
                     modelConfig.numThreads = 1
                     keywordsFile = models.verified(ModelManager.keywords).path
                 })
-                val stream = spotter.createStream(kwSpec)
-                SherpaLiveKwsBackend(spotter, stream)
-            }.getOrNull()
+                val stream = try {
+                    spotter.createStream(kwSpec)
+                } catch (e: Exception) {
+                    runCatching { spotter.release() }
+                    return LiveKwsOpenResult(error = "唤醒流初始化失败 (${e.javaClass.simpleName})")
+                }
+                LiveKwsOpenResult(backend = SherpaLiveKwsBackend(spotter, stream))
+            } catch (e: Exception) {
+                LiveKwsOpenResult(error = "灵感唤醒引擎初始化失败 (${e.javaClass.simpleName})")
+            }
         }
     }
 }

@@ -137,12 +137,131 @@ internal class NonBlockingPcmRing(private val slotCount: Int = 64, private val m
     }
 }
 
+internal class ReentrancyDepth {
+    private val depth = ThreadLocal<Int>()
+
+    fun enter(): Int {
+        val prev = depth.get() ?: 0
+        depth.set(prev + 1)
+        return prev
+    }
+
+    fun exit(previousDepth: Int) {
+        if (previousDepth <= 0) depth.remove() else depth.set(previousDepth)
+    }
+}
+
+/**
+ * Single-worker, zero-allocation 20 ms frame-aligned mixer for bidirectional 16 kHz mono output.
+ * Accumulates resampled downlink/uplink samples independently and pairs simultaneous 20 ms frames
+ * (320 samples / 640 bytes) so bidirectional calls stay 1.0x real-time instead of stretching 1.5x-2x.
+ */
+internal class AlignedVoipFrameMixer(capacitySamples: Int = 16000) {
+    private class MonoSampleFifo(val capacity: Int) {
+        val buf = ShortArray(capacity)
+        var head = 0
+        var tail = 0
+        var size = 0
+
+        fun push(sample: Short) {
+            if (size == capacity) {
+                head = (head + 1) % capacity
+                size--
+            }
+            buf[tail] = sample
+            tail = (tail + 1) % capacity
+            size++
+        }
+
+        fun pop(): Int {
+            if (size == 0) return 0
+            val v = buf[head].toInt()
+            head = (head + 1) % capacity
+            size--
+            return v
+        }
+
+        fun clear() {
+            head = 0
+            tail = 0
+            size = 0
+        }
+    }
+
+    private val down = MonoSampleFifo(capacitySamples)
+    private val up = MonoSampleFifo(capacitySamples)
+
+    fun downAvailable(): Int = down.size
+    fun upAvailable(): Int = up.size
+
+    fun clear() {
+        down.clear()
+        up.clear()
+    }
+
+    fun pushDownlink(pcm: ByteArray, len: Int, rate: Int, channels: Int) =
+        appendResampled(down, pcm, len, rate, channels)
+
+    fun pushUplink(pcm: ByteArray, len: Int, rate: Int, channels: Int) =
+        appendResampled(up, pcm, len, rate, channels)
+
+    private fun appendResampled(target: MonoSampleFifo, buf: ByteArray, len: Int, rate: Int, channels: Int) {
+        val ch = channels.coerceIn(1, 2)
+        val safeRate = if (rate > 0) rate else 16000
+        val inFrames = len / (2 * ch)
+        if (inFrames <= 0) return
+        val outFrames = ((inFrames.toLong() * 16000) / safeRate).toInt().coerceAtLeast(1)
+        for (i in 0 until outFrames) {
+            target.push(VoipAudioHook.sampleMonoResampled(buf, len, safeRate, ch, i).coerceIn(-32768, 32767).toShort())
+        }
+    }
+
+    /**
+     * Emits up to one aligned frame (20 ms = 640 bytes by default, or shorter tail when [flush] is true).
+     * Returns emitted byte count (`0` while waiting for the opposite direction within the 60 ms holdoff window).
+     */
+    fun pollAlignedFrame(out: ByteArray, flush: Boolean = false): Int {
+        val maxSamples = minOf(FRAME_SAMPLES_20MS, out.size / 2)
+        if (maxSamples <= 0) return 0
+        val downReady = down.size
+        val upReady = up.size
+        if (downReady == 0 && upReady == 0) return 0
+
+        val emitSamples = when {
+            downReady >= FRAME_SAMPLES_20MS && upReady >= FRAME_SAMPLES_20MS -> maxSamples
+            downReady >= SINGLE_SIDE_HOLDOFF_SAMPLES || upReady >= SINGLE_SIDE_HOLDOFF_SAMPLES -> {
+                minOf(maxSamples, maxOf(downReady, upReady))
+            }
+            flush -> minOf(maxSamples, maxOf(downReady, upReady))
+            else -> return 0
+        }
+
+        val mixDown = downReady > 0
+        val mixUp = upReady > 0
+        for (i in 0 until emitSamples) {
+            var sum = 0
+            if (mixDown) sum += down.pop()
+            if (mixUp) sum += up.pop()
+            val clamped = sum.coerceIn(-32768, 32767)
+            val byteIdx = i * 2
+            out[byteIdx] = (clamped and 0xFF).toByte()
+            out[byteIdx + 1] = ((clamped ushr 8) and 0xFF).toByte()
+        }
+        return emitSamples * 2
+    }
+
+    companion object {
+        const val FRAME_SAMPLES_20MS = 320
+        const val SINGLE_SIDE_HOLDOFF_SAMPLES = 960
+    }
+}
+
 /**
  * Defensive Xposed hook for whitelisted VoIP apps.
  * Red lines:
  * - Zero UI/DB/Coroutines/AI dependencies (kotlin-stdlib + annotations only).
  * - Never block AudioTrack/AudioRecord callbacks; zero per-callback heap allocation.
- * - Separate downlink and uplink rings; resample & mix to 16 kHz mono on the background pipe worker.
+ * - Separate downlink and uplink rings; resample & time-align mix to 16 kHz mono on the pipe worker.
  */
 internal object VoipAudioHook {
     private const val AUTHORITY = BuildConfig.BRIDGE_AUTHORITY
@@ -163,12 +282,15 @@ internal object VoipAudioHook {
     private val sessionToken = Binder()
     private val downlinkRing = NonBlockingPcmRing()
     private val uplinkRing = NonBlockingPcmRing()
+    private val writeDepth = ReentrancyDepth()
+    private val readDepth = ReentrancyDepth()
     private val savedWritePos = ThreadLocal<IntArray>()
     private val savedReadPos = ThreadLocal<IntArray>()
 
     @Volatile private var appContext: Context? = null
     @Volatile private var targetPackage: String = ""
     @Volatile private var cachedEnabled: Boolean = false
+    @Volatile private var policyFetchedOnce: Boolean = false
     @Volatile private var lastRefreshMs: Long = 0L
     @Volatile private var downlinkRate: Int = OUTPUT_SAMPLE_RATE
     @Volatile private var downlinkChannels: Int = OUTPUT_CHANNELS
@@ -183,9 +305,11 @@ internal object VoipAudioHook {
 
     fun shouldHookProcess(packageName: String, processName: String?): Boolean {
         if (processName.isNullOrEmpty() || processName == packageName) return true
-        return processName.endsWith(":voip") ||
-            processName.endsWith(":call") ||
-            processName.endsWith(":video")
+        return processName.startsWith("$packageName:") && (
+            processName.endsWith(":voip") ||
+                processName.endsWith(":call") ||
+                processName.endsWith(":video")
+            )
     }
 
     fun init(module: XposedInterface, packageName: String, processName: String?) {
@@ -267,11 +391,26 @@ internal object VoipAudioHook {
         }
         XposedReflect.hookAllMethods(module, AudioTrack::class.java, "write", object : XposedInterface.Hooker {
             override fun intercept(chain: XposedInterface.Chain): Any? {
+                val prevDepth = writeDepth.enter()
+                if (prevDepth > 0) {
+                    return try {
+                        chain.proceed()
+                    } finally {
+                        writeDepth.exit(prevDepth)
+                    }
+                }
                 val args = chain.args
-                guardCallback { captureBufferPosition(savedWritePos, args) }
-                val result = chain.proceed()
+                var beforePos = -1
+                val result = try {
+                    guardCallback {
+                        captureBufferPosition(savedWritePos, args)
+                    }
+                    chain.proceed()
+                } finally {
+                    guardCallback { beforePos = consumeBufferPosition(savedWritePos) }
+                    writeDepth.exit(prevDepth)
+                }
                 guardCallback {
-                    val beforePos = consumeBufferPosition(savedWritePos)
                     if (!cachedEnabled) return@guardCallback
                     val track = chain.thisObject as? AudioTrack ?: return@guardCallback
                     if (!isVoiceTrack(track)) return@guardCallback
@@ -314,11 +453,26 @@ internal object VoipAudioHook {
         }
         XposedReflect.hookAllMethods(module, AudioRecord::class.java, "read", object : XposedInterface.Hooker {
             override fun intercept(chain: XposedInterface.Chain): Any? {
+                val prevDepth = readDepth.enter()
+                if (prevDepth > 0) {
+                    return try {
+                        chain.proceed()
+                    } finally {
+                        readDepth.exit(prevDepth)
+                    }
+                }
                 val args = chain.args
-                guardCallback { captureBufferPosition(savedReadPos, args) }
-                val result = chain.proceed()
+                var beforePos = -1
+                val result = try {
+                    guardCallback {
+                        captureBufferPosition(savedReadPos, args)
+                    }
+                    chain.proceed()
+                } finally {
+                    guardCallback { beforePos = consumeBufferPosition(savedReadPos) }
+                    readDepth.exit(prevDepth)
+                }
                 guardCallback {
-                    val beforePos = consumeBufferPosition(savedReadPos)
                     if (!cachedEnabled) return@guardCallback
                     val record = chain.thisObject as? AudioRecord ?: return@guardCallback
                     if (record.audioSource != MediaRecorder.AudioSource.VOICE_COMMUNICATION) return@guardCallback
@@ -437,34 +591,58 @@ internal object VoipAudioHook {
     private fun runPipeLoop() {
         val downScratch = ByteArray(4096)
         val upScratch = ByteArray(4096)
-        val mixScratch = ByteArray(8192)
+        val mixScratch = ByteArray(AlignedVoipFrameMixer.FRAME_SAMPLES_20MS * 2)
+        val frameMixer = AlignedVoipFrameMixer()
         var sink: IVoipStreamSink? = null
         var pipeOut: OutputStream? = null
         var notifiedActive = false
+        var prevCallSignal = false
         var pipeRetryAttempt = 0
         var nextPipeRetryAtMs = 0L
+
+        fun resetSessionState(targetSink: IVoipStreamSink?, out: OutputStream?) {
+            if (out != null) {
+                while (true) {
+                    val n = frameMixer.pollAlignedFrame(mixScratch, flush = true)
+                    if (n <= 0) break
+                    if (runCatching { out.write(mixScratch, 0, n) }.isFailure) break
+                }
+            }
+            closePipe(out, targetSink)
+            frameMixer.clear()
+            downlinkRing.clear()
+            uplinkRing.clear()
+        }
+
         while (true) {
             val ctx = appContext
             if (ctx == null) {
-                LockSupport.parkNanos(200_000_000L)
+                LockSupport.park()
                 continue
             }
             val now = SystemClock.elapsedRealtime()
-            if (sink == null || !runCatching { sink.asBinder().isBinderAlive }.getOrDefault(false) ||
-                lastRefreshMs == 0L || now - lastRefreshMs >= 5000L
-            ) {
+            val callSignal = active.get()
+            val transitioningToActive = callSignal && !prevCallSignal
+            prevCallSignal = callSignal
+            val sinkDead = sink == null || !runCatching { sink.asBinder().isBinderAlive }.getOrDefault(false)
+            val shouldRefreshPolicy = !policyFetchedOnce || sinkDead || transitioningToActive ||
+                (notifiedActive && now - lastRefreshMs >= 5000L)
+
+            if (shouldRefreshPolicy) {
+                policyFetchedOnce = true
                 lastRefreshMs = now
-                sink = runCatching { acquireSink(ctx) }.getOrNull()
+                if (sinkDead) {
+                    sink = runCatching { acquireSink(ctx) }.getOrNull()
+                }
                 cachedEnabled = runCatching { sink?.isPackageEnabled(targetPackage) == true }.getOrDefault(false)
                 if (!cachedEnabled && notifiedActive) {
-                    closePipe(pipeOut, sink)
+                    resetSessionState(sink, pipeOut)
                     pipeOut = null
                     notifiedActive = false
-                    downlinkRing.clear()
-                    uplinkRing.clear()
                 }
             }
-            val isCallActive = active.get() && cachedEnabled
+
+            val isCallActive = callSignal && cachedEnabled
             if (isCallActive && !notifiedActive && sink != null && now >= nextPipeRetryAtMs) {
                 val pfd = try {
                     sink.onVoipCallStateChanged(targetPackage, true, OUTPUT_SAMPLE_RATE, OUTPUT_CHANNELS, sessionToken)
@@ -479,6 +657,7 @@ internal object VoipAudioHook {
                     runCatching {
                         sink.onVoipCallStateChanged(targetPackage, false, OUTPUT_SAMPLE_RATE, OUTPUT_CHANNELS, sessionToken)
                     }
+                    sink = null
                     null
                 }
                 if (pfd != null) {
@@ -486,44 +665,58 @@ internal object VoipAudioHook {
                     notifiedActive = true
                     pipeRetryAttempt = 0
                     nextPipeRetryAtMs = 0L
+                    frameMixer.clear()
                 } else {
                     val delay = retryDelaysMs[pipeRetryAttempt.coerceAtMost(retryDelaysMs.lastIndex)]
                     pipeRetryAttempt = (pipeRetryAttempt + 1).coerceAtMost(retryDelaysMs.lastIndex)
                     nextPipeRetryAtMs = now + delay
                 }
             } else if (!isCallActive && notifiedActive) {
-                closePipe(pipeOut, sink)
+                resetSessionState(sink, pipeOut)
                 pipeOut = null
                 notifiedActive = false
                 pipeRetryAttempt = 0
                 nextPipeRetryAtMs = 0L
-                downlinkRing.clear()
-                uplinkRing.clear()
             }
+
             val out = pipeOut
             if (out != null && notifiedActive) {
-                val downLen = downlinkRing.poll(downScratch)
-                val upLen = uplinkRing.poll(upScratch)
-                if (downLen > 0 || upLen > 0) {
-                    val mixedLen = resampleAndMixToMono16k(
-                        downScratch, downLen, downlinkRate, downlinkChannels,
-                        upScratch, upLen, uplinkRate, uplinkChannels,
-                        mixScratch
-                    )
-                    if (mixedLen > 0) {
-                        val ok = runCatching { out.write(mixScratch, 0, mixedLen) }.isSuccess
-                        if (!ok) {
-                            closePipe(out, sink)
-                            pipeOut = null
-                            notifiedActive = false
-                            downlinkRing.clear()
-                            uplinkRing.clear()
-                        }
+                var polledAny = false
+                while (true) {
+                    val downLen = downlinkRing.poll(downScratch)
+                    val upLen = uplinkRing.poll(upScratch)
+                    if (downLen <= 0 && upLen <= 0) break
+                    polledAny = true
+                    if (downLen > 0) frameMixer.pushDownlink(downScratch, downLen, downlinkRate, downlinkChannels)
+                    if (upLen > 0) frameMixer.pushUplink(upScratch, upLen, uplinkRate, uplinkChannels)
+                }
+                var writeFailed = false
+                while (true) {
+                    val mixedLen = frameMixer.pollAlignedFrame(mixScratch, flush = false)
+                    if (mixedLen <= 0) break
+                    if (runCatching { out.write(mixScratch, 0, mixedLen) }.isFailure) {
+                        writeFailed = true
+                        break
                     }
+                }
+                if (writeFailed) {
+                    closePipe(out, sink)
+                    pipeOut = null
+                    notifiedActive = false
+                    frameMixer.clear()
+                    downlinkRing.clear()
+                    uplinkRing.clear()
+                } else if (polledAny) {
                     continue
                 }
+                LockSupport.parkNanos(20_000_000L)
+            } else if (isCallActive && !notifiedActive) {
+                val waitMs = (nextPipeRetryAtMs - SystemClock.elapsedRealtime()).coerceIn(50L, 1000L)
+                LockSupport.parkNanos(waitMs * 1_000_000L)
+            } else {
+                // Idle with no active VoIP call: sleep indefinitely until wakeWorker() unparks on call start.
+                LockSupport.park()
             }
-            LockSupport.parkNanos(50_000_000L)
         }
     }
 
@@ -575,7 +768,7 @@ internal object VoipAudioHook {
         return outFrames.coerceAtMost(maxOutSamples)
     }
 
-    private fun sampleMonoResampled(buf: ByteArray, len: Int, rate: Int, channels: Int, outIndex: Int): Int {
+    internal fun sampleMonoResampled(buf: ByteArray, len: Int, rate: Int, channels: Int, outIndex: Int): Int {
         val ch = channels.coerceIn(1, 2)
         val safeRate = if (rate > 0) rate else OUTPUT_SAMPLE_RATE
         val inFrames = len / (2 * ch)

@@ -85,6 +85,9 @@ class HealthRadarAndKwsTest {
         assertEquals("", com.melonhu.echovault.audio.SherpaLiveKwsBackend.encodeCustomKeywords("小爱同学", tokens, builtins))
         assertEquals("记 录 @记录", com.melonhu.echovault.audio.SherpaLiveKwsBackend.encodeCustomKeywords("记录", tokens, builtins))
         assertNull(com.melonhu.echovault.audio.SherpaLiveKwsBackend.encodeCustomKeywords("火星", tokens, builtins))
+        assertNull(com.melonhu.echovault.audio.SherpaLiveKwsBackend.encodeCustomKeywords("   ", tokens, builtins)
+            ?.takeIf { false })
+        assertEquals("", com.melonhu.echovault.audio.SherpaLiveKwsBackend.encodeCustomKeywords("   ", tokens, builtins))
     }
 
     @Test

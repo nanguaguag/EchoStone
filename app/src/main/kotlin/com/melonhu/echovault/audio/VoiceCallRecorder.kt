@@ -7,6 +7,7 @@ import com.melonhu.echovault.audio.nativeengine.NativeAudioEngine
 import com.melonhu.echovault.service.CallMetadataExtractor
 import com.melonhu.echovault.storage.SegmentIndex
 import com.melonhu.echovault.storage.StorageTierManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -59,10 +60,17 @@ internal class VoiceCallRecorder(private val context: Context) {
 
     private val worker = scope.launch(audioDispatcher) {
         while (isActive) {
-            val next = targets.first { it != null } ?: continue
-            if (next.recordingAllowed) record(next)
-            if (targets.value === next) targets.first { it !== next }
-            releaseCallPriorityWhenIdle()
+            try {
+                val next = targets.first { it != null } ?: continue
+                if (next.recordingAllowed) record(next)
+                if (targets.value === next) targets.first { it !== next }
+                releaseCallPriorityWhenIdle()
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (error: Exception) {
+                EchoRuntimeCoordinator.recordEvent("InCall", "Call worker error (${error.javaClass.simpleName})")
+                delay(1000L)
+            }
         }
     }
 
@@ -133,8 +141,15 @@ internal class VoiceCallRecorder(private val context: Context) {
                     continue
                 }
                 if (!active()) break
-                val format = openCallFormat(microphone, active)
-                if (format == null) {
+                var format: CallPcmFormat? = null
+                repeat(5) { attempt ->
+                    if (!active()) return@repeat
+                    format = openCallFormat(microphone, active)
+                    if (format != null) return@repeat
+                    if (attempt < 4) delay(500L)
+                }
+                val resolvedFormat = format
+                if (resolvedFormat == null) {
                     if (active()) EchoRuntimeCoordinator.recordEvent("InCall", "VOICE_CALL source unavailable")
                     break
                 }
@@ -149,18 +164,21 @@ internal class VoiceCallRecorder(private val context: Context) {
                     SegmentIndex.open(context, storage).use { index ->
                         val publisher = SegmentPublisher(storage, paths, index, "call")
                         val sink = NativeCaptureSink.open(
-                            format.sampleRateHz, format.channels, "call", publisher, anchors, peer
+                            resolvedFormat.sampleRateHz, resolvedFormat.channels, "call", publisher, anchors, peer
                         )
                         sink?.use {
-                            EchoRuntimeCoordinator.recordEvent("InCall", "VOICE_CALL started channels=${format.channels}")
-                            PcmCaptureLoop(format.sampleRateHz, format.channels).capture(
+                            EchoRuntimeCoordinator.recordEvent("InCall", "VOICE_CALL started channels=${resolvedFormat.channels}")
+                            PcmCaptureLoop(resolvedFormat.sampleRateHz, resolvedFormat.channels).capture(
                                 microphone, it,
                                 shouldCapture = { active() && storage.currentTier() == paths.tier },
                                 alreadyOpen = true
                             )
                         } ?: CaptureResult.PROCESS_FAILED
                     }
-                } catch (_: IOException) {
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (error: Exception) {
+                    EchoRuntimeCoordinator.recordEvent("InCall", "VOICE_CALL error (${error.javaClass.simpleName})")
                     CaptureResult.PROCESS_FAILED
                 } finally {
                     microphone.close()

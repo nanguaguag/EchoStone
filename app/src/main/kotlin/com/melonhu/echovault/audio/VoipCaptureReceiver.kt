@@ -119,12 +119,15 @@ internal object VoipCaptureReceiver {
         val safeRate = if (sampleRateHz in setOf(8000, 16000, 24000, 48000)) sampleRateHz else 16000
         val safeChannels = channels.coerceIn(1, 2)
         val app = context.applicationContext
-        val pipe = runCatching { ParcelFileDescriptor.createReliablePipe() }.getOrNull() ?: return null
+        val pipe = runCatching { ParcelFileDescriptor.createReliablePipe() }.getOrElse { e ->
+            EchoRuntimeCoordinator.recordEvent("VoIP", "VoIP pipe create failed (${e.javaClass.simpleName})")
+            return null
+        }
         val readEnd = pipe[0]
         val writeEnd = pipe[1]
 
-        val replacedPipe: PipeSession?
-        val rejected: Boolean
+        val replacedWorker: Thread?
+        val rejectedInitial: Boolean
         synchronized(lock) {
             val current = activeSession
             if (current != null && current.token !== sessionToken) {
@@ -136,21 +139,45 @@ internal object VoipCaptureReceiver {
                 val death = IBinder.DeathRecipient { stopSession(pkg, sessionToken) }
                 if (!attachDeathRecipient(sessionToken, death)) {
                     Log.w(TAG, "Rejected VoIP pipe acquisition with dead token ($pkg)")
-                    replacedPipe = null
-                    rejected = true
+                    EchoRuntimeCoordinator.recordEvent("VoIP", "Rejected VoIP pipe for dead session ($pkg)")
+                    replacedWorker = null
+                    rejectedInitial = true
                 } else {
                     created.deathRecipient = death
                     activeSession = created
                     EchoRuntimeCoordinator.arbitrator.updateSignals { it.copy(voipCallActive = true) }
-                    session = created
-                    replacedPipe = null
-                    rejected = false
+                    replacedWorker = null
+                    rejectedInitial = false
                 }
             } else {
-                replacedPipe = session.pipe?.also { it.stopFlag.set(true) }
-                rejected = false
+                replacedWorker = session.pipe?.let { oldPipe ->
+                    oldPipe.stopFlag.set(true)
+                    oldPipe.worker
+                }
+                session.pipe = null
+                rejectedInitial = false
             }
-            if (!rejected && session != null) {
+        }
+        if (rejectedInitial) {
+            runCatching { readEnd.close() }
+            runCatching { writeEnd.close() }
+            return null
+        }
+        // Wait for the previous pipe worker to exit and close .capture-voip BEFORE spawning the replacement worker.
+        replacedWorker?.let { oldWorker ->
+            runCatching { oldWorker.join(500) }
+            if (oldWorker.isAlive) {
+                EchoRuntimeCoordinator.recordEvent("VoIP", "Previous VoIP pipe worker slow to exit ($pkg)")
+            }
+        }
+        val started = synchronized(lock) {
+            val session = activeSession
+            if (session == null || session.pkg != pkg || session.token !== sessionToken || session.stopFlag.get()) {
+                false
+            } else {
+                session.pipe?.let { stale ->
+                    stale.stopFlag.set(true)
+                }
                 val nextPipe = PipeSession()
                 session.pipe = nextPipe
                 val worker = Thread({
@@ -158,15 +185,14 @@ internal object VoipCaptureReceiver {
                 }, "EchoVault-VoipWorker").apply { isDaemon = true }
                 nextPipe.worker = worker
                 worker.start()
+                true
             }
         }
-        if (rejected) {
+        if (!started) {
             runCatching { readEnd.close() }
             runCatching { writeEnd.close() }
             return null
         }
-        // Let the previous pipe worker close its own readEnd cleanly on exit without cross-thread FD close race.
-        replacedPipe?.worker?.join(500)
         return writeEnd
     }
 
@@ -227,7 +253,10 @@ internal object VoipCaptureReceiver {
         val staging = ByteArray(CHUNK_BYTES)
         val alignedBuf = ByteArray(CHUNK_BYTES + frameAlign)
         try {
-            if (!NativeAudioEngine.ensureLoaded()) return
+            if (!NativeAudioEngine.ensureLoaded()) {
+                EchoRuntimeCoordinator.recordEvent("VoIP", "VoIP native engine unavailable (${session.pkg})")
+                return
+            }
             NativeAudioEngine.nativePinToLittleCores()
             SegmentIndex.open(context, storage).use { index ->
                 val paths = storage.ensureActiveTierDirectories()
@@ -239,7 +268,10 @@ internal object VoipCaptureReceiver {
                     sourceTag = "voip",
                     publisher = publisher,
                     contextAnchors = anchors
-                ) ?: return
+                ) ?: run {
+                    EchoRuntimeCoordinator.recordEvent("VoIP", "VoIP native capture sink open failed (${session.pkg})")
+                    return
+                }
                 sink.use { nativeSink ->
                     ParcelFileDescriptor.AutoCloseInputStream(readEnd).use { input ->
                         val pollfd = StructPollfd().apply {

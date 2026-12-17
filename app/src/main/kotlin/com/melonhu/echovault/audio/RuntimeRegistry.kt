@@ -79,6 +79,12 @@ internal object EchoRuntimeCoordinator {
     private val _voipHookSeen = MutableStateFlow(false)
     val voipHookSeen: StateFlow<Boolean> = _voipHookSeen.asStateFlow()
 
+    private val _liveKwsActive = MutableStateFlow(false)
+    val liveKwsActive: StateFlow<Boolean> = _liveKwsActive.asStateFlow()
+
+    private val _liveKwsError = MutableStateFlow<String?>(null)
+    val liveKwsError: StateFlow<String?> = _liveKwsError.asStateFlow()
+
     private val _captureMetrics = MutableStateFlow(NativeCaptureMetrics())
     val captureMetrics: StateFlow<NativeCaptureMetrics> = _captureMetrics.asStateFlow()
 
@@ -137,6 +143,11 @@ internal object EchoRuntimeCoordinator {
         _littleCoresPinned.value = littleCoresPinned
     }
 
+    fun setLiveKwsStatus(active: Boolean, error: String?) {
+        _liveKwsActive.value = active
+        _liveKwsError.value = error
+    }
+
     fun recordEvent(source: String, message: String) {
         val nowText = timeFormatter.format(Instant.now())
         val entry = DiagnosticEvent(nowText, source, message, id = nextEventId.getAndIncrement())
@@ -149,6 +160,8 @@ internal object EchoRuntimeCoordinator {
         _ambientMicOpen.value = false
         _ambientSourceTag.value = "amb"
         _foregroundPackage.value = null
+        _liveKwsActive.value = false
+        _liveKwsError.value = null
         recordingSessions.value = emptyList()
         _captureMetrics.value = NativeCaptureMetrics()
         _events.value = emptyList()

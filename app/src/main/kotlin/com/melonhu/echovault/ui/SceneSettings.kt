@@ -173,6 +173,10 @@ internal fun SceneRulesSubpage(
                                                 classroomWifi = hash(classroom, current.classroomWifi),
                                                 classroomDevice = hash(accessory, current.classroomDevice)
                                             ))
+                                            runCatching {
+                                                com.melonhu.echovault.ipc.GuardianControlClient(context)
+                                                    .call { it.notifyScenesUpdated() }
+                                            }
                                         }.isSuccess
                                     }
                                     if (ok) {

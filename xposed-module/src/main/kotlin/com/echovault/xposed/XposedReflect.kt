@@ -12,7 +12,8 @@ import java.lang.reflect.Modifier
 internal object XposedReflect {
     fun findClassOrNull(name: String, classLoader: ClassLoader?): Class<*>? = try {
         Class.forName(name, false, classLoader)
-    } catch (_: Throwable) {
+    } catch (error: Throwable) {
+        if (error is VirtualMachineError) throw error
         null
     }
 
@@ -23,7 +24,8 @@ internal object XposedReflect {
                 return current.getDeclaredField(name).apply { isAccessible = true }
             } catch (_: NoSuchFieldException) {
                 current = current.superclass
-            } catch (_: Throwable) {
+            } catch (error: Throwable) {
+                if (error is VirtualMachineError) throw error
                 return null
             }
         }
@@ -37,7 +39,8 @@ internal object XposedReflect {
                 return current.getDeclaredMethod(name).apply { isAccessible = true }
             } catch (_: NoSuchMethodException) {
                 current = current.superclass
-            } catch (_: Throwable) {
+            } catch (error: Throwable) {
+                if (error is VirtualMachineError) throw error
                 return null
             }
         }
@@ -46,7 +49,10 @@ internal object XposedReflect {
 
     fun callNoArgMethodOrNull(target: Any, name: String): Any? = try {
         findNoArgMethodOrNull(target.javaClass, name)?.invoke(target)
-    } catch (_: Throwable) {
+    } catch (error: Throwable) {
+        if (error is VirtualMachineError) throw error
+        val cause = error.cause
+        if (cause is VirtualMachineError) throw cause
         null
     }
 

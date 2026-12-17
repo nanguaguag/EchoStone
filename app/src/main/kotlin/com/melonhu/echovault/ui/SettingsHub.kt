@@ -260,6 +260,8 @@ internal fun SettingsSubpage(
                     ModelsSection(
                         state = timelineState,
                         vm = timelineVm,
+                        liveKwsActive = diagnosticsState.liveKwsActive,
+                        liveKwsError = diagnosticsState.liveKwsError,
                         header = {
                             val policy = timelineState.transcriptionSettings
                             TonalSectionCard(

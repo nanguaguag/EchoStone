@@ -77,4 +77,12 @@ class VoipArbitrationTest {
         assertEquals(4, stereo.align(byteArrayOf(10, 11, 12, 13), 4, out))
         assertArrayEquals(byteArrayOf(10, 11, 12, 13), out.copyOfRange(0, 4))
     }
+
+    @Test
+    fun classroomLeaseYieldsAmbientAndRestoresCleanly() {
+        val arbiter = AudioArbitrator()
+        assertEquals(AMBIENT_GUARDIAN, arbiter.updateSignals { it.copy(guardianEnabled = true) })
+        assertEquals(EXTERNAL_APP_BACKOFF, arbiter.updateSignals { it.copy(classroomMicActive = true) })
+        assertEquals(AMBIENT_GUARDIAN, arbiter.updateSignals { it.copy(classroomMicActive = false) })
+    }
 }
