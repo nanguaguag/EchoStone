@@ -220,7 +220,7 @@ jobs:
           fi
 
           printf '.DS_Store\n' > .gitignore
-          printf '离线优先、本地加密的个人声学记忆库，支持静默录音、离线转写、声纹识别、语义搜索、通话录制与防杀守护。\n' > SUMMARY
+          printf '回响之石｜24h 静默记录日常对话，支持电话及微信/QQ 语音通话录音。全程本地加密，离线 AI 自动完成转写、声纹脱敏与每日简报，随时用自然语言检索你听过的一切\n' > SUMMARY
           printf 'https://github.com/nanguaguag/EchoStone\n' > SOURCE_URL
           mkdir -p appIcon
           cp "${SRC_DIR}/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" appIcon/ic_launcher.png

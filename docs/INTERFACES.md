@@ -334,7 +334,9 @@ valid for five minutes. No plaintext playback or share files are created.
 ### V2-09 search and playback
 
 The home timeline pages chronologically in batches of 50 visible hits via `timelinePage()`
-(advancing raw SQL offsets across `minTokens`-filtered batches for infinite scroll), while
+(advancing raw SQL offsets across `minTokens`-filtered batches for infinite scroll, while
+exempting `FLAG_RAM_FLASHBACK` segments from `minTokens` pruning so explicit RAM flashback saves
+always remain visible), while
 `timeline()` retains its 100-match cap for bounded callers, with SQL-bound
 source, emotion and app/Bluetooth filters. Starts use millisecond offsets. Player seek
 scans authenticated pages, skips complete 20 ms packets before an 80 ms warm-up, then
@@ -364,17 +366,18 @@ calls run on I/O workers. The binding timeout does not interrupt in-flight Binde
   Fields are pid, armed, running, mode, mic, foreground, speaker, native, optional pinned
   and bridge, metrics (five native counters in JNI order), events (id, time, source,
   message), ramEnabled, ramActive, sosEnabled, available, recording, review, `voipActive`,
-  queue (up to ten relative vault paths), `minimalNotification`, `stealthMode`, `systemUiHook`, and `voipHook`. No audio
+  queue (up to ten relative vault paths), `minimalNotification`, `hideNotification`, `stealthMode`, `systemUiHook`, and `voipHook`. No audio
   bytes or transcript text cross this channel.
 * `setArmed` persists the DE setting and stops on disable. A visible UI starts the
   service after successful opt-in. `setSpeakerAntiPollution`, `setRamMode`,
-  `requestRamFreeze`, `setSosEnabled`, `setMinimalNotification` (live-refreshes FGS
+  `requestRamFreeze`, `freezeRamFlashback()` (awaits active RAM export publication and returns saved duration ms or error code), `setSosEnabled`, `setMinimalNotification` (live-refreshes FGS
   notification channel `echovault_guardian_minimal` vs `echovault_guardian`),
+  `setHideNotification` (live-refreshes guardian FGS notifications for `system_server` suppression),
   `setStealthMode`, `stopAndWipeForDuress()`, `setVoipHookPackages(String[])`,
   `getVoipHookPackages()`, `setLiveKwsPhrase(String)`, `acquireClassroomMic(IBinder)` / `releaseClassroomMic(IBinder)` (Binder death-recipient lease), and `notifyScenesUpdated()`
   target the guardian owner.
-* `ISystemBridge.aidl` appends UID-1000-verified `isAntiKillProtected()` and
-  `isStealthModeEnabled()`. `EchoBridgeProvider` also exposes `query_stealth_state`
+* `ISystemBridge.aidl` appends UID-1000-verified `isAntiKillProtected()`,
+  `isStealthModeEnabled()`, and `isHideNotificationEnabled()`. `EchoBridgeProvider` also exposes `query_stealth_state`
   for kernel-verified `UID 1000` or system-signed `com.android.systemui` callers,
   returning `stealth_enabled` and `guardian_active` without exposing SOS/control Binders.
 * `shredActiveCapture` waits up to 5000 ms for native owners. Failure or disconnect

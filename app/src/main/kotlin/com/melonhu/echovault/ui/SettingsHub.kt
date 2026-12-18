@@ -1,10 +1,12 @@
 package com.melonhu.echovault.ui
 
 import android.content.Context
+import android.os.Build
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,19 +23,25 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.ArrowDownward
+import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.ViewAgenda
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -43,7 +51,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -52,14 +62,22 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.melonhu.echovault.ui.theme.AppearancePrefs
+import com.melonhu.echovault.ui.theme.VaultAccentColor
+import com.melonhu.echovault.ui.theme.VaultThemeMode
 import com.melonhu.echovault.BuildConfig
 import com.melonhu.echovault.R
 import com.melonhu.echovault.audio.SceneAutomationEngine
@@ -84,12 +102,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
-internal enum class SettingsRoute { ROOT, CAPTURE, SECURITY, AI_SYNC, SYSTEM, ABOUT }
+internal enum class SettingsRoute { ROOT, APPEARANCE, CAPTURE, SECURITY, AI_SYNC, SYSTEM, ABOUT }
 
 internal data class GuardianActions(
     val onToggleGuardian: (Boolean) -> Unit,
     val onToggleSpeakerAntiPollution: (Boolean) -> Unit,
     val onToggleMinimalNotification: (Boolean) -> Unit,
+    val onToggleHideNotification: (Boolean) -> Unit = {},
     val onPreferHotword: (Boolean) -> Unit,
     val onToggleStealthMode: (Boolean) -> Unit,
     val onRunNativeSmoke: () -> Unit,
@@ -161,6 +180,8 @@ internal fun SettingsSubpage(
     when (route) {
         SettingsRoute.ROOT -> Unit
 
+        SettingsRoute.APPEARANCE -> AppearanceSettingsSubpage(onBack = onBack)
+
         SettingsRoute.CAPTURE -> {
             LaunchedEffect(Unit) { timelineVm.refreshModelPresence() }
             Scaffold(
@@ -182,6 +203,7 @@ internal fun SettingsSubpage(
                         onToggleGuardian = actions.onToggleGuardian,
                         onToggleSpeakerAntiPollution = actions.onToggleSpeakerAntiPollution,
                         onToggleMinimalNotification = actions.onToggleMinimalNotification,
+                        onToggleHideNotification = actions.onToggleHideNotification,
                         onPreferHotword = actions.onPreferHotword,
                         onToggleStealthMode = actions.onToggleStealthMode,
                         navigate = { target ->
@@ -451,6 +473,18 @@ private fun SettingsRootDirectory(
     val readinessItems = diagnosticsState.readiness()
     val readyCount = readinessItems.count { it.ready == true }
     val readyGroups = modelCapabilityGroups.count { g -> g.assets.all { timelineState.models[it.name] == true } }
+    val context = LocalContext.current.applicationContext
+    val appearance by AppearancePrefs.observe(context).collectAsStateWithLifecycle()
+
+    val appearanceSubtitle = buildString {
+        append(appearance.themeMode.label)
+        append(" · ")
+        append(
+            if (appearance.effectiveDynamicColor()) "Monet 动态取色"
+            else appearance.accentColor.label
+        )
+        append(" · ${appearance.enabledBriefingModules.size}/${appearance.briefingModules.size} 洞察模块")
+    }
 
     val captureSubtitle = buildString {
         append(
@@ -496,6 +530,13 @@ private fun SettingsRootDirectory(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f))
             ) {
                 Column {
+                    SettingsDirectoryRow(
+                        icon = Icons.Outlined.Palette,
+                        title = "主题与外观",
+                        subtitle = appearanceSubtitle,
+                        onClick = { onNavigate(SettingsRoute.APPEARANCE) }
+                    )
+                    VaultDivider(Modifier.padding(horizontal = 16.dp))
                     SettingsDirectoryRow(
                         icon = Icons.Outlined.GraphicEq,
                         title = "采集与场景",
@@ -845,4 +886,243 @@ private suspend fun loadSettingsRootSummary(context: Context): SettingsRootSumma
     }.getOrDefault(false)
     val obsidianBound = runCatching { MarkdownVaultSync(context).enabled() }.getOrDefault(false)
     SettingsRootSummary(sceneCount, coldBound, obsidianBound)
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun AppearanceSettingsSubpage(onBack: () -> Unit) {
+    val context = LocalContext.current.applicationContext
+    val appearance by AppearancePrefs.observe(context).collectAsStateWithLifecycle()
+    val supportsMonet = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val monetActive = appearance.effectiveDynamicColor()
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            TopAppBar(
+                title = { Text("主题与外观") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回设置")
+                    }
+                }
+            )
+        }
+    ) { padding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .navigationBarsPadding()
+                .padding(horizontal = VaultDimens.ScreenHorizontal),
+            contentPadding = PaddingValues(top = 8.dp, bottom = VaultDimens.BottomNavClearance),
+            verticalArrangement = Arrangement.spacedBy(VaultDimens.SectionGap)
+        ) {
+            item {
+                TonalSectionCard(
+                    title = "主题模式",
+                    subtitle = "切换浅色、深色或跟随系统外观",
+                    icon = Icons.Outlined.DarkMode
+                ) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        VaultThemeMode.entries.forEach { mode ->
+                            val selected = appearance.themeMode == mode
+                            FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    AppearancePrefs.update(context) { it.copy(themeMode = mode) }
+                                },
+                                label = { Text(mode.label) },
+                                leadingIcon = if (selected) {
+                                    { Icon(Icons.Outlined.Check, null, Modifier.size(16.dp)) }
+                                } else null
+                            )
+                        }
+                    }
+                }
+            }
+
+            item {
+                TonalSectionCard(
+                    title = "色彩与 Monet 取色",
+                    subtitle = "Monet 动态取色与自定义主题色二选一",
+                    icon = Icons.Outlined.Palette
+                ) {
+                    SettingSwitchRow(
+                        title = "Monet 动态取色",
+                        subtitle = if (supportsMonet) "跟随系统壁纸生成 Material You 配色" else "当前系统低于 Android 12，不可用",
+                        blockerReason = if (!supportsMonet) "需要 Android 12 及以上系统" else null,
+                        checked = monetActive,
+                        enabled = supportsMonet,
+                        onCheckedChange = { enabled ->
+                            AppearancePrefs.update(context) { it.withDynamicColor(enabled) }
+                        },
+                        switchContentDescription = "Monet 动态取色"
+                    )
+                    VaultDivider()
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "自定义主题色",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = if (monetActive) MaterialTheme.colorScheme.onSurfaceVariant
+                                else MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = if (monetActive) "已由 Monet 接管" else appearance.accentColor.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (monetActive) MaterialTheme.colorScheme.onSurfaceVariant
+                                else MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        if (monetActive) {
+                            Text(
+                                text = "已开启 Monet 动态取色（二者不能同时开启）；关闭上方开关后可选下方主题色。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.alpha(if (monetActive) 0.48f else 1f)
+                        ) {
+                            VaultAccentColor.entries.forEach { preset ->
+                                val selected = !monetActive && appearance.accentColor == preset
+                                val swatchColor = Color(preset.previewHex)
+                                Surface(
+                                    onClick = {
+                                        if (!monetActive) {
+                                            AppearancePrefs.update(context) { it.withAccentColor(preset) }
+                                        }
+                                    },
+                                    enabled = !monetActive,
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (selected) MaterialTheme.colorScheme.primaryContainer
+                                    else MaterialTheme.colorScheme.surfaceContainer,
+                                    border = BorderStroke(
+                                        width = if (selected) 1.5.dp else 1.dp,
+                                        color = if (selected) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                                    )
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(18.dp)
+                                                .clip(CircleShape)
+                                                .background(swatchColor)
+                                                .border(
+                                                    width = 1.dp,
+                                                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
+                                                    shape = CircleShape
+                                                ),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            if (selected) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Check,
+                                                    contentDescription = null,
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(12.dp)
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = preset.label,
+                                            style = MaterialTheme.typography.labelLarge
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                val modules = appearance.briefingModules
+                TonalSectionCard(
+                    title = "洞察页面模块与顺序",
+                    subtitle = "自定义洞察页显示哪些卡片及其上下顺序",
+                    icon = Icons.Outlined.ViewAgenda,
+                    action = {
+                        TextButton(
+                            onClick = { AppearancePrefs.update(context) { it.resetModules() } },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                        ) { Text("恢复默认") }
+                    }
+                ) {
+                    modules.forEachIndexed { idx, item ->
+                        if (idx > 0) VaultDivider()
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = item.module.label,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = if (item.enabled) MaterialTheme.colorScheme.onSurface
+                                    else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = item.module.subtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    AppearancePrefs.update(context) { it.moveModule(idx, -1) }
+                                },
+                                enabled = idx > 0
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.ArrowUpward,
+                                    contentDescription = "上移${item.module.label}"
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    AppearancePrefs.update(context) { it.moveModule(idx, 1) }
+                                },
+                                enabled = idx < modules.lastIndex
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.ArrowDownward,
+                                    contentDescription = "下移${item.module.label}"
+                                )
+                            }
+                            Switch(
+                                checked = item.enabled,
+                                onCheckedChange = { checked ->
+                                    AppearancePrefs.update(context) { it.withModuleEnabled(item.module, checked) }
+                                },
+                                modifier = Modifier.semantics {
+                                    contentDescription = "启用${item.module.label}"
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

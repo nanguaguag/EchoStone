@@ -120,4 +120,21 @@ class RecentAudioShredderTest {
         assertFalse(file.exists())
         assertEquals(0L, store.countByTier(StorageTier.CE_HOT_VAULT))
     }
+
+    @Test
+    fun purgeFilesSkipsOutOfWindowDateDirectories() {
+        val oldDateDir = temp.newFolder("2020-01-01")
+        val oldFile = File(oldDateDir, "000001_000_amb_0001.opus.enc").apply {
+            writeBytes(ByteArray(64) { 1 })
+            setLastModified(1_000_000L)
+        }
+        val currentDateDir = temp.newFolder("1970-01-01")
+        val recentOrphan = File(currentDateDir, "001500_000_amb_0002.opus.enc").apply {
+            writeBytes(ByteArray(64) { 2 })
+            setLastModified(950_000L)
+        }
+        RecentAudioShredder.purgeFiles(temp.root, now = 1_000_000L, windowStart = 100_000L)
+        assertTrue(oldFile.exists())
+        assertFalse(recentOrphan.exists())
+    }
 }

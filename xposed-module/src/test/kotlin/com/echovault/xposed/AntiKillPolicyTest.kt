@@ -220,4 +220,15 @@ class AntiKillPolicyTest {
             XposedReflect.callNoArgMethodOrNull(vmBomber, "boom")
         }
     }
+
+    @Test
+    fun hideGuardianNotificationTargetsOnlyOwnGuardianChannels() {
+        assertTrue(AntiKillPolicy.shouldHideGuardianNotification(pkg, pkg, "echovault_guardian", true))
+        assertTrue(AntiKillPolicy.shouldHideGuardianNotification(pkg, pkg, "echovault_guardian_minimal", true))
+        assertFalse(AntiKillPolicy.shouldHideGuardianNotification(pkg, pkg, "echovault_guardian", false))
+        assertFalse(AntiKillPolicy.shouldHideGuardianNotification(pkg, pkg, "echovault_boot_prompt", true))
+        assertFalse(AntiKillPolicy.shouldHideGuardianNotification(pkg, pkg, "echovault_ai_progress", true))
+        assertFalse(AntiKillPolicy.shouldHideGuardianNotification(pkg, pkg, null, true))
+        assertFalse(AntiKillPolicy.shouldHideGuardianNotification(pkg, otherPkg, "echovault_guardian", true))
+    }
 }

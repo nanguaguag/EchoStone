@@ -75,6 +75,7 @@ import com.melonhu.echovault.ui.components.InlineStatusBanner
 import com.melonhu.echovault.ui.components.TonalSectionCard
 import com.melonhu.echovault.ui.components.VaultDivider
 import com.melonhu.echovault.ui.components.VaultSurfaceTone
+import com.melonhu.echovault.ui.theme.AppearancePrefs
 import com.melonhu.echovault.ui.theme.EchoVaultTheme
 import com.melonhu.echovault.ui.theme.VaultDimens
 import kotlinx.coroutines.Dispatchers
@@ -146,7 +147,8 @@ open class MainActivity : FragmentActivity() {
         enableEdgeToEdge()
 
         setContent {
-            EchoVaultTheme {
+            val appearance by AppearancePrefs.observe(applicationContext).collectAsStateWithLifecycle()
+            EchoVaultTheme(appearance = appearance) {
                 LaunchedEffect(Unit) {
                     val (decoyActive, disguised) = withContext(Dispatchers.IO) {
                         val decoy = DuressWipeManager.isDuressTripped() ||
@@ -205,6 +207,7 @@ open class MainActivity : FragmentActivity() {
                                     onToggleGuardian = ::handleGuardianToggle,
                                     onToggleSpeakerAntiPollution = viewModel::setSpeakerAntiPollution,
                                     onToggleMinimalNotification = viewModel::setMinimalNotification,
+                                    onToggleHideNotification = viewModel::setHideNotification,
                                     onPreferHotword = viewModel::setPreferHotword,
                                     onToggleStealthMode = viewModel::setStealthMode,
                                     onRunNativeSmoke = viewModel::runNativeSmokeCheck,
@@ -300,7 +303,7 @@ open class MainActivity : FragmentActivity() {
         if (armOnLaunch || (disguiseChecked && (!disguiseEnabled || vaultRevealedFromMemo))) {
             gate.resume()
             if (gate.open && !gate.decoyMode) {
-                timeline.refreshAiPipeline()
+                timeline.refresh()
                 timeline.maybeStartForegroundAsr()
             }
         }

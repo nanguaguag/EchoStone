@@ -69,6 +69,8 @@ internal data class VaultSummary(
     val available: Boolean = false
 )
 
+internal data class FreezeEvent(val id: Long, val durationMs: Long)
+
 internal data class DiagnosticsUiState(
     val pid: Int = 0,
     val mic: Boolean = false,
@@ -86,6 +88,7 @@ internal data class DiagnosticsUiState(
     val ambientSourceTag: String = "amb",
     val speakerAntiPollutionEnabled: Boolean = true,
     val minimalNotification: Boolean = true,
+    val hideNotification: Boolean = false,
     val preferHotword: Boolean = false,
     val stealthMode: Boolean = false,
     val liveKwsActive: Boolean = false,
@@ -102,6 +105,7 @@ internal data class DiagnosticsUiState(
     val vault: VaultSummary = VaultSummary(),
     val nativeCheckRunning: Boolean = false,
     val nativeCheckResult: String? = null,
+    val freezeEvent: FreezeEvent? = null,
     val ipcError: String? = null
 )
 
@@ -115,6 +119,8 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
     private val checkRunning = MutableStateFlow(false)
     private val checkResult = MutableStateFlow<String?>(null)
     private val ipcError = MutableStateFlow<String?>(null)
+    private val freezeEvent = MutableStateFlow<FreezeEvent?>(null)
+    private val freezeSeq = java.util.concurrent.atomic.AtomicLong(0L)
     private val ipcMutex = Mutex()
 
     private var lastStorageEvent: DiagnosticEvent? = null
@@ -130,7 +136,9 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
             ramActive = snapshot.ramActive, sosEnabled = snapshot.sosEnabled, sosReviewPending = snapshot.review, serviceRunning = snapshot.running,
             guardianArmed = snapshot.armed, activeMode = snapshot.mode, ambientSourceTag = snapshot.ambientTag, speakerAntiPollutionEnabled = snapshot.speaker,
             preferHotword = snapshot.preferHotword,
-            minimalNotification = snapshot.minimalNotification, stealthMode = snapshot.stealthMode,
+            minimalNotification = snapshot.minimalNotification,
+            hideNotification = snapshot.hideNotification,
+            stealthMode = snapshot.stealthMode,
             liveKwsActive = snapshot.liveKwsActive, liveKwsError = snapshot.liveKwsError,
             nativeLoaded = snapshot.loaded, littleCoresPinned = snapshot.pinned, nativeMetrics = snapshot.metrics,
             bridgeApiVersion = snapshot.bridge,
@@ -154,6 +162,8 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
             ipcError = keepAlive[3] as String?,
             lsposed = keepAlive[4] as LsposedServiceSnapshot
         )
+    }.combine(freezeEvent) { state, freezeEvt ->
+        state.copy(freezeEvent = freezeEvt)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(replayExpirationMillis = 0), DiagnosticsUiState())
 
     private fun runIpcToggle(failMessage: String, block: (com.melonhu.echovault.ipc.IGuardianControl) -> Boolean) {
@@ -171,7 +181,20 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
 
     fun setDashcam(enabled: Boolean) = runIpcToggle("无法切换内存回溯模式，请先暂停录音守护") { it.setRamMode(enabled) }
 
-    fun freeze() = runIpcToggle("无法保存内存回溯，请确认守护正在运行") { it.requestRamFreeze(); true }
+    fun freeze() {
+        viewModelScope.launch(Dispatchers.IO) {
+            ipcMutex.withLock {
+                val result = client.call { it.freezeRamFlashback() }
+                if (result == null) {
+                    ipcError.value = "无法连接录音守护进程，请确认守护正在运行"
+                } else {
+                    ipcError.value = null
+                    freezeEvent.value = FreezeEvent(freezeSeq.incrementAndGet(), result)
+                    if (result > 0L) refreshVault()
+                }
+            }
+        }
+    }
 
     fun refreshDiagnostics() {
         LsposedServiceBridge.refresh(getApplication())
@@ -320,6 +343,9 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
 
     fun setMinimalNotification(enabled: Boolean) =
         runIpcToggle("无法更新低打扰通知设置") { it.setMinimalNotification(enabled) }
+
+    fun setHideNotification(enabled: Boolean) =
+        runIpcToggle("无法更新隐藏守护通知设置") { it.setHideNotification(enabled) }
 
     fun setPreferHotword(enabled: Boolean) =
         runIpcToggle("无法更新免唤醒麦设置") { it.setPreferHotword(enabled) }

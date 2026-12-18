@@ -1,0 +1,113 @@
+name: Update Combined Downloads Badge
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/downloads-badge.yml'
+      - 'README.md'
+  release:
+    types: [published, edited, deleted]
+  schedule:
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update-badge:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Compute combined release downloads across EchoStone and Xposed-Modules-Repo
+        id: count
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TOTAL=$(python3 - <<'PY'
+          import json
+          import os
+          import urllib.request
+
+          repos = [
+              os.environ["GITHUB_REPOSITORY"],
+              "Xposed-Modules-Repo/com.melonhu.echovault",
+          ]
+          headers = {
+              "Accept": "application/vnd.github+json",
+              "User-Agent": "echostone-badge-updater",
+          }
+          token = os.environ.get("GH_TOKEN")
+          if token:
+              headers["Authorization"] = f"Bearer {token}"
+
+          total = 0
+          for repo in repos:
+              page = 1
+              while True:
+                  url = f"https://api.github.com/repos/{repo}/releases?per_page=100&page={page}"
+                  req = urllib.request.Request(url, headers=headers)
+                  try:
+                      with urllib.request.urlopen(req, timeout=20) as resp:
+                          data = json.loads(resp.read().decode("utf-8"))
+                  except Exception as exc:
+                      print(f"Warning: failed to query {repo}: {exc}", flush=True)
+                      break
+                  if not isinstance(data, list) or not data:
+                      break
+                  for rel in data:
+                      for asset in rel.get("assets", []):
+                          total += int(asset.get("download_count", 0))
+                  if len(data) < 100:
+                      break
+                  page += 1
+
+          if total >= 1_000_000:
+              label = f"{total / 1_000_000:.1f}M".replace(".0M", "M")
+          elif total >= 1_000:
+              label = f"{total / 1_000:.1f}k".replace(".0k", "k")
+          else:
+              label = str(total)
+          print(label)
+          PY
+          )
+          echo "message=$TOTAL" >> "$GITHUB_OUTPUT"
+
+      - name: Publish Shields endpoint JSON to orphan badges branch
+        env:
+          BADGE_MESSAGE: ${{ steps.count.outputs.message }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TMP_DIR=$(mktemp -d)
+          cd "$TMP_DIR"
+          git init
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git remote add origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if git ls-remote --exit-code --heads origin badges >/dev/null 2>&1; then
+            git fetch --depth=1 origin badges
+            git checkout -B badges origin/badges
+          else
+            git checkout --orphan badges
+          fi
+
+          python3 - <<'PY'
+          import json, os
+          payload = {
+              "schemaVersion": 1,
+              "label": "downloads",
+              "message": os.environ["BADGE_MESSAGE"],
+              "color": "brightgreen",
+          }
+          with open("downloads.json", "w", encoding="utf-8") as f:
+              json.dump(payload, f, ensure_ascii=False, indent=2)
+              f.write("\n")
+          PY
+
+          git add downloads.json
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(badge): update combined downloads (${BADGE_MESSAGE})"
+            git push origin HEAD:badges
+          else
+            echo "Combined downloads badge unchanged (${BADGE_MESSAGE})"
+          fi

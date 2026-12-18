@@ -31,6 +31,7 @@ internal object RecordingStartPolicy {
     private const val DE_PREFS_NAME = "echovault_de_boot_prefs"
     private const val KEY_GUARDIAN_ARMED = "guardian_armed"
     private const val KEY_MINIMAL_NOTIFICATION = "minimal_notification"
+    private const val KEY_HIDE_NOTIFICATION = "hide_guardian_notification"
     private const val KEY_SPEAKER_ANTI_POLLUTION = "speaker_anti_pollution"
     private const val HOTWORD = "prefer_hotword_source"
     @Volatile var sourceRevision = 0L
@@ -42,6 +43,7 @@ internal object RecordingStartPolicy {
 
     fun allowHotword(context: Context) = preferHotword(context) && !isStealthModeInDePrefs(context) &&
         !isMinimalNotificationInDePrefs(context) &&
+        !isHideNotificationInDePrefs(context) &&
         context.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() == true
 
     fun setPreferHotword(context: Context, enabled: Boolean) =
@@ -78,6 +80,15 @@ internal object RecordingStartPolicy {
         dePrefs(context)
             .edit()
             .putBoolean(KEY_MINIMAL_NOTIFICATION, minimal)
+            .commit().also { if (it) sourceRevision++ }
+
+    fun isHideNotificationInDePrefs(context: Context): Boolean =
+        dePrefs(context).getBoolean(KEY_HIDE_NOTIFICATION, false)
+
+    fun setHideNotificationInDePrefs(context: Context, hidden: Boolean): Boolean =
+        dePrefs(context)
+            .edit()
+            .putBoolean(KEY_HIDE_NOTIFICATION, hidden)
             .commit().also { if (it) sourceRevision++ }
 
     fun defaultStealthEnabled(applicationId: String = BuildConfig.APPLICATION_ID): Boolean =

@@ -20,6 +20,10 @@ import com.melonhu.echovault.ui.modelCapabilityGroups
 import com.melonhu.echovault.ui.sceneRulesSummary
 import com.melonhu.echovault.ui.speakerAvatarGlyph
 import com.melonhu.echovault.ui.speakerColorIndex
+import com.melonhu.echovault.ui.theme.AppearanceSettings
+import com.melonhu.echovault.ui.theme.BriefingModule
+import com.melonhu.echovault.ui.theme.VaultAccentColor
+import com.melonhu.echovault.ui.theme.VaultThemeMode
 import com.melonhu.echovault.ui.theme.tabular
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -60,7 +64,7 @@ class UiDesignSystemTest {
             "仅内存回溯 · 运行中",
             guardianPillStatus(DiagnosticsUiState(pid = 100, serviceRunning = true, ramActive = true))
         )
-        assertEquals(6, SettingsRoute.entries.size)
+        assertEquals(7, SettingsRoute.entries.size)
         assertTrue(AboutLinks.thirdPartyLicenses.size >= 12)
         assertTrue(AiBatchPolicy.manualBackgroundPermits(unlocked = true, thermal = 0, lowMemory = false))
         assertFalse(AiBatchPolicy.manualBackgroundPermits(unlocked = true, thermal = 4, lowMemory = false))
@@ -148,7 +152,9 @@ class UiDesignSystemTest {
         assertEquals(0, com.melonhu.echovault.storage.TranscriptTextMetrics.count(""))
         assertEquals(0, com.melonhu.echovault.storage.TranscriptTextMetrics.count("  ...，。！？— "))
         assertEquals(1, com.melonhu.echovault.storage.TranscriptTextMetrics.count("啊。"))
+        assertEquals(1, com.melonhu.echovault.storage.TranscriptTextMetrics.count("The."))
         assertEquals(1, com.melonhu.echovault.storage.TranscriptTextMetrics.count("Yeah."))
+        assertEquals(2, com.melonhu.echovault.storage.TranscriptTextMetrics.count("The. Yeah."))
         assertEquals(2, com.melonhu.echovault.storage.TranscriptTextMetrics.count("好的！"))
         assertEquals(2, com.melonhu.echovault.storage.TranscriptTextMetrics.count("Hello, world!"))
         assertEquals(4, com.melonhu.echovault.storage.TranscriptTextMetrics.count("I'm OK 好的。"))
@@ -265,6 +271,8 @@ class UiDesignSystemTest {
     @Test
     fun timelineStatePaginationDefaultsAndModel() {
         val initial = TimelineState()
+        assertFalse(initial.initialLoaded)
+        assertFalse(initial.detailLoading)
         assertFalse(initial.hasMore)
         assertFalse(initial.loadingMore)
         val page = com.melonhu.echovault.storage.SqlcipherSegmentStore.TimelinePage(
@@ -274,5 +282,84 @@ class UiDesignSystemTest {
         )
         assertEquals(50, page.nextRawOffset)
         assertTrue(page.hasMore)
+    }
+
+    @Test
+    fun freezeStatusMessagesCoverSuccessEmptyInactiveAndFailure() {
+        val ok = com.melonhu.echovault.ui.freezeStatusMessage(12_400L)
+        assertTrue("12 秒" in ok.first)
+        assertEquals(com.melonhu.echovault.ui.components.BadgeTone.Success, ok.second)
+
+        val minOk = com.melonhu.echovault.ui.freezeStatusMessage(90_000L)
+        assertTrue("1 分 30 秒" in minOk.first)
+        assertEquals(com.melonhu.echovault.ui.components.BadgeTone.Success, minOk.second)
+
+        assertEquals(com.melonhu.echovault.ui.components.BadgeTone.Warning, com.melonhu.echovault.ui.freezeStatusMessage(0L).second)
+        assertEquals(com.melonhu.echovault.ui.components.BadgeTone.Warning, com.melonhu.echovault.ui.freezeStatusMessage(-1L).second)
+        assertEquals(com.melonhu.echovault.ui.components.BadgeTone.Error, com.melonhu.echovault.ui.freezeStatusMessage(-2L).second)
+    }
+
+    @Test
+    fun appearanceSettingsEnforcesMonetExclusivityAndModuleOrder() {
+        val base = AppearanceSettings()
+        assertEquals(VaultThemeMode.SYSTEM, base.themeMode)
+        assertTrue(base.dynamicColor)
+        assertTrue(base.effectiveDynamicColor(sdkInt = 31))
+        assertFalse(base.effectiveDynamicColor(sdkInt = 30))
+
+        // Selecting a preset accent automatically disables Monet dynamic color.
+        val seeded = base.withAccentColor(VaultAccentColor.FOREST_TEAL)
+        assertFalse(seeded.dynamicColor)
+        assertFalse(seeded.effectiveDynamicColor(sdkInt = 35))
+        assertEquals(VaultAccentColor.FOREST_TEAL, seeded.accentColor)
+
+        // Enabling Monet turns dynamicColor back on exclusively.
+        val monetAgain = seeded.withDynamicColor(true)
+        assertTrue(monetAgain.dynamicColor)
+        assertTrue(monetAgain.effectiveDynamicColor(sdkInt = 35))
+
+        // Reordering and toggling Briefing modules round-trips cleanly.
+        val moved = monetAgain.moveModule(1, -1)
+        assertEquals(BriefingModule.STATS_30D, moved.briefingModules.first().module)
+        val toggled = moved.withModuleEnabled(BriefingModule.CLASSROOM, false)
+        assertFalse(BriefingModule.CLASSROOM in toggled.enabledBriefingModules)
+
+        val encoded = AppearanceSettings.encodeModules(toggled.briefingModules)
+        val decoded = AppearanceSettings.decodeModules(encoded)
+        assertEquals(toggled.briefingModules, decoded)
+    }
+
+    @Test
+    fun thirtyDayStatsComputesDurationStreaksAndPeakHour() {
+        val today = java.time.LocalDate.of(2026, 12, 18)
+        val zone = java.time.ZoneId.of("UTC")
+        fun epoch(daysAgo: Long, hour: Int) =
+            today.minusDays(daysAgo).atTime(hour, 15).atZone(zone).toInstant().toEpochMilli()
+
+        val rows = listOf(
+            com.melonhu.echovault.storage.SqlcipherSegmentStore.RawSegmentStat(epoch(45, 8), 240_000L, "bt", 100L),
+            com.melonhu.echovault.storage.SqlcipherSegmentStore.RawSegmentStat(epoch(5, 9), 120_000L, "amb", 80L),
+            com.melonhu.echovault.storage.SqlcipherSegmentStore.RawSegmentStat(epoch(2, 14), 300_000L, "call", 200L),
+            com.melonhu.echovault.storage.SqlcipherSegmentStore.RawSegmentStat(epoch(1, 14), 600_000L, "amb", 400L),
+            com.melonhu.echovault.storage.SqlcipherSegmentStore.RawSegmentStat(epoch(0, 10), 180_000L, "voip", 150L)
+        )
+        val stats = com.melonhu.echovault.storage.SqlcipherSegmentStore.computeThirtyDayAudioStats(today, zone, rows)
+        assertEquals(30, stats.days.size)
+        assertEquals(24, stats.hours.size)
+        assertEquals(180_000L, stats.todayDurationMs)
+        assertEquals(1, stats.todaySegments)
+        assertEquals(150L, stats.todayWords)
+        assertEquals(1_200_000L, stats.totalDurationMs)
+        assertEquals(4, stats.totalSegments)
+        assertEquals(830L, stats.totalWords)
+        assertEquals(3, stats.currentStreakDays)
+        assertEquals(3, stats.maxStreakDays)
+        assertTrue("14:00–15:00" in stats.peakHourRange)
+        assertEquals(52, stats.heatmapWeeks)
+        assertEquals(52, stats.heatmapColumns.size)
+        assertTrue(stats.heatmapColumns.all { it.size == 7 })
+        val olderCell = stats.heatmapColumns.flatten().firstOrNull { it.date == today.minusDays(45) }
+        assertEquals(1, olderCell?.totalSegments)
+        assertEquals(240_000L, olderCell?.totalDurationMs)
     }
 }

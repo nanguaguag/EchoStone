@@ -49,6 +49,7 @@ internal object IpcBridgeClient {
     @Volatile private var cachedApiVersion: Int = 0
     @Volatile private var cachedAntiKillProtected: Boolean = false
     @Volatile private var cachedStealthMode: Boolean = false
+    @Volatile private var cachedHideNotification: Boolean = false
     @Volatile private var cachedGuardianActive: Boolean = false
     @Volatile private var lastRefreshUptimeMs: Long = 0L
 
@@ -93,6 +94,8 @@ internal object IpcBridgeClient {
     fun isAntiKillProtectedCached(): Boolean = cachedAntiKillProtected
 
     fun isStealthModeCached(): Boolean = cachedStealthMode
+
+    fun isHideNotificationCached(): Boolean = cachedHideNotification
 
     fun isGuardianActiveCached(): Boolean = cachedGuardianActive
 
@@ -250,6 +253,7 @@ internal object IpcBridgeClient {
         systemFailures.set(0)
         cachedAntiKillProtected = bridge.isAntiKillProtected
         cachedStealthMode = bridge.isStealthModeEnabled
+        cachedHideNotification = runCatching { bridge.isHideNotificationEnabled }.getOrDefault(false)
         cachedGuardianActive = bridge.isGuardianActive
     }
 
@@ -262,6 +266,7 @@ internal object IpcBridgeClient {
     private fun clearSystemPolicyCache() {
         cachedAntiKillProtected = false
         cachedStealthMode = false
+        cachedHideNotification = false
         cachedGuardianActive = false
     }
 

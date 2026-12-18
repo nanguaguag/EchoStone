@@ -85,6 +85,7 @@ class EchoInCallService : InCallService() {
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
         )
         val minimal = RecordingStartPolicy.isMinimalNotificationInDePrefs(this)
+        val hide = RecordingStartPolicy.isHideNotificationInDePrefs(this)
         val notification = NotificationCompat.Builder(this, EchoVaultApp.guardianChannelId(minimal))
             .setContentTitle(getString(R.string.call_recording_notification))
             .setSmallIcon(R.drawable.ic_qs_echostone)
@@ -93,6 +94,11 @@ class EchoInCallService : InCallService() {
             .setSilent(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .apply {
+                if (hide) {
+                    addExtras(android.os.Bundle().apply {
+                        putBoolean(EchoVaultApp.EXTRA_HIDE_GUARDIAN_NOTIFICATION, true)
+                    })
+                }
                 if (minimal) {
                     setPriority(NotificationCompat.PRIORITY_MIN)
                     setShowWhen(false)
@@ -125,6 +131,16 @@ class EchoInCallService : InCallService() {
     companion object {
         private const val CALL_NOTIFICATION_ID = 1002
         @Volatile private var activeInstance: EchoInCallService? = null
+
+        fun refreshNotification() {
+            val svc = activeInstance ?: return
+            Handler(Looper.getMainLooper()).post {
+                if (svc.foreground) {
+                    svc.clearForeground()
+                    svc.foreground = RecordingStartPolicy.tryStartForeground(svc::showForeground)
+                }
+            }
+        }
 
         fun stopForDuress(): Boolean {
             val svc = activeInstance ?: return true

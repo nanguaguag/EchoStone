@@ -45,15 +45,26 @@ internal class NativeCaptureSink private constructor(
         sos?.feed(buffer, length, timestampMs)
         kws?.feedPcm16(buffer, length)
         val result = NativeAudioEngine.nativeProcessPcmDirect(handle, buffer, length, timestampMs)
-        if (controls.consumeFreeze()) {
-            val frozen = NativeAudioEngine.nativeFreezeRamFlashback(
+        val freezeRequested = controls.consumeFreeze()
+        var frozenPath: String? = null
+        if (freezeRequested) {
+            frozenPath = NativeAudioEngine.nativeFreezeRamFlashback(
                 handle, publisher.captureDir.path, System.currentTimeMillis()
             )
-            if (frozen == null) {
+            if (frozenPath == null) {
                 EchoRuntimeCoordinator.recordEvent("Capture", "RAM flashback freeze failed")
             }
         }
-        pollCompletions()
+        val freezeDuration = pollCompletions(frozenPath)
+        if (freezeRequested) {
+            CaptureControls.completeFreezeWaiters(
+                when {
+                    frozenPath == null -> 0L
+                    freezeDuration != null -> freezeDuration
+                    else -> -2L
+                }
+            )
+        }
         val frames = publishStats()
         if (firstBurst && result == 0) {
             firstBurst = false
@@ -90,11 +101,15 @@ internal class NativeCaptureSink private constructor(
         return current[0]
     }
 
-    private fun pollCompletions() {
+    private fun pollCompletions(frozenPath: String? = null): Long? {
+        var frozenResult: Long? = null
         while (true) {
-            val segment = NativeAudioEngine.nativePollCompletedSegment(handle) ?: return
+            val segment = NativeAudioEngine.nativePollCompletedSegment(handle) ?: return frozenResult
             val extraFlags = kws?.consumeFlags() ?: 0
             val stored = publisher.publish(segment, contextAnchors.snapshot(publisher.tier), peer, extraFlags)
+            if (frozenPath != null && segment.filePath == frozenPath) {
+                frozenResult = if (stored) segment.durationMs else -2L
+            }
             EchoRuntimeCoordinator.recordEvent("Storage", if (stored) "Segment stored" else "Segment publication pending")
             Log.i("EchoVaultCapture", "Opus completed durationMs=${segment.durationMs} indexed=$stored")
         }

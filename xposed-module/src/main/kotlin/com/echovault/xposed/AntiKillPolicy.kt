@@ -253,4 +253,19 @@ internal object AntiKillPolicy {
         stealthEnabled &&
             opPackage == targetPackage &&
             isMicrophoneAppOp(opCode, opName)
+
+    private val GUARDIAN_NOTIFICATION_CHANNELS = setOf(
+        "echovault_guardian",
+        "echovault_guardian_minimal"
+    )
+
+    fun shouldHideGuardianNotification(
+        targetPackage: String,
+        packageName: String?,
+        channelId: String?,
+        hideNotificationEnabled: Boolean
+    ): Boolean =
+        hideNotificationEnabled &&
+            packageName == targetPackage &&
+            channelId in GUARDIAN_NOTIFICATION_CHANNELS
 }

@@ -86,6 +86,7 @@ import com.melonhu.echovault.ui.components.SettingSwitchRow
 import com.melonhu.echovault.ui.components.StatusBadge
 import com.melonhu.echovault.ui.components.TonalSectionCard
 import com.melonhu.echovault.ui.components.VaultDivider
+import com.melonhu.echovault.ui.theme.AppearancePrefs
 import com.melonhu.echovault.ui.theme.EchoVaultTheme
 import com.melonhu.echovault.ui.theme.VaultDimens
 import com.melonhu.echovault.ui.theme.tabular
@@ -135,7 +136,8 @@ internal class SosActivity : ComponentActivity() {
             client.call { it.clearSosReview() }
         }
         setContent {
-            EchoVaultTheme {
+            val appearance by AppearancePrefs.observe(applicationContext).collectAsStateWithLifecycle()
+            EchoVaultTheme(appearance = appearance) {
                 if (checkingSecurity) {
                     Box(Modifier.fillMaxSize())
                 } else {

@@ -1,6 +1,14 @@
 package com.melonhu.echovault.ui.components
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,6 +18,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -39,10 +48,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.pow
+import kotlin.math.sin
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -101,6 +118,7 @@ internal fun TonalSectionCard(
     shape: Shape = MaterialTheme.shapes.large,
     contentPadding: Dp = VaultDimens.CardPadding,
     contentSpacing: Dp = VaultDimens.ItemGap,
+    onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -127,13 +145,7 @@ internal fun TonalSectionCard(
         VaultSurfaceTone.Warning -> BorderStroke(1.dp, semantic.warning.copy(alpha = 0.28f))
         else -> null
     }
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = shape,
-        color = containerColor,
-        contentColor = contentColor,
-        border = border
-    ) {
+    val inner: @Composable () -> Unit = {
         Column(
             modifier = Modifier.padding(contentPadding),
             verticalArrangement = Arrangement.spacedBy(contentSpacing)
@@ -168,6 +180,26 @@ internal fun TonalSectionCard(
             }
             content()
         }
+    }
+    if (onClick != null) {
+        Surface(
+            onClick = onClick,
+            modifier = modifier.fillMaxWidth(),
+            shape = shape,
+            color = containerColor,
+            contentColor = contentColor,
+            border = border,
+            content = inner
+        )
+    } else {
+        Surface(
+            modifier = modifier.fillMaxWidth(),
+            shape = shape,
+            color = containerColor,
+            contentColor = contentColor,
+            border = border,
+            content = inner
+        )
     }
 }
 
@@ -537,6 +569,227 @@ internal fun HelpInfoButton(
             title = { Text(title) },
             text = { Text(body, style = MaterialTheme.typography.bodyMedium) },
             confirmButton = { TextButton(onClick = { open = false }) { Text("知道了") } }
+        )
+    }
+}
+
+/** Material 3 Expressive 5-bar acoustic wave loader matching EchoStone's Quiet Acoustic Vault style. */
+@Composable
+internal fun VaultAcousticLoader(
+    label: String = "正在读取加密档案…",
+    modifier: Modifier = Modifier
+) {
+    val transition = rememberInfiniteTransition(label = "vaultAcousticLoader")
+    val barFactors = listOf(0, 140, 280, 420, 560).map { delayMs ->
+        transition.animateFloat(
+            initialValue = 0.30f,
+            targetValue = 1.0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 680, delayMillis = delayMs, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "bar_$delayMs"
+        ).value
+    }
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            modifier = Modifier.height(22.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            barFactors.forEachIndexed { idx, factor ->
+                val color = if (idx % 2 == 0) scheme.primary else scheme.tertiary
+                Box(
+                    modifier = Modifier
+                        .width(4.dp)
+                        .fillMaxHeight(factor)
+                        .clip(CircleShape)
+                        .background(color.copy(alpha = 0.85f))
+                )
+            }
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = scheme.onSurfaceVariant
+        )
+    }
+}
+
+/** Breathing Material 3 tonal skeleton rows used inside cards while async Store queries settle. */
+@Composable
+internal fun VaultSkeletonLines(
+    lines: Int = 3,
+    modifier: Modifier = Modifier
+) {
+    val transition = rememberInfiniteTransition(label = "vaultSkeleton")
+    val alpha = transition.animateFloat(
+        initialValue = 0.36f,
+        targetValue = 0.78f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 850, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "skeletonAlpha"
+    ).value
+    val baseColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = alpha)
+    val fractions = listOf(1.0f, 0.84f, 0.62f, 0.90f, 0.70f)
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        repeat(lines.coerceAtLeast(1)) { idx ->
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(fractions[idx % fractions.size])
+                    .height(if (idx == 0) 14.dp else 12.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(baseColor)
+            )
+        }
+    }
+}
+
+/**
+ * Material 3 Expressive morphing-polygon indicator smoothly cycling across
+ * soft burst, rounded pentagon, pill, clover, flower, and oval forms.
+ */
+@Composable
+internal fun MorphingPolygonIndicator(
+    modifier: Modifier = Modifier,
+    size: Dp = 48.dp,
+    color: Color = MaterialTheme.colorScheme.primary
+) {
+    val transition = rememberInfiniteTransition(label = "m3MorphingPolygon")
+    // 6-stage continuous morph progress in [0f, 6f) over 3.9s.
+    val stageProgress by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 6f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 3900, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "morphStage"
+    )
+    val rotationDeg by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 5200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "morphRotation"
+    )
+
+    val path = remember { Path() }
+
+    Canvas(modifier = modifier.size(size)) {
+        val cx = this.size.width / 2f
+        val cy = this.size.height / 2f
+        val maxR = this.size.minDimension * 0.44f
+        val stageCount = 6
+        val idxA = stageProgress.toInt().coerceIn(0, stageCount - 1)
+        val idxB = (idxA + 1) % stageCount
+        val rawFrac = stageProgress - idxA
+        val t = FastOutSlowInEasing.transform(rawFrac.coerceIn(0f, 1f))
+        val rotRad = rotationDeg * (PI / 180.0)
+
+        val steps = 64
+        val xs = FloatArray(steps)
+        val ys = FloatArray(steps)
+        for (i in 0 until steps) {
+            val theta = 2.0 * PI * i / steps
+            val rA = polygonPolarRadius(idxA, theta)
+            val rB = polygonPolarRadius(idxB, theta)
+            val r = (rA + (rB - rA) * t) * maxR
+            val angle = theta + rotRad
+            xs[i] = (cx + r * cos(angle)).toFloat()
+            ys[i] = (cy + r * sin(angle)).toFloat()
+        }
+
+        path.reset()
+        val startMidX = (xs[steps - 1] + xs[0]) * 0.5f
+        val startMidY = (ys[steps - 1] + ys[0]) * 0.5f
+        path.moveTo(startMidX, startMidY)
+        for (i in 0 until steps) {
+            val next = (i + 1) % steps
+            val midX = (xs[i] + xs[next]) * 0.5f
+            val midY = (ys[i] + ys[next]) * 0.5f
+            path.quadraticTo(xs[i], ys[i], midX, midY)
+        }
+        path.close()
+        drawPath(path = path, color = color)
+    }
+}
+
+private fun polygonPolarRadius(shapeIndex: Int, theta: Double): Float = when (shapeIndex) {
+    // 0: Soft 8-petal starburst
+    0 -> (0.83 + 0.17 * cos(8.0 * theta)).toFloat()
+    // 1: Rounded pentagon
+    1 -> (0.87 + 0.11 * cos(5.0 * theta) + 0.02 * cos(10.0 * theta)).toFloat()
+    // 2: Expressive pill / capsule
+    2 -> {
+        val c = abs(cos(theta)).pow(2.0)
+        val s = abs(sin(theta)).pow(2.0)
+        (1.0 / kotlin.math.sqrt((c / 1.10) + (s / 0.58))).coerceAtMost(1.05).toFloat()
+    }
+    // 3: Soft 4-leaf clover (Cookie 4-sided)
+    3 -> (0.82 + 0.18 * cos(4.0 * theta)).toFloat()
+    // 4: 7-lobe flower (Cookie 7-sided)
+    4 -> (0.85 + 0.15 * cos(7.0 * theta)).toFloat()
+    // 5: Rounded triangle / trefoil
+    else -> (0.84 + 0.14 * cos(3.0 * theta) + 0.02 * cos(6.0 * theta)).toFloat()
+}
+
+/** Material 3 Expressive morphing-polygon centered loader matching StatsScreen style. */
+@Composable
+internal fun VaultExpressivePolygonLoader(
+    label: String = "正在加载统计数据…",
+    modifier: Modifier = Modifier
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+        modifier = modifier
+            .padding(vertical = 16.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite }
+    ) {
+        MorphingPolygonIndicator(
+            size = 48.dp,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.semantics { contentDescription = label }
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 12.dp)
+        )
+    }
+}
+
+/** Compact Material 3 Expressive morphing-polygon loader for overview cards. */
+@Composable
+internal fun VaultCompactPolygonLoader(
+    label: String = "正在加载…",
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        MorphingPolygonIndicator(
+            size = 24.dp,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.semantics { contentDescription = label }
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }

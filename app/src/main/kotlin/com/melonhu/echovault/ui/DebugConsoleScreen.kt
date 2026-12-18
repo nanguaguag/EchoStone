@@ -37,12 +37,24 @@ import com.melonhu.echovault.ui.components.VaultSurfaceTone
 import com.melonhu.echovault.ui.theme.VaultDimens
 import com.melonhu.echovault.ui.theme.tabular
 
+internal fun freezeStatusMessage(durationMs: Long): Pair<String, BadgeTone> = when {
+    durationMs > 0L -> {
+        val sec = (durationMs / 1000L).coerceAtLeast(1L)
+        val label = if (sec >= 60L) "${sec / 60} 分 ${sec % 60} 秒" else "${sec} 秒"
+        "已保存最近 $label 内存回溯至时间线（加密存储）" to BadgeTone.Success
+    }
+    durationMs == 0L -> "当前内存回溯缓冲为空，请先录制片刻后再保存" to BadgeTone.Warning
+    durationMs == -1L -> "当前未处于活跃内存采集状态，暂无法保存回溯" to BadgeTone.Warning
+    else -> "保存内存回溯失败，请重试" to BadgeTone.Error
+}
+
 @Composable
 internal fun DebugConsoleScreen(
     state: DiagnosticsUiState,
     onToggleGuardian: (Boolean) -> Unit,
     onToggleSpeakerAntiPollution: (Boolean) -> Unit,
     onToggleMinimalNotification: (Boolean) -> Unit,
+    onToggleHideNotification: (Boolean) -> Unit = {},
     onPreferHotword: (Boolean) -> Unit,
     onToggleStealthMode: (Boolean) -> Unit,
     navigate: (Int) -> Unit,
@@ -123,21 +135,28 @@ internal fun DebugConsoleScreen(
                             style = MaterialTheme.typography.labelLarge.tabular()
                         )
                     }
+                    state.freezeEvent?.let { evt ->
+                        val (msg, tone) = freezeStatusMessage(evt.durationMs)
+                        com.melonhu.echovault.ui.components.InlineStatusBanner(
+                            message = msg,
+                            tone = tone
+                        )
+                    }
                 }
             }
         }
 
         item {
             val disconnectedBlocker = if (state.pid <= 0) "正在连接录音守护进程" else null
-            val hotwordMutuallyExcluded = state.stealthMode || state.minimalNotification
+            val hotwordMutuallyExcluded = state.stealthMode || state.minimalNotification || state.hideNotification
             val hotwordEnabled = state.pid > 0 &&
                 (state.preferHotword || (!hotwordMutuallyExcluded && state.privileges.notificationsGranted))
             val hotwordBlocker = when {
                 state.pid <= 0 -> "正在连接录音守护进程"
                 hotwordMutuallyExcluded && state.preferHotword ->
-                    "低打扰或隐身已开启，当前使用标准麦"
+                    "低打扰、隐藏通知或隐身已开启，当前使用标准麦"
                 hotwordMutuallyExcluded ->
-                    "需先关闭低打扰和隐身绿点"
+                    "需先关闭低打扰、隐藏通知和隐身绿点"
                 !state.privileges.notificationsGranted ->
                     "需开启通知权限（当前用标准麦）"
                 !state.privileges.systemInstall ->
@@ -153,7 +172,7 @@ internal fun DebugConsoleScreen(
                 action = {
                     HelpInfoButton(
                         title = "防打扰与免唤醒麦",
-                        body = "「低打扰」静音折叠通知；「隐身绿点」仅隐藏本应用指示点；「HOTWORD」更省电，需通知权限与系统特权且互斥前两项。"
+                        body = "「低打扰」静音折叠通知；「隐藏守护通知」借助 LSPosed 不显示常驻通知；「隐身绿点」仅隐藏本应用指示点；「HOTWORD」更省电，需通知权限与系统特权且互斥前三项。"
                     )
                 }
             ) {
@@ -175,6 +194,20 @@ internal fun DebugConsoleScreen(
                     onCheckedChange = onToggleMinimalNotification,
                     switchContentDescription = "低打扰通知",
                     enabled = state.pid > 0
+                )
+                VaultDivider()
+                SettingSwitchRow(
+                    title = "隐藏守护通知",
+                    subtitle = "不显示常驻通知栏图标与卡片 (LSPosed)",
+                    blockerReason = when {
+                        disconnectedBlocker != null -> disconnectedBlocker
+                        state.bridgeApiVersion == null -> "需在 LSPosed 启用「系统框架」作用域"
+                        else -> hotwordReciprocalHint
+                    },
+                    checked = state.hideNotification,
+                    onCheckedChange = onToggleHideNotification,
+                    switchContentDescription = "隐藏守护通知",
+                    enabled = state.pid > 0 && (state.hideNotification || state.bridgeApiVersion != null)
                 )
                 VaultDivider()
                 SettingSwitchRow(

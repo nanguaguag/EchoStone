@@ -25,6 +25,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -54,6 +55,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -167,7 +169,9 @@ import com.melonhu.echovault.ui.components.InlineStatusBanner
 import com.melonhu.echovault.ui.components.SettingSwitchRow
 import com.melonhu.echovault.ui.components.StatusBadge
 import com.melonhu.echovault.ui.components.TonalSectionCard
+import com.melonhu.echovault.ui.components.VaultAcousticLoader
 import com.melonhu.echovault.ui.components.VaultDivider
+import com.melonhu.echovault.ui.components.VaultSkeletonLines
 import com.melonhu.echovault.ui.components.VaultSurfaceTone
 import com.melonhu.echovault.ui.theme.VaultDimens
 import com.melonhu.echovault.ui.theme.VaultTheme
@@ -309,9 +313,22 @@ internal fun MemoryScreen(
     var confirmShred by remember { mutableStateOf(false) }
     val row = state.selected
     var lastConversationRow by remember { mutableStateOf<SegmentRecord?>(null) }
+    val homeListState = rememberLazyListState()
+    var homeLastFilters by remember { mutableStateOf<SearchFilters?>(null) }
 
     LaunchedEffect(row) {
         if (row != null) lastConversationRow = row
+    }
+
+    var lastHandledFreezeId by rememberSaveable { mutableStateOf(diagnosticsState.freezeEvent?.id ?: 0L) }
+    LaunchedEffect(diagnosticsState.freezeEvent?.id) {
+        val evt = diagnosticsState.freezeEvent ?: return@LaunchedEffect
+        if (evt.id <= lastHandledFreezeId) return@LaunchedEffect
+        lastHandledFreezeId = evt.id
+        vm.notifyStatus(freezeStatusMessage(evt.durationMs).first)
+        if (evt.durationMs > 0L) {
+            vm.refresh()
+        }
     }
 
     LaunchedEffect(navigator.current, navigator.activeTab) {
@@ -473,7 +490,8 @@ internal fun MemoryScreen(
                 activeRoute = active.section,
                 onOpenSubroute = { sub -> navigator.push(AppRoute.BriefingDetail(sub)) },
                 onBack = ::handleBack,
-                onOpenModels = { navigator.push(AppRoute.Settings(SettingsRoute.AI_SYNC)) }
+                onOpenModels = { navigator.push(AppRoute.Settings(SettingsRoute.AI_SYNC)) },
+                onOpenAppearanceSettings = { navigator.push(AppRoute.Settings(SettingsRoute.APPEARANCE)) }
             )
 
             AppRoute.ExobrainRag -> ExobrainRagSubpage(
@@ -539,6 +557,9 @@ internal fun MemoryScreen(
                                         vm = vm,
                                         diagnostics = diagnosticsState,
                                         actions = actions,
+                                        listState = homeListState,
+                                        lastScrolledFilters = homeLastFilters,
+                                        onUpdateLastScrolledFilters = { homeLastFilters = it },
                                         onRequestShred = { confirmShred = true },
                                         onOpenRag = { navigator.push(AppRoute.ExobrainRag) },
                                         onOpenSoundMapSettings = { navigator.push(AppRoute.SceneRules(focusSoundMap = true)) },
@@ -553,7 +574,8 @@ internal fun MemoryScreen(
                                         activeRoute = BriefingRoute.HOME,
                                         onOpenSubroute = { sub -> navigator.push(AppRoute.BriefingDetail(sub)) },
                                         onBack = ::handleBack,
-                                        onOpenModels = { navigator.push(AppRoute.Settings(SettingsRoute.AI_SYNC)) }
+                                        onOpenModels = { navigator.push(AppRoute.Settings(SettingsRoute.AI_SYNC)) },
+                                        onOpenAppearanceSettings = { navigator.push(AppRoute.Settings(SettingsRoute.APPEARANCE)) }
                                     )
                                     MainTab.SETTINGS -> SettingsRootScreen(
                                         sceneTick = sceneTick,
@@ -584,6 +606,9 @@ private fun EchoHome(
     vm: TimelineViewModel,
     diagnostics: DiagnosticsUiState,
     actions: GuardianActions,
+    listState: LazyListState,
+    lastScrolledFilters: SearchFilters?,
+    onUpdateLastScrolledFilters: (SearchFilters) -> Unit,
     onRequestShred: () -> Unit,
     onOpenRag: () -> Unit,
     onOpenSoundMapSettings: () -> Unit,
@@ -596,7 +621,7 @@ private fun EchoHome(
     var showQuickControl by remember { mutableStateOf(false) }
     var showAiPipelineSheet by remember { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) { vm.refresh() }
+    LaunchedEffect(Unit) { vm.refresh(userInitiated = false) }
 
     val otherFiltersActive = listOfNotNull(f.source, f.emotion, f.speaker, f.anchor, f.cell).isNotEmpty() ||
         f.inspirationOnly || f.pinnedOnly
@@ -750,12 +775,18 @@ private fun EchoHome(
 
         if (state.status.isNotBlank() && ("暂时" in state.status || "失败" in state.status ||
                 "不足" in state.status || "无法" in state.status ||
-                "未完成" in state.status || "不可用" in state.status)
+                "未完成" in state.status || "不可用" in state.status ||
+                "内存回溯" in state.status || "已保存" in state.status)
         ) {
+            val tone = when {
+                "已保存" in state.status -> BadgeTone.Success
+                "缓冲为空" in state.status || "暂无法" in state.status -> BadgeTone.Warning
+                else -> BadgeTone.Error
+            }
             InlineStatusBanner(
                 message = state.status,
                 icon = Icons.Outlined.Info,
-                tone = BadgeTone.Error,
+                tone = tone,
                 onDismiss = vm::dismissStatus
             )
         }
@@ -771,103 +802,151 @@ private fun EchoHome(
         // Block 3: Clean breathing memory timeline (pull-to-refresh)
         PullToRefreshBox(
             isRefreshing = state.refreshing,
-            onRefresh = vm::refresh,
+            onRefresh = { vm.refresh(userInitiated = true) },
             modifier = Modifier.weight(1f)
         ) {
-            if (state.hits.isEmpty()) {
-                val hasHiddenRecordings = f == SearchFilters() && state.totalSegments > 0L
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    EmptyStateCard(
-                        icon = Icons.Outlined.GraphicEq,
-                        title = when {
-                            hasHiddenRecordings -> "暂无可展示的转写片段"
-                            f == SearchFilters() -> "还没有录音记忆"
-                            else -> "没有找到匹配的片段"
-                        },
-                        subtitle = when {
-                            hasHiddenRecordings ->
-                                "共有 ${state.totalSegments} 条录音未转写或不足 2 字"
-                            f == SearchFilters() -> "点按左上角即可开启录音"
-                            else -> "可更换关键词或清除筛选"
-                        },
-                        action = when {
-                            hasHiddenRecordings -> {
-                                { FilledTonalButton({ vm.filters(f.copy(minTokens = 0)) }) { Text("显示全部录音") } }
-                            }
-                            f != SearchFilters() -> {
-                                { FilledTonalButton({ vm.filters(SearchFilters()) }) { Text("清除筛选") } }
-                            }
-                            else -> null
+            val timelineViewMode = when {
+                !state.initialLoaded && state.hits.isEmpty() -> "loading"
+                state.hits.isEmpty() -> "empty"
+                else -> "list"
+            }
+            AnimatedContent(
+                targetState = timelineViewMode,
+                transitionSpec = {
+                    fadeIn(tween(220, easing = FastOutSlowInEasing)) togetherWith fadeOut(tween(140))
+                },
+                label = "echoHomeTimelineState"
+            ) { mode ->
+                when (mode) {
+                    "loading" -> Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(androidx.compose.ui.graphics.RectangleShape),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        TonalSectionCard(
+                            title = "时间线",
+                            subtitle = "正在读取加密声学记忆",
+                            icon = Icons.Outlined.GraphicEq
+                        ) {
+                            VaultAcousticLoader("正在加载近期记忆…")
+                            VaultSkeletonLines(lines = 2)
                         }
-                    )
-                }
-            } else {
-                val listState = rememberLazyListState()
-                LaunchedEffect(f) {
-                    if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
-                        listState.scrollToItem(0)
-                    }
-                }
-                LaunchedEffect(listState, state.hasMore, state.loadingMore, state.hits.size) {
-                    snapshotFlow {
-                        val info = listState.layoutInfo
-                        val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
-                        info.totalItemsCount > 0 && lastVisible >= info.totalItemsCount - 6
-                    }.distinctUntilChanged().collect { nearBottom ->
-                        if (nearBottom && state.hasMore && !state.loadingMore) {
-                            vm.loadMore()
-                        }
-                    }
-                }
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    contentPadding = PaddingValues(top = 2.dp, bottom = VaultDimens.BottomNavClearance)
-                ) {
-                    itemsIndexed(
-                        state.hits,
-                        key = { index, (row, _, offset) -> "${row.segmentUuid}:$offset:$index" }
-                    ) { _, (row, text, offset) ->
-                        SegmentTimelineCard(
-                            row = row,
-                            excerpt = text,
-                            offsetMs = offset,
-                            hasConflict = row.segmentUuid in state.conflicts,
-                            onClick = { vm.open(row, offset) }
-                        )
-                    }
-                    if (state.loadingMore || state.hasMore || state.hits.size >= 15) {
-                        item(key = "timeline_load_more_footer") {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 8.dp),
-                                contentAlignment = Alignment.Center
+                        repeat(6) {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = MaterialTheme.shapes.large,
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                                )
                             ) {
-                                when {
-                                    state.loadingMore -> Row(
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
+                                Box(Modifier.padding(VaultDimens.CardPadding)) {
+                                    VaultSkeletonLines(lines = 3)
+                                }
+                            }
+                        }
+                    }
+                    "empty" -> {
+                        val hasHiddenRecordings = f == SearchFilters() && state.totalSegments > 0L
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            EmptyStateCard(
+                                icon = Icons.Outlined.GraphicEq,
+                                title = when {
+                                    hasHiddenRecordings -> "暂无可展示的转写片段"
+                                    f == SearchFilters() -> "还没有录音记忆"
+                                    else -> "没有找到匹配的片段"
+                                },
+                                subtitle = when {
+                                    hasHiddenRecordings ->
+                                        "共有 ${state.totalSegments} 条录音未转写或不足 2 字"
+                                    f == SearchFilters() -> "点按左上角即可开启录音"
+                                    else -> "可更换关键词或清除筛选"
+                                },
+                                action = when {
+                                    hasHiddenRecordings -> {
+                                        { FilledTonalButton({ vm.filters(f.copy(minTokens = 0)) }) { Text("显示全部录音") } }
+                                    }
+                                    f != SearchFilters() -> {
+                                        { FilledTonalButton({ vm.filters(SearchFilters()) }) { Text("清除筛选") } }
+                                    }
+                                    else -> null
+                                }
+                            )
+                        }
+                    }
+                    else -> {
+                        LaunchedEffect(f) {
+                            if (lastScrolledFilters != null && lastScrolledFilters != f &&
+                                (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0)
+                            ) {
+                                listState.scrollToItem(0)
+                            }
+                            onUpdateLastScrolledFilters(f)
+                        }
+                        LaunchedEffect(listState, state.hasMore, state.loadingMore, state.hits.size) {
+                            snapshotFlow {
+                                val info = listState.layoutInfo
+                                val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+                                info.totalItemsCount > 0 && lastVisible >= info.totalItemsCount - 6
+                            }.distinctUntilChanged().collect { nearBottom ->
+                                if (nearBottom && state.hasMore && !state.loadingMore) {
+                                    vm.loadMore()
+                                }
+                            }
+                        }
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            contentPadding = PaddingValues(top = 2.dp, bottom = VaultDimens.BottomNavClearance)
+                        ) {
+                            itemsIndexed(
+                                state.hits,
+                                key = { index, (row, _, offset) -> "${row.segmentUuid}:$offset:$index" }
+                            ) { _, (row, text, offset) ->
+                                SegmentTimelineCard(
+                                    row = row,
+                                    excerpt = text,
+                                    offsetMs = offset,
+                                    hasConflict = row.segmentUuid in state.conflicts,
+                                    onClick = { vm.open(row, offset) }
+                                )
+                            }
+                            if (state.loadingMore || state.hasMore || state.hits.size >= 15) {
+                                item(key = "timeline_load_more_footer") {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 8.dp),
+                                        contentAlignment = Alignment.Center
                                     ) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(16.dp),
-                                            strokeWidth = 2.dp
-                                        )
-                                        Text(
-                                            text = "正在加载…",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
+                                        when {
+                                            state.loadingMore -> Row(
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(16.dp),
+                                                    strokeWidth = 2.dp
+                                                )
+                                                Text(
+                                                    text = "正在加载…",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            state.hasMore -> TextButton(onClick = vm::loadMore) {
+                                                Text("加载更多")
+                                            }
+                                            else -> Text(
+                                                text = "已显示全部 ${state.hits.size} 条",
+                                                style = MaterialTheme.typography.labelSmall.tabular(),
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
                                     }
-                                    state.hasMore -> TextButton(onClick = vm::loadMore) {
-                                        Text("加载更多")
-                                    }
-                                    else -> Text(
-                                        text = "已显示全部 ${state.hits.size} 条",
-                                        style = MaterialTheme.typography.labelSmall.tabular(),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
                                 }
                             }
                         }
@@ -1036,10 +1115,17 @@ private fun AiPipelineStatusSheet(
             }
 
             if (pipeline.statusMessage.isNotBlank()) {
+                val guardTone = when {
+                    "过热" in pipeline.statusMessage || "过低" in pipeline.statusMessage ||
+                        "低于" in pipeline.statusMessage || "限制" in pipeline.statusMessage ||
+                        "受限" in pipeline.statusMessage || "中断" in pipeline.statusMessage ||
+                        "已暂停" in pipeline.statusMessage -> BadgeTone.Warning
+                    else -> BadgeTone.Primary
+                }
                 InlineStatusBanner(
                     message = pipeline.statusMessage,
                     icon = Icons.Outlined.Info,
-                    tone = BadgeTone.Primary
+                    tone = guardTone
                 )
             }
 
@@ -1194,11 +1280,12 @@ private fun GuardianQuickControlSheet(
                     enabled = state.pid > 0,
                     modifier = Modifier.weight(1f)
                 ) { Text(if (armed) "暂停录音守护" else "开启录音守护") }
-                if (state.ramActive) {
+                if (state.dashcam || state.ramActive) {
                     FilledTonalButton(
                         onClick = { actions.onFreeze(); onDismiss() },
+                        enabled = state.ramActive,
                         modifier = Modifier.weight(1f)
-                    ) { Text("保存内存回溯") }
+                    ) { Text(if (state.ramActive) "保存内存回溯" else "回溯待采集中") }
                 }
             }
             VaultDivider()
@@ -1238,6 +1325,7 @@ private fun SegmentTimelineCard(
 ) {
     val isPinned = row.flags and SegmentRecord.FLAG_PINNED != 0
     val isInspiration = row.flags and SegmentRecord.FLAG_INSPIRATION != 0
+    val isFlashback = row.flags and SegmentRecord.FLAG_RAM_FLASHBACK != 0
 
     Surface(
         onClick = onClick,
@@ -1298,6 +1386,7 @@ private fun SegmentTimelineCard(
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     StatusBadge(asrBadge.first, tone = asrBadge.second)
+                    if (isFlashback) StatusBadge("内存回溯", tone = BadgeTone.Secondary)
                     if (isInspiration) StatusBadge("灵感", icon = Icons.Outlined.Lightbulb, tone = BadgeTone.Highlight)
                     if (isPinned) StatusBadge("收藏", icon = Icons.Outlined.Star, tone = BadgeTone.Primary)
                     if (hasConflict) StatusBadge("冲突", icon = Icons.Outlined.Whatshot, tone = BadgeTone.Error)
@@ -1809,11 +1898,22 @@ private fun Conversation(
             ) {
                 if (state.turns.isEmpty()) {
                     item {
-                        EmptyStateCard(
-                            icon = Icons.Outlined.GraphicEq,
-                            title = "暂无文字转写",
-                            subtitle = "拖动波形或点击播放即可收听。"
-                        )
+                        if (state.detailLoading) {
+                            TonalSectionCard(
+                                title = "对话转写",
+                                subtitle = "正在解密本地转写记录",
+                                icon = Icons.Outlined.GraphicEq
+                            ) {
+                                VaultAcousticLoader("正在加载语音转写…")
+                                VaultSkeletonLines(lines = 4)
+                            }
+                        } else {
+                            EmptyStateCard(
+                                icon = Icons.Outlined.GraphicEq,
+                                title = "暂无文字转写",
+                                subtitle = "拖动波形或点击播放即可收听。"
+                            )
+                        }
                     }
                 } else {
                     item {
@@ -2147,7 +2247,7 @@ internal fun ModelsSection(
                                         Text(
                                             if (state.kwsPhrase.isNotBlank() && state.kwsPhrase !in presets)
                                                 "当前生效：${state.kwsPhrase}"
-                                            else "最多 24 字中文短语"
+                                            else "最多 24 字中文短语 · 自动匹配拼音音素"
                                         )
                                     },
                                     singleLine = true,

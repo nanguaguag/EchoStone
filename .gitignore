@@ -63,3 +63,4 @@ Thumbs.db
 # Explicitly track C/C++ header directories even if global ~/.gitignore ignores include/
 !include/
 !native-audio-engine/include/
+.java-version

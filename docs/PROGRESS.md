@@ -4,6 +4,119 @@
 
 ## Current Status
 
+### `v1.0.1` Release Preparation (`versionCode = 6`, `versionName = "1.0.1"`) · 2026-12-18
+
+1. **Version & Manifest Bumps**:
+   - Updated [app/build.gradle.kts](../app/build.gradle.kts) (`versionCode = 6`, `versionName = "1.0.1"`), [magisk-module/module.prop](../magisk-module/module.prop) (`version=v1.0.1`, `versionCode=6`), and [scripts/verify_v4_device.sh](../scripts/verify_v4_device.sh) (`EchoVault-magisk-1.0.1.zip`).
+   - Added normalized GitHub Release Notes [docs/release-notes/v1.0.1.md](release-notes/v1.0.1.md) and prepended entry to [docs/release-notes/README.md](release-notes/README.md).
+2. **Pre-Release Verification Gates (`task-581`)**:
+   - `bash scripts/verify_v4_device.sh`:
+     - `1/1 Test #1: echovault_dsp_host_tests ......... Passed 0.10 sec` (`100% tests passed out of 1`)
+     - Gradle unit tests + `lintDebug` + debug APKs built (`BUILD SUCCESSFUL`) + `PASS Xposed runtime`
+     - `EchoDebug`: `PASS arm64-v8a 21708499 bytes, 8 libraries, signature, identity, ZIP and Xposed`; `PASS x86_64 23597587 bytes, 8 libraries, signature, identity, ZIP and Xposed`
+     - `EchoVault` Debug Magisk (`arm64-v8a`): `PASS arm64-v8a 21713755 bytes, 8 libraries, signature, identity, ZIP and Xposed`; `PASS module 34424199 bytes (+8 pre-extracted libs in system/priv-app/EchoVault/lib/arm64/)`
+   - Release R8 Magisk build & audit (`-PechoInstallId=com.melonhu.echovault -PechoMagiskVariant=release -PechoMagiskAbi=arm64-v8a :app:packageMagiskModule`):
+     - `BUILD SUCCESSFUL`
+     - `PASS arm64-v8a 16321379 bytes, 8 libraries, signature, identity, ZIP and Xposed`
+     - `PASS module 29125168 bytes (+8 pre-extracted libs in system/priv-app/EchoVault/lib/arm64/)`
+
+### Morphing Polygon Loader, 52-Week Source Heatmap & Home Multi-Utterance Preview Fix · 2026-12-18
+
+1. **M3 Expressive Morphing Polygon Loader (`VaultComponents.kt`, `Briefing.kt`, `Stats30dCharts.kt`)**:
+   - Note: Compose BOM `2025.12.00` (`material3` 1.4.0) keeps `ExperimentalMaterial3ExpressiveApi` internal and excludes `material3.LoadingIndicator`. Implemented native Compose `Canvas` `MorphingPolygonIndicator` (`VaultExpressivePolygonLoader` + `VaultCompactPolygonLoader`) in [VaultComponents.kt](app/src/main/kotlin/com/melonhu/echovault/ui/components/VaultComponents.kt) smoothly morphing across 6 organic polygon forms while rotating.
+   - Replaced skeleton loaders inside `ThirtyDayStatsSubpage` ([Stats30dCharts.kt](app/src/main/kotlin/com/melonhu/echovault/ui/Stats30dCharts.kt)), `HealthAndCoachingSubpage` ([Briefing.kt](app/src/main/kotlin/com/melonhu/echovault/ui/Briefing.kt)), and both overview cards with `VaultExpressivePolygonLoader` / `VaultCompactPolygonLoader`.
+2. **52-Week Multi-Source Activity Heatmap (`SqlcipherSegmentStore.kt`, `Stats30dCharts.kt`)**:
+   - Added `HeatmapDayCell` and 52-week aligned calendar grid aggregation (`heatmapColumns`, `heatmapMaxDurationMsPerDay`, `heatmapMaxCountPerDay`, `heatmapTopSources`) inside `thirtyDayAudioStats` / `computeThirtyDayAudioStats` in [SqlcipherSegmentStore.kt](app/src/main/kotlin/com/melonhu/echovault/storage/SqlcipherSegmentStore.kt), preserving strict 30-day scoping on `days`/`hours`.
+   - Added interactive `MultiWeekHeatmapSection` + `HeatmapCellBox` in [Stats30dCharts.kt](app/src/main/kotlin/com/melonhu/echovault/ui/Stats30dCharts.kt) (7-row × 52-week grid auto-scrolled to the latest week, proportional source bands scaled by duration/count mode intensity, tap-to-inspect detail card, and source legend).
+   - Added unit coverage in [UiDesignSystemTest.kt](app/src/test/kotlin/com/melonhu/echovault/UiDesignSystemTest.kt) (`thirtyDayStatsComputesDurationStreaksAndPeakHour`).
+3. **Home `"The."` Preview Root Cause & Fix (`SqlcipherSegmentStore.kt`)**:
+   - Verified `TranscriptTextMetrics.count("The.") == 1` (punctuation excluded); `"The."` appeared under `minTokens = 2` either because a `FLAG_RAM_FLASHBACK` segment is intentionally exempt (`(flags & FLAG_RAM_FLASHBACK) == 0`) or because `browsingAll` evaluated `minTokens` against `full_text` (`group_concat(ts.text, ' ')`, e.g. `utterance_index = 0` `"The."` + subsequent utterance `>= 1` word) while `displayText` rendered `snippet` (`utterance_index = 0`) alone.
+   - Updated `timelinePage` in [SqlcipherSegmentStore.kt](app/src/main/kotlin/com/melonhu/echovault/storage/SqlcipherSegmentStore.kt) so `browsingAll` cards render `fullText.trim().ifBlank { snippet }.take(200)` and expanded [UiDesignSystemTest.kt](app/src/test/kotlin/com/melonhu/echovault/UiDesignSystemTest.kt).
+4. **Verification**:
+   - `bash scripts/verify_v4_device.sh`:
+     - `1/1 Test #1: echovault_dsp_host_tests ......... Passed 0.10 sec` (`100% tests passed out of 1`)
+     - Gradle unit tests + lint + debug APKs built (`BUILD SUCCESSFUL`) + `PASS Xposed runtime`
+     - `EchoDebug`: `PASS arm64-v8a 21707995 bytes, 8 libraries, signature, identity, ZIP and Xposed`; `PASS x86_64 23597083 bytes, 8 libraries, signature, identity, ZIP and Xposed`
+     - `EchoVault` Magisk module (`arm64-v8a`): `PASS arm64-v8a 21713751 bytes, 8 libraries, signature, identity, ZIP and Xposed`; `PASS module 34424235 bytes (+8 pre-extracted libs in system/priv-app/EchoVault/lib/arm64/)`
+   - Device deploy: Wireless ADB `192.168.31.180:5554` was offline (`device not found` / `Connection refused`), so APK install onto the phone awaits ADB reconnection (`scratch/EchoVault-install.apk` updated).
+
+### Full-Screen Skeleton & Spinner Cleanup, Combined Badge, 30-Day Stats, Theme Settings & KWS Pinyin Fix · 2026-12-18
+
+1. **Full-Height Home Loading Skeleton & Automatic Pull-to-Refresh Spinner Removal**:
+   - Expanded `EchoHome` `"loading"` skeleton in [MemoryScreen.kt](app/src/main/kotlin/com/melonhu/echovault/ui/MemoryScreen.kt) to 1 timeline header card + 6 clipped segment skeleton cards filling the viewport.
+   - Separated user pull-to-refresh from automatic entry refreshes (`TimelineViewModel.refresh(userInitiated: Boolean = true)` and `Briefing.reload(userInitiated: Boolean = false)`), eliminating the redundant top spinning `PullToRefreshBox` circle on initial entry and tab switches across Home and Briefing while preserving manual pull-to-refresh.
+2. **Combined GitHub Releases Downloads Badge**:
+   - Added [.github/workflows/downloads-badge.yml](.github/workflows/downloads-badge.yml) to query releases from both `nanguaguag/EchoStone` and `Xposed-Modules-Repo/com.melonhu.echovault` (observed live API counts: `7` + `112` = `119`) and publish Shields Endpoint JSON (`downloads.json`) onto an orphan `badges` branch.
+   - Updated [README.md](README.md) downloads badge to `https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/nanguaguag/EchoStone/badges/downloads.json`.
+3. **Thermal Status 3 Root-Cause Confirmation (`192.168.31.180:5554`)**:
+   - Verified via `adb shell dumpsys thermalservice`: live `ThermalHAL 2.0` reports `CPU=72.853°C / SKIN=30.597°C / BATTERY=28.3°C` (`mStatus=0`), while Android `ThermalService` `Cached temperatures` remains frozen at stale `CPU=85.668°C / SKIN=51.233°C (mStatus=3)` because vendor ThermalHAL did not fire a recovery `notifyThrottling` callback after cooling (`thermal < SEVERE` gate strictly kept intact).
+4. **Insights 30-Day Statistics Module (`Stats30dCharts.kt`)**:
+   - Added `SqlcipherSegmentStore.thirtyDayAudioStats` and pure `computeThirtyDayAudioStats` in [SqlcipherSegmentStore.kt](app/src/main/kotlin/com/melonhu/echovault/storage/SqlcipherSegmentStore.kt) aggregating 30-day rolling segment duration, segment count, transcribed word counts, 24-hour distribution, streaks, and source breakdown (`amb`/`call`/`voip`/`bt`/`sos`) without schema changes.
+   - Created [Stats30dCharts.kt](app/src/main/kotlin/com/melonhu/echovault/ui/Stats30dCharts.kt) (`Stats30dOverviewCard` + `ThirtyDayStatsSubpage` with animated hero card, 2x2 metrics grid, interactive `Canvas` stacked bar charts with tap/horizontal drag inspection, duration/count switch, and 24-hour distribution) and wired `BriefingRoute.STATS_30D` in [Briefing.kt](app/src/main/kotlin/com/melonhu/echovault/ui/Briefing.kt).
+5. **Theme, Monet, Preset Accent Colors & Briefing Module Settings**:
+   - Created [AppearancePrefs.kt](app/src/main/kotlin/com/melonhu/echovault/ui/theme/AppearancePrefs.kt) (`VaultThemeMode`, `VaultAccentColor`, `BriefingModule`, mutually exclusive Monet vs custom accent selection, module visibility & ordering persisted in `echo_appearance_prefs` with reactive `StateFlow`) and expanded [Theme.kt](app/src/main/kotlin/com/melonhu/echovault/ui/theme/Theme.kt) with 6 curated light/dark M3 color schemes + automatic system bar contrast syncing.
+   - Wired [MainActivity.kt](app/src/main/kotlin/com/melonhu/echovault/ui/MainActivity.kt), [SosActivity.kt](app/src/main/kotlin/com/melonhu/echovault/sos/SosActivity.kt), [Briefing.kt](app/src/main/kotlin/com/melonhu/echovault/ui/Briefing.kt), and `SettingsRoute.APPEARANCE` (`AppearanceSettingsSubpage`) in [SettingsHub.kt](app/src/main/kotlin/com/melonhu/echovault/ui/SettingsHub.kt).
+6. **Chinese Custom Wake Word `ppinyin` Fix (`KwsTriggerDetector.kt`)**:
+   - Root cause: `sherpa-onnx-kws-zipformer-wenetspeech-3.3M-2024-01-01` `tokens.txt` contains 227 tokens (`ppinyin` initials & toned finals, English A–Z, zero raw CJK characters), and upstream `keywords.txt` only lists 8 built-in wake words, causing `"记个想法"`/`"记个灵感"` character lookups to fail.
+   - Updated `SherpaLiveKwsBackend.encodeCustomKeywords` in [KwsTriggerDetector.kt](app/src/main/kotlin/com/melonhu/echovault/audio/KwsTriggerDetector.kt) to encode Chinese phrases via `android.icu.text.Transliterator("Han-Latin")` + NFC normalization + `ppinyin` initial/final matching against `tokens.txt`.
+   - Added unit tests in [HealthRadarAndKwsTest.kt](app/src/test/kotlin/com/melonhu/echovault/HealthRadarAndKwsTest.kt) and [UiDesignSystemTest.kt](app/src/test/kotlin/com/melonhu/echovault/UiDesignSystemTest.kt).
+7. **Verification**:
+   - `bash scripts/verify_v4_device.sh`:
+     - `1/1 Test #1: echovault_dsp_host_tests ......... Passed 0.10 sec` (`100% tests passed out of 1`)
+     - Gradle unit tests + lint + debug APKs built (`BUILD SUCCESSFUL`) + `PASS Xposed runtime`
+     - `EchoDebug`: `PASS arm64-v8a 21683903 bytes, 8 libraries, signature, identity, ZIP and Xposed`; `PASS x86_64 23572995 bytes, 8 libraries, signature, identity, ZIP and Xposed`
+     - `EchoVault` Magisk module (`arm64-v8a`): `PASS arm64-v8a 21691107 bytes, 8 libraries, signature, identity, ZIP and Xposed`; `PASS module 34401802 bytes (+8 pre-extracted libs in system/priv-app/EchoVault/lib/arm64/)`
+   - Device deploy & inspect (`192.168.31.180:5554`):
+     - `adb -s 192.168.31.180:5554 install -r EchoVault.apk` -> `Success`
+     - `bash scripts/verify_v4_device.sh --inspect 192.168.31.180:5554` -> `PASS installed APK matches audited module`, `Observed system package`, `Observed Doze exemption`, `Observed RUN_IN_BACKGROUND allow`, `Observed RUN_ANY_IN_BACKGROUND allow` (`PENDING_DEVICE functional checks and PENDING_PRIV_DEVICE scope checks require separate evidence`).
+
+### Diagnostic AI Guard Reasons, MD3 Expressive Loaders, Briefing Cards & Home Scroll Preservation · 2026-12-18
+
+1. **Specific AI Batch Guard Error Messages**:
+   - Diagnosed `"设备电量、温度或内存受限，已暂停"` on `192.168.31.180:5554`: `adb shell dumpsys thermalservice` reported `Thermal Status: 3` (`THERMAL_STATUS_SEVERE`) even when battery was 100% and HAL live temperature was 33°C; `thermal < SEVERE` remains strictly enforced per `AGENTS.md` §2.3.
+   - Added `thermalStatusLabel`, `formatManualDenyReason`, `formatForegroundDenyReason`, `manualBackgroundDenyReason`, and `foregroundAsrDenyReason` in `AiBatchPolicy.kt`, and updated `ManualAiBatchService.kt` (`executeOfflinePipeline`) to surface exact pinpointed reasons (e.g., `严重发热 (状态 3)`, `系统内存紧张`, `电量过低 (< X%)`, `设备未解锁`) and highlighted guard banners in `AiPipelineStatusSheet` (`MemoryScreen.kt`) with `BadgeTone.Warning`.
+   - Added unit coverage in `NightlyAiSchedulerTest.kt` (`diagnosticDenyReasonsPinpointExactGuardCondition`).
+2. **MD3 Expressive Loading Animations & Eliminating Empty-State Flashes**:
+   - Added `VaultAcousticLoader` (5-bar MD3 Expressive acoustic wave loader) and `VaultSkeletonLines` in `VaultComponents.kt`, plus optional `onClick` support on `TonalSectionCard`.
+   - Eliminated abrupt empty-to-chart/content flashes with `AnimatedContent` loading skeletons across `Briefing.kt` (`initialLoading` for 每日简报、声学与沟通健康概览及 `HealthAndCoachingSubpage`), `MemoryScreen.kt` (`TimelineState.initialLoaded` / `detailLoading` in `EchoHome` and `Conversation`), `Classroom.kt` (`notesLoading` for 历史课堂笔记), `VoiceprintManagerScreen.kt` (`loading`), and `SoundMapScreen.kt` (`!initialized` bottom sheet).
+   - Updated `UiDesignSystemTest.kt` to verify `TimelineState.initialLoaded` and `detailLoading` semantics.
+3. **Briefing Card Icons & Direct Clickability (`Briefing.kt`)**:
+   - Replaced shared `Icons.Outlined.GraphicEq` with distinct `Icons.Outlined.School` for `课堂实时笔记` and `Icons.Outlined.MonitorHeart` for `声学与沟通健康`.
+   - Removed the `"开始记录"` button and redundant bottom `TextButton`; made both cards directly clickable (`onClick`) with `Icons.AutoMirrored.Outlined.KeyboardArrowRight` chevrons.
+4. **Home Timeline Scroll Position Preservation (`MemoryScreen.kt`)**:
+   - Hoisted `homeListState` (`rememberLazyListState()`) and `homeLastFilters` above `AnimatedContent(navigator.current)` so entering a segment (`Conversation`) and returning to `EchoHome` preserves the scroll offset, while changing filter/search criteria still resets scroll to index `0`.
+5. **Verification**:
+   - `bash scripts/verify_v4_device.sh`:
+     - `1/1 Test #1: echovault_dsp_host_tests ......... Passed 0.10 sec` (`100% tests passed out of 1`)
+     - Gradle unit tests + APKs built (`BUILD SUCCESSFUL`) + `PASS Xposed runtime`
+     - `EchoDebug`: `PASS arm64-v8a 21552047 bytes, 8 libraries, signature, identity, ZIP and Xposed`; `PASS x86_64 23441139 bytes, 8 libraries, signature, identity, ZIP and Xposed`
+     - `EchoVault` Magisk module (`arm64-v8a`): `PASS arm64-v8a 21557631 bytes, 8 libraries, signature, identity, ZIP and Xposed`; `PASS module 34269465 bytes (+8 pre-extracted libs in system/priv-app/EchoVault/lib/arm64/)`
+   - Device deploy & inspect (`192.168.31.180:5554`):
+     - `adb -s 192.168.31.180:5554 install -r EchoVault.apk` -> `Success`
+     - `bash scripts/verify_v4_device.sh --inspect 192.168.31.180:5554` -> `PASS installed APK matches audited module`, `Observed system package`, `Observed guardian process`, `Observed Doze exemption`, `Observed RUN_IN_BACKGROUND allow`, `Observed RUN_ANY_IN_BACKGROUND allow` (`PENDING_DEVICE functional checks and PENDING_PRIV_DEVICE scope checks require separate evidence`).
+
+### Notification Shredder, Vector Icon, Hide-Notification Option & RAM Flashback Fixes · 2026-12-18
+
+1. **Notification `"删除近 15 分钟"` Reliability, Speed & Timeline Sync (`RecentAudioShredder.kt`, `SqlcipherSegmentStore.kt`, `CaptureControls.kt`, `ShredReceiver.kt`, `EchoKeepAliveService.kt`, `TimelineViewModel.kt`, `MainActivity.kt`)**:
+   - Replaced full-vault `queryRange(0, now + 1)` and full-tree `walkTopDown()` (which scanned 2,321+ files across historical days and risked timing out `ShredReceiver`'s `goAsync()` window) with SQL-bounded `queryOverlappingForShred()`, `pathsInTierSince()`, and date-directory pruning (`[windowStart - 1d, now + 1d]`) in `RecentAudioShredder`.
+   - Added 1.5s slow-read interruption fallback in `CaptureControls.shredActive`, `FLAG_UPDATE_CURRENT` on the notification `PendingIntent`, completion Toast + redacted log in `ShredReceiver`, `!=` change detection (not `>` growth-only) in `TimelineViewModel.maybeStartForegroundAsr()`, and `timeline.refresh()` on `MainActivity.onResume()`.
+2. **Notification & Quick Settings Vector Icon (`drawable/ic_qs_echostone.xml`)**:
+   - Replaced the padded 96×96 greyscale `drawable-nodpi/ic_qs_echostone.png` with a crisp `24dp` monochrome `#FFFFFFFF` VectorDrawable (`ic_qs_echostone.xml`) matching the EchoStone pebble & ripple silhouette.
+3. **Hide Guardian Notification Setting (`ISystemBridge.aidl`, `AntiKillPolicy.kt`, `IpcBridgeClient.kt`, `SystemServerHook.kt`, `RecordingStartPolicy.kt`, `EchoBridgeProvider.kt`, `EchoKeepAliveService.kt`, `EchoInCallService.kt`, `IGuardianControl.aidl`, `GuardianControlService.kt`, `GuardianControlClient.kt`, `DiagnosticsViewModel.kt`, `DebugConsoleScreen.kt`, `SettingsHub.kt`, `MainActivity.kt`)**:
+   - Added `"隐藏守护通知"` (`hideNotification` DE pref, default `false`) wired across `:app` and `:xposed-module`, live-refreshing `EchoKeepAliveService`/`EchoInCallService` via `stopForeground(STOP_FOREGROUND_REMOVE)` + `startForeground()` without restarting capture, while `SystemServerHook` suppresses only `echovault_guardian` / `echovault_guardian_minimal` notifications in `NotificationManagerService.enqueueNotificationInternal` (never suppressing `echovault_boot_prompt`, `echovault_ai_progress`, SOS, or third-party apps).
+4. **30-Min RAM Flashback Feedback & Home Visibility (`CaptureControls.kt`, `NativeCaptureSink.kt`, `IGuardianControl.aidl`, `GuardianControlService.kt`, `DiagnosticsViewModel.kt`, `SqlcipherSegmentStore.kt`, `MemoryScreen.kt`, `DebugConsoleScreen.kt`)**:
+   - Exempted `FLAG_RAM_FLASHBACK` segments from `minTokens` pruning in `SqlcipherSegmentStore.timelinePage()` so explicit `"保存内存回溯"` saves remain visible on Home even when quiet/short after ASR.
+   - Added synchronous-awaiting `IGuardianControl.freezeRamFlashback()` returning exact duration ms / empty / inactive / error codes, surfaced `FreezeEvent` status banners on `EchoHome` & `DebugConsoleScreen`, triggered immediate `vm.refresh()`, and added `"内存回溯"` badge to `SegmentTimelineCard`.
+5. **Verification**:
+   - Added regression tests in `AntiKillPolicyTest.kt`, `RecentAudioShredderTest.kt`, and `UiDesignSystemTest.kt`.
+   - `bash scripts/verify_v4_device.sh` (`task-215`):
+     - `1/1 Test #1: echovault_dsp_host_tests ......... Passed 0.10 sec (ECHOVAULT_HAS_OPUS=1)`
+     - `:xposed-module:testDebugUnitTest`, `:app:testDebugUnitTest`, `:app:lintDebug`, `PASS Xposed runtime`
+     - `PASS arm64-v8a 21520495 bytes`, `PASS x86_64 23409587 bytes`, `PASS arm64-v8a 21524927 bytes` (`com.melonhu.echovault`), `PASS module 34236748 bytes` (`+8` pre-extracted libs)
+   - Device install & inspect (`192.168.31.180:5554`): `adb install -r` -> `Success`, `bash scripts/verify_v4_device.sh --inspect 192.168.31.180:5554` -> `PASS installed APK matches audited module` (requires device reboot for updated `SystemServerHook` inside `system_server` to reload).
+
+---
+
 ### GitHub Actions CI/CD, Release Skill, README Banner & `v1.0.0` Release Prep · 2026-12-18
 
 1. **GitHub Actions Workflows (`.github/workflows/`)**:

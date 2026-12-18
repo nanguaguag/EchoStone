@@ -1,6 +1,6 @@
 id=echovault
 name=EchoStone Privileged Core
-version=v1.0.0
-versionCode=5
+version=v1.0.1
+versionCode=6
 author=melonhu
 description=Mounts EchoStone (回响之石, V1+V2+V3+V4) as /system/priv-app with CAPTURE_AUDIO_OUTPUT, CAPTURE_AUDIO_HOTWORD, CONTROL_INCALL_EXPERIENCE, and START_FOREGROUND_SERVICES_FROM_BACKGROUND for Direct Boot, :guardian auto-start, and cellular VOICE_CALL recording (Magisk/KernelSU/APatch).

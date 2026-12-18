@@ -48,6 +48,7 @@ internal data class SearchFilters(
 internal data class TimelineState(
     val filters: SearchFilters = SearchFilters(),
     val hits: List<Triple<SegmentRecord, String, Long>> = emptyList(),
+    val initialLoaded: Boolean = false,
     val totalSegments: Long = 0L,
     val hasMore: Boolean = false,
     val loadingMore: Boolean = false,
@@ -57,6 +58,7 @@ internal data class TimelineState(
     val refreshing: Boolean = false,
     val anchors: List<String> = emptyList(),
     val selected: SegmentRecord? = null,
+    val detailLoading: Boolean = false,
     val selectedNeedsColdUnlock: Boolean = false,
     val turns: List<Utterance> = emptyList(),
     val bins: FloatArray? = null,
@@ -74,7 +76,7 @@ internal data class TimelineState(
         if (selected?.id == id) copy(selected = selected.copy(flags = flags)) else this
 
     fun clearedSelection() = copy(
-        selected = null, bins = null, selectedNeedsColdUnlock = false, turns = emptyList(), positionMs = 0, playing = false
+        selected = null, detailLoading = false, bins = null, selectedNeedsColdUnlock = false, turns = emptyList(), positionMs = 0, playing = false
     )
 }
 
@@ -224,6 +226,7 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
                     it.copy(
                         filters = nextFilters,
                         hits = results,
+                        initialLoaded = true,
                         totalSegments = totalSegments,
                         hasMore = hasMore,
                         loadingMore = false,
@@ -248,7 +251,7 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
-            mutable.update { it.copy(loadingMore = false, status = "暂时无法读取加密索引") }
+            mutable.update { it.copy(initialLoaded = true, loadingMore = false, status = "暂时无法读取加密索引") }
         }
     }
 
@@ -306,15 +309,15 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
         }
     }
 
-    fun refresh() {
+    fun refresh(userInitiated: Boolean = true) {
         if (duressClosed || com.melonhu.echovault.crypto.DuressWipeManager.isDuressTripped()) return
         viewModelScope.launch(Dispatchers.IO) {
-            mutable.update { it.copy(refreshing = true) }
+            if (userInitiated) mutable.update { it.copy(refreshing = true) }
             try {
                 load(state.value.filters)
                 ManualAiCoordinator.refresh(app)
             } finally {
-                mutable.update { it.copy(refreshing = false) }
+                if (userInitiated) mutable.update { it.copy(refreshing = false) }
             }
         }
     }
@@ -352,14 +355,22 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
         detail?.cancel()
         pause()
         mutable.update {
-            it.copy(selected = row, bins = null, selectedNeedsColdUnlock = false, positionMs = offset, turns = emptyList(), status = "")
+            it.copy(
+                selected = row,
+                detailLoading = true,
+                bins = null,
+                selectedNeedsColdUnlock = false,
+                positionMs = offset,
+                turns = emptyList(),
+                status = ""
+            )
         }
         detail = viewModelScope.launch(Dispatchers.IO) {
             val turns = runCatching { store.transcripts.utterancesForSegment(row.segmentUuid) }.getOrDefault(emptyList())
             val needsCold = !File(storage.ceAudioRoot(), row.relativePath).exists() && row.coldArchiveKey != null
             ensureActive()
             mutable.update {
-                if (it.selected?.id == row.id) it.copy(turns = turns, selectedNeedsColdUnlock = needsCold) else it
+                if (it.selected?.id == row.id) it.copy(turns = turns, detailLoading = false, selectedNeedsColdUnlock = needsCold) else it
             }
             try {
                 val bins = waves.load(storage, row)
@@ -426,8 +437,8 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
                     } catch (_: Exception) {
                         null
                     } ?: continue
-                    val grew = counts.latestSegmentId > lastSegmentId || counts.asrTotal > lastAsrTotal
-                    if (grew) {
+                    val changed = counts.latestSegmentId != lastSegmentId || counts.asrTotal != lastAsrTotal
+                    if (changed) {
                         lastSegmentId = counts.latestSegmentId
                         lastAsrTotal = counts.asrTotal
                         load(state.value.filters)

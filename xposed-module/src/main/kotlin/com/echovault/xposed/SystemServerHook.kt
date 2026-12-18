@@ -1,5 +1,6 @@
 package com.echovault.xposed
 
+import android.app.Notification
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.os.IBinder
@@ -25,6 +26,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 internal object SystemServerHook {
     private const val TARGET_PACKAGE = BuildConfig.TARGET_PACKAGE
+    private const val EXTRA_HIDE_GUARDIAN_NOTIFICATION = "echovault_hide_guardian_notification"
 
     private val initialized = AtomicBoolean()
     private val heartbeatQueued = AtomicBoolean()
@@ -308,14 +310,23 @@ internal object SystemServerHook {
             ) ?: return@safeHookInstall
             XposedReflect.hookAllMethods(module, nms, "enqueueNotificationInternal", object : XposedInterface.Hooker {
                 override fun intercept(chain: XposedInterface.Chain): Any? {
-                    val result = chain.proceed()
+                    var suppress = false
                     guardCallback {
                         val pkg = chain.args.firstOrNull() as? String ?: return@guardCallback
-                        if (pkg == TARGET_PACKAGE) {
-                            IpcBridgeClient.refreshSystemPolicyAsync()
+                        if (pkg != TARGET_PACKAGE) return@guardCallback
+                        IpcBridgeClient.refreshSystemPolicyAsync()
+                        val notification = chain.args.firstOrNull { it is Notification } as? Notification
+                            ?: return@guardCallback
+                        val extraHide = notification.extras?.getBoolean(EXTRA_HIDE_GUARDIAN_NOTIFICATION, false) == true
+                        val hideEnabled = IpcBridgeClient.isHideNotificationCached() || extraHide
+                        if (AntiKillPolicy.shouldHideGuardianNotification(
+                                TARGET_PACKAGE, pkg, notification.channelId, hideEnabled
+                            )
+                        ) {
+                            suppress = true
                         }
                     }
-                    return result
+                    return if (suppress) null else chain.proceed()
                 }
             })
         }

@@ -84,10 +84,82 @@ class HealthRadarAndKwsTest {
         val builtins = "x iǎo ài @小爱同学\n"
         assertEquals("", com.melonhu.echovault.audio.SherpaLiveKwsBackend.encodeCustomKeywords("小爱同学", tokens, builtins))
         assertEquals("记 录 @记录", com.melonhu.echovault.audio.SherpaLiveKwsBackend.encodeCustomKeywords("记录", tokens, builtins))
-        assertNull(com.melonhu.echovault.audio.SherpaLiveKwsBackend.encodeCustomKeywords("火星", tokens, builtins))
+        assertNull(com.melonhu.echovault.audio.SherpaLiveKwsBackend.encodeCustomKeywords("火星", tokens, builtins) { null })
         assertNull(com.melonhu.echovault.audio.SherpaLiveKwsBackend.encodeCustomKeywords("   ", tokens, builtins)
             ?.takeIf { false })
         assertEquals("", com.melonhu.echovault.audio.SherpaLiveKwsBackend.encodeCustomKeywords("   ", tokens, builtins))
+    }
+
+    @Test
+    fun customKeywordEncodingSupportsWenetSpeechPartialPinyin() {
+        val ppinyinTokens = """
+            <blk> 0
+            f 7
+            zh 10
+            y 11
+            j 24
+            l 31
+            íng 32
+            ì 36
+            w 38
+            g 43
+            ǎn 47
+            x 48
+            ǎ 60
+            è 79
+            n 82
+            ǚ 129
+            iǎng 144
+            èn 118
+            uè 15
+            ài 54
+            e 163
+        """.trimIndent()
+        val builtins = "x iǎo ài t óng x ué @小爱同学\n"
+        assertEquals(
+            "j ì g è x iǎng f ǎ @记个想法",
+            com.melonhu.echovault.audio.SherpaLiveKwsBackend.encodeCustomKeywords(
+                phrase = "记个想法",
+                tokensText = ppinyinTokens,
+                keywordsText = builtins,
+                hanToPinyin = { "jì gè xiǎng fǎ" }
+            )
+        )
+        assertEquals(
+            "j ì g è l íng g ǎn @记个灵感",
+            com.melonhu.echovault.audio.SherpaLiveKwsBackend.encodeCustomKeywords(
+                phrase = "记个灵感",
+                tokensText = ppinyinTokens,
+                keywordsText = builtins,
+                hanToPinyin = { "jì gè líng gǎn" }
+            )
+        )
+        assertEquals(
+            "j ì g e x iǎng f ǎ @记个想法",
+            com.melonhu.echovault.audio.SherpaLiveKwsBackend.encodeCustomKeywords(
+                phrase = "记个想法",
+                tokensText = ppinyinTokens,
+                keywordsText = builtins,
+                hanToPinyin = { "jì ge xiǎng fǎ" }
+            )
+        )
+        assertEquals(
+            "n ǚ y uè w èn ài @女月问爱",
+            com.melonhu.echovault.audio.SherpaLiveKwsBackend.encodeCustomKeywords(
+                phrase = "女月问爱",
+                tokensText = ppinyinTokens,
+                keywordsText = builtins,
+                hanToPinyin = { "nǚ yuè wèn ài" }
+            )
+        )
+        assertNull(
+            com.melonhu.echovault.audio.SherpaLiveKwsBackend.encodeCustomKeywords(
+                phrase = "不存在的字",
+                tokensText = ppinyinTokens,
+                keywordsText = builtins,
+                hanToPinyin = { "bù cún zài de zì" }
+            )
+        )
     }
 
     @Test

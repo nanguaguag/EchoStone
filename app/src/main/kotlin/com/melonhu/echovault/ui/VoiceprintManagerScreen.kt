@@ -5,6 +5,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -231,33 +232,55 @@ internal fun VoiceprintManagerSubpage(
                 .padding(padding)
                 .navigationBarsPadding()
         ) {
-            if (loading) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(2.dp))
-            }
-
-            LazyColumn(
+            androidx.compose.animation.AnimatedContent(
+                targetState = loading && profiles.isEmpty(),
+                transitionSpec = {
+                    androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220)) togetherWith
+                        androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(140))
+                },
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(
-                    horizontal = VaultDimens.ScreenHorizontal,
-                    vertical = 10.dp
-                ),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                feedback?.let { (msg, tone) ->
-                    item(key = "feedback") {
-                        InlineStatusBanner(
-                            message = msg,
-                            icon = if (tone == BadgeTone.Success) Icons.Outlined.Check else Icons.Outlined.Info,
-                            tone = tone
-                        )
+                label = "voiceprintLoading"
+            ) { isLoading ->
+                if (isLoading) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = VaultDimens.ScreenHorizontal, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        com.melonhu.echovault.ui.components.TonalSectionCard(
+                            title = "声纹档案",
+                            subtitle = "正在读取加密声纹列表",
+                            icon = Icons.Outlined.Person
+                        ) {
+                            com.melonhu.echovault.ui.components.VaultAcousticLoader("正在加载已登记声纹…")
+                            com.melonhu.echovault.ui.components.VaultSkeletonLines(lines = 3)
+                        }
                     }
-                }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            horizontal = VaultDimens.ScreenHorizontal,
+                            vertical = 10.dp
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        feedback?.let { (msg, tone) ->
+                            item(key = "feedback") {
+                                InlineStatusBanner(
+                                    message = msg,
+                                    icon = if (tone == BadgeTone.Success) Icons.Outlined.Check else Icons.Outlined.Info,
+                                    tone = tone
+                                )
+                            }
+                        }
 
-                if (!loading && profiles.isEmpty()) {
-                    item(key = "empty") {
-                        EmptyStateCard(
-                            icon = Icons.Outlined.GraphicEq,
-                            title = "尚未登记声纹",
+                        if (profiles.isEmpty()) {
+                            item(key = "empty") {
+                                EmptyStateCard(
+                                    icon = Icons.Outlined.GraphicEq,
+                                    title = "尚未登记声纹",
                             subtitle = "在收藏录音详情页长按 ≥1 秒气泡可登记声纹。"
                         )
                     }
@@ -561,6 +584,8 @@ internal fun VoiceprintManagerSubpage(
 
                 item(key = "bottom_spacer") {
                     Spacer(Modifier.height(16.dp))
+                }
+            }
                 }
             }
         }

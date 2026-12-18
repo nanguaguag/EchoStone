@@ -56,6 +56,7 @@ class EchoVaultApp : Application() {
         const val CHANNEL_GUARDIAN_MINIMAL = "echovault_guardian_minimal"
         const val CHANNEL_BOOT_PROMPT = "echovault_boot_prompt"
         const val CHANNEL_AI_PROGRESS = "echovault_ai_progress"
+        const val EXTRA_HIDE_GUARDIAN_NOTIFICATION = "echovault_hide_guardian_notification"
 
         fun guardianChannelId(minimal: Boolean): String =
             if (minimal) CHANNEL_GUARDIAN_MINIMAL else CHANNEL_GUARDIAN

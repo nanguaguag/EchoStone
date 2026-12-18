@@ -202,6 +202,92 @@ internal object AiBatchPolicy {
         )
     }.getOrDefault(false)
 
+    fun thermalStatusLabel(status: Int): String = when (status) {
+        PowerManager.THERMAL_STATUS_NONE -> "正常"
+        PowerManager.THERMAL_STATUS_LIGHT -> "轻度升温"
+        PowerManager.THERMAL_STATUS_MODERATE -> "中度发热"
+        PowerManager.THERMAL_STATUS_SEVERE -> "严重发热"
+        PowerManager.THERMAL_STATUS_CRITICAL -> "临界过热"
+        PowerManager.THERMAL_STATUS_EMERGENCY -> "紧急过热"
+        PowerManager.THERMAL_STATUS_SHUTDOWN -> "关机级过热"
+        else -> "未知状态($status)"
+    }
+
+    internal fun formatManualDenyReason(
+        unlocked: Boolean,
+        thermal: Int,
+        lowMemory: Boolean,
+        availMemMb: Long
+    ): String? = when {
+        !unlocked -> "设备尚未解锁，无法访问加密数据"
+        thermal < 0 || thermal >= PowerManager.THERMAL_STATUS_SEVERE ->
+            "当前系统温控为「${thermalStatusLabel(thermal)}」(状态 $thermal)，为防过热已暂停"
+        lowMemory -> "系统可用内存过低（剩余约 ${availMemMb.coerceAtLeast(0L)} MB），已暂停"
+        else -> null
+    }
+
+    internal fun formatForegroundDenyReason(
+        unlocked: Boolean,
+        interactive: Boolean,
+        thermal: Int,
+        lowMemory: Boolean,
+        availMemMb: Long,
+        charging: Boolean,
+        batteryPercent: Int,
+        minBatteryPercent: Int
+    ): String? = when {
+        !unlocked -> "设备尚未解锁，无法访问加密数据"
+        !interactive -> "应用已切至后台或息屏，前台处理已暂停"
+        thermal < 0 || thermal >= PowerManager.THERMAL_STATUS_SEVERE ->
+            "当前系统温控为「${thermalStatusLabel(thermal)}」(状态 $thermal)，为防过热已暂停"
+        lowMemory -> "系统可用内存过低（剩余约 ${availMemMb.coerceAtLeast(0L)} MB），已暂停"
+        !charging && batteryPercent < minBatteryPercent ->
+            "当前电量 ${batteryPercent}% 低于设定阈值 ${minBatteryPercent}%（未充电），已暂停"
+        else -> null
+    }
+
+    fun manualBackgroundDenyReason(context: Context): String? = runCatching {
+        val unlocked = context.getSystemService(UserManager::class.java)?.isUserUnlocked == true
+        if (!unlocked) return "设备尚未解锁，无法访问加密数据"
+        val power = context.getSystemService(PowerManager::class.java) ?: return "无法读取系统温控状态，已暂停"
+        val info = ActivityManager.MemoryInfo()
+        context.getSystemService(ActivityManager::class.java)?.getMemoryInfo(info)
+            ?: return "无法读取系统内存状态，已暂停"
+        formatManualDenyReason(
+            unlocked = true,
+            thermal = power.currentThermalStatus,
+            lowMemory = info.lowMemory,
+            availMemMb = info.availMem / (1024L * 1024L)
+        )
+    }.getOrElse { "读取设备运行状态异常，已暂停" }
+
+    fun foregroundAsrDenyReason(
+        context: Context,
+        settings: TranscriptionSettings = TranscriptionPrefs.load(context)
+    ): String? = runCatching {
+        val unlocked = context.getSystemService(UserManager::class.java)?.isUserUnlocked == true
+        if (!unlocked) return "设备尚未解锁，无法访问加密数据"
+        val power = context.getSystemService(PowerManager::class.java) ?: return "无法读取系统温控状态，已暂停"
+        val info = ActivityManager.MemoryInfo()
+        context.getSystemService(ActivityManager::class.java)?.getMemoryInfo(info)
+            ?: return "无法读取系统内存状态，已暂停"
+        val battery = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val level = battery?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val scale = battery?.getIntExtra(BatteryManager.EXTRA_SCALE, 100)?.takeIf { it > 0 } ?: 100
+        val percent = if (level >= 0) (level * 100) / scale else 0
+        val charging = context.getSystemService(BatteryManager::class.java)?.isCharging == true
+        formatForegroundDenyReason(
+            unlocked = true,
+            interactive = power.isInteractive,
+            thermal = power.currentThermalStatus,
+            lowMemory = info.lowMemory,
+            availMemMb = info.availMem / (1024L * 1024L),
+            charging = charging,
+            batteryPercent = percent,
+            minBatteryPercent = settings.minBatteryPercentOnOpen
+        )
+    }.getOrElse { "读取设备运行状态异常，已暂停" }
+
     fun manualBackgroundPermits(
         unlocked: Boolean,
         thermal: Int,

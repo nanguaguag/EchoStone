@@ -12,6 +12,13 @@ import java.io.RandomAccessFile
 import java.nio.file.StandardCopyOption
 import java.io.File
 import java.nio.file.Files
+import java.time.DayOfWeek
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.temporal.TemporalAdjusters
+import java.util.Locale
 
 internal const val PRIVACY_FILTER = "storage_tier='CE_HOT' AND relative_path LIKE '%.opus.enc' " +
     "AND (flags & 79)=0 AND sha256_hex IS NULL AND cold_archive_key IS NULL " +
@@ -284,6 +291,20 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
     override fun queryRange(startInclusiveMs: Long, endExclusiveMs: Long): List<SegmentRecord> =
         query("start_epoch_ms >= ? AND start_epoch_ms < ?",
             arrayOf(startInclusiveMs.toString(), endExclusiveMs.toString()), "start_epoch_ms ASC, id ASC")
+
+    fun queryOverlappingForShred(windowStartMs: Long, windowEndMs: Long): List<SegmentRecord> =
+        query(
+            "storage_tier = ? AND start_epoch_ms <= ? AND (start_epoch_ms + duration_ms) >= ?",
+            arrayOf(StorageTier.CE_HOT_VAULT.storageKey, windowEndMs.toString(), windowStartMs.toString()),
+            "start_epoch_ms ASC, id ASC"
+        )
+
+    fun pathsInTierSince(tier: StorageTier, minStartEpochMs: Long): Set<String> = readable().query(
+        TABLE, arrayOf("relative_path"), "storage_tier = ? AND start_epoch_ms >= ?",
+        arrayOf(tier.storageKey, minStartEpochMs.toString()), null, null, null
+    ).use { cursor ->
+        buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) }
+    }
 
     override fun queryExpired(beforeMs: Long): List<SegmentRecord> = query(
         "$EXPIRED_FILTER AND segment_uuid NOT IN (SELECT segment_uuid FROM cold_entries WHERE evicted=1)",
@@ -714,11 +735,17 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
                     val record = c.toRecord()
                     val snippet = c.getString(textIdx).orEmpty()
                     val fullText = c.getString(fullIdx).orEmpty()
-                    if (minTokens > 0 && record.asrStatus != 0) {
+                    if (minTokens > 0 && record.asrStatus != 0 &&
+                        (record.flags and SegmentRecord.FLAG_RAM_FLASHBACK) == 0
+                    ) {
                         val candidate = if (browsingAll) fullText else snippet
                         if (TranscriptTextMetrics.count(candidate) < minTokens) continue
                     }
-                    val displayText = snippet.ifBlank { fullText.take(120) }
+                    val displayText = if (browsingAll) {
+                        fullText.trim().ifBlank { snippet }.take(200)
+                    } else {
+                        snippet.ifBlank { fullText.take(120) }
+                    }
                     if (collected.size < pageSize) {
                         collected.add(Triple(record, displayText, c.getLong(startIdx)))
                         offsetAfterLast = cursorOffset
@@ -888,6 +915,108 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
         if (cursor.moveToFirst()) cursor.getLong(0) else 0L
     }
 
+    data class DayAudioBar(
+        val date: LocalDate,
+        val label: String,
+        val fullLabel: String,
+        val totalDurationMs: Long,
+        val totalSegments: Int,
+        val words: Long,
+        val sourceDurationsMs: Map<String, Long>,
+        val sourceCounts: Map<String, Int>
+    )
+
+    data class HourAudioBar(
+        val hour: Int,
+        val label: String,
+        val fullLabel: String,
+        val totalDurationMs: Long,
+        val totalSegments: Int,
+        val sourceDurationsMs: Map<String, Long>,
+        val sourceCounts: Map<String, Int>
+    )
+
+    data class HeatmapDayCell(
+        val date: LocalDate,
+        val totalDurationMs: Long,
+        val totalSegments: Int,
+        val sourceDurationsMs: Map<String, Long>,
+        val sourceCounts: Map<String, Int>
+    )
+
+    data class ThirtyDayAudioStats(
+        val today: LocalDate,
+        val todayDurationMs: Long,
+        val todaySegments: Int,
+        val todayWords: Long,
+        val totalDurationMs: Long,
+        val totalSegments: Int,
+        val totalWords: Long,
+        val currentStreakDays: Int,
+        val maxStreakDays: Int,
+        val days: List<DayAudioBar>,
+        val hours: List<HourAudioBar>,
+        val peakHourRange: String,
+        val heatmapWeeks: Int = 52,
+        val heatmapColumns: List<List<HeatmapDayCell>> = emptyList(),
+        val heatmapMaxDurationMsPerDay: Long = 0L,
+        val heatmapMaxCountPerDay: Int = 0,
+        val heatmapTopSources: List<Pair<String, Int>> = emptyList()
+    )
+
+    internal data class RawSegmentStat(
+        val startEpochMs: Long,
+        val durationMs: Long,
+        val sourceType: String,
+        val charCount: Long
+    )
+
+    fun thirtyDayAudioStats(today: LocalDate = LocalDate.now()): ThirtyDayAudioStats {
+        val zone = ZoneId.systemDefault()
+        val heatmapWeeks = 52
+        val heatmapEndDate = today.with(TemporalAdjusters.nextOrSame(DayOfWeek.SATURDAY))
+        val heatmapStartDate = heatmapEndDate.minusDays(heatmapWeeks * 7L - 1L)
+        val thirtyStartDate = today.minusDays(29)
+        val queryStartDate = if (heatmapStartDate.isBefore(thirtyStartDate)) heatmapStartDate else thirtyStartDate
+        val queryStartMs = queryStartDate.atStartOfDay(zone).toInstant().toEpochMilli()
+        val thirtyStartMs = thirtyStartDate.atStartOfDay(zone).toInstant().toEpochMilli()
+        val windowEndMs = today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val db = readable()
+        val wordsByUuid = HashMap<String, Long>()
+        db.rawQuery(
+            "SELECT t.segment_uuid, coalesce(sum(length(trim(t.text))), 0) " +
+                "FROM transcript_segments t JOIN audio_segments a USING(segment_uuid) " +
+                "WHERE (a.flags & 4)=0 AND a.start_epoch_ms>=? AND a.start_epoch_ms<? " +
+                "GROUP BY t.segment_uuid",
+            arrayOf(thirtyStartMs.toString(), windowEndMs.toString())
+        ).use { c ->
+            while (c.moveToNext()) {
+                wordsByUuid[c.getString(0)] = c.getLong(1)
+            }
+        }
+        val rows = db.rawQuery(
+            "SELECT segment_uuid, start_epoch_ms, duration_ms, source_type " +
+                "FROM $TABLE WHERE (flags & 4)=0 AND start_epoch_ms>=? AND start_epoch_ms<? " +
+                "ORDER BY start_epoch_ms ASC",
+            arrayOf(queryStartMs.toString(), windowEndMs.toString())
+        ).use { c ->
+            buildList {
+                while (c.moveToNext()) {
+                    val uuid = c.getString(0)
+                    add(
+                        RawSegmentStat(
+                            startEpochMs = c.getLong(1),
+                            durationMs = c.getLong(2).coerceAtLeast(0L),
+                            sourceType = c.getString(3) ?: "amb",
+                            charCount = wordsByUuid[uuid] ?: 0L
+                        )
+                    )
+                }
+            }
+        }
+        return computeThirtyDayAudioStats(today, zone, rows, heatmapWeeks = heatmapWeeks)
+    }
+
     override fun setFlags(id: Long, flags: Int): Boolean =
         writable().update(TABLE, ContentValues().apply { put("flags", flags) }, "id = ?", arrayOf(id.toString())) == 1
 
@@ -1029,6 +1158,157 @@ internal class SqlcipherSegmentStore(context: Context, private val storage: Stor
     companion object {
         private val openLock = VaultLock(".open.lock")
         internal const val BUSY_TIMEOUT = "PRAGMA busy_timeout=5000"
+        private val SHORT_DAY_FMT = DateTimeFormatter.ofPattern("M/d", Locale.getDefault())
+        private val FULL_DAY_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd", Locale.getDefault())
+
+        internal fun computeThirtyDayAudioStats(
+            today: LocalDate,
+            zone: ZoneId = ZoneId.systemDefault(),
+            rows: List<RawSegmentStat>,
+            heatmapWeeks: Int = 52
+        ): ThirtyDayAudioStats {
+            val startDay = today.minusDays(29)
+            val dayDurBySrc = Array(30) { LinkedHashMap<String, Long>() }
+            val dayCntBySrc = Array(30) { LinkedHashMap<String, Int>() }
+            val dayWords = LongArray(30)
+            val hourDurBySrc = Array(24) { LinkedHashMap<String, Long>() }
+            val hourCntBySrc = Array(24) { LinkedHashMap<String, Int>() }
+
+            val heatmapEndDate = today.with(TemporalAdjusters.nextOrSame(DayOfWeek.SATURDAY))
+            val heatmapStartDate = heatmapEndDate.minusDays(heatmapWeeks.coerceAtLeast(1) * 7L - 1L)
+            val heatmapDurByDate = HashMap<LocalDate, LinkedHashMap<String, Long>>()
+            val heatmapCntByDate = HashMap<LocalDate, LinkedHashMap<String, Int>>()
+            val heatmapSourceTotals = LinkedHashMap<String, Int>()
+
+            for (row in rows) {
+                val zdt = Instant.ofEpochMilli(row.startEpochMs).atZone(zone)
+                val rowDate = zdt.toLocalDate()
+                val dIdx = (rowDate.toEpochDay() - startDay.toEpochDay()).toInt()
+                val src = row.sourceType.ifBlank { "amb" }
+                if (dIdx in 0..29) {
+                    dayDurBySrc[dIdx][src] = (dayDurBySrc[dIdx][src] ?: 0L) + row.durationMs
+                    dayCntBySrc[dIdx][src] = (dayCntBySrc[dIdx][src] ?: 0) + 1
+                    dayWords[dIdx] += row.charCount
+                    val hIdx = zdt.hour.coerceIn(0, 23)
+                    hourDurBySrc[hIdx][src] = (hourDurBySrc[hIdx][src] ?: 0L) + row.durationMs
+                    hourCntBySrc[hIdx][src] = (hourCntBySrc[hIdx][src] ?: 0) + 1
+                }
+                if (!rowDate.isBefore(heatmapStartDate) && !rowDate.isAfter(today)) {
+                    val dMap = heatmapDurByDate.getOrPut(rowDate) { LinkedHashMap() }
+                    dMap[src] = (dMap[src] ?: 0L) + row.durationMs
+                    val cMap = heatmapCntByDate.getOrPut(rowDate) { LinkedHashMap() }
+                    cMap[src] = (cMap[src] ?: 0) + 1
+                    heatmapSourceTotals[src] = (heatmapSourceTotals[src] ?: 0) + 1
+                }
+            }
+
+            val days = List(30) { idx ->
+                val date = startDay.plusDays(idx.toLong())
+                val durs = dayDurBySrc[idx]
+                val cnts = dayCntBySrc[idx]
+                DayAudioBar(
+                    date = date,
+                    label = if (idx == 29) "今天" else SHORT_DAY_FMT.format(date),
+                    fullLabel = FULL_DAY_FMT.format(date),
+                    totalDurationMs = durs.values.sum(),
+                    totalSegments = cnts.values.sum(),
+                    words = dayWords[idx],
+                    sourceDurationsMs = durs,
+                    sourceCounts = cnts
+                )
+            }
+
+            val hours = List(24) { h ->
+                val durs = hourDurBySrc[h]
+                val cnts = hourCntBySrc[h]
+                val nextH = (h + 1) % 24
+                HourAudioBar(
+                    hour = h,
+                    label = "%02d".format(h),
+                    fullLabel = "%02d:00–%02d:00".format(h, nextH),
+                    totalDurationMs = durs.values.sum(),
+                    totalSegments = cnts.values.sum(),
+                    sourceDurationsMs = durs,
+                    sourceCounts = cnts
+                )
+            }
+
+            var maxStreak = 0
+            var run = 0
+            for (d in days) {
+                if (d.totalSegments > 0) {
+                    run++
+                    if (run > maxStreak) maxStreak = run
+                } else {
+                    run = 0
+                }
+            }
+            var curStreak = 0
+            var cursor = if (days.last().totalSegments > 0) 29 else 28
+            while (cursor >= 0 && days[cursor].totalSegments > 0) {
+                curStreak++
+                cursor--
+            }
+
+            val peakHour = hours.maxByOrNull { it.totalDurationMs }
+            val peakHourRange = if (peakHour == null || peakHour.totalSegments == 0) {
+                "近 30 日暂无活跃高峰时段"
+            } else {
+                val mins = (peakHour.totalDurationMs / 60_000L).coerceAtLeast(if (peakHour.totalDurationMs > 0L) 1L else 0L)
+                "活跃高峰 ${peakHour.fullLabel} · ${peakHour.totalSegments} 段 / ${mins} 分钟"
+            }
+
+            val safeWeeks = heatmapWeeks.coerceAtLeast(1)
+            val heatmapColumns = ArrayList<List<HeatmapDayCell>>(safeWeeks)
+            var maxDurPerDay = 0L
+            var maxCntPerDay = 0
+            for (w in 0 until safeWeeks) {
+                val col = ArrayList<HeatmapDayCell>(7)
+                for (d in 0 until 7) {
+                    val date = heatmapStartDate.plusDays(w * 7L + d)
+                    val durs = heatmapDurByDate[date] ?: emptyMap()
+                    val cnts = heatmapCntByDate[date] ?: emptyMap()
+                    val sumDur = durs.values.sum()
+                    val sumCnt = cnts.values.sum()
+                    if (sumDur > maxDurPerDay) maxDurPerDay = sumDur
+                    if (sumCnt > maxCntPerDay) maxCntPerDay = sumCnt
+                    col.add(
+                        HeatmapDayCell(
+                            date = date,
+                            totalDurationMs = sumDur,
+                            totalSegments = sumCnt,
+                            sourceDurationsMs = durs,
+                            sourceCounts = cnts
+                        )
+                    )
+                }
+                heatmapColumns.add(col)
+            }
+            val topSources = heatmapSourceTotals.entries
+                .sortedByDescending { it.value }
+                .map { it.key to it.value }
+
+            val todayBar = days.last()
+            return ThirtyDayAudioStats(
+                today = today,
+                todayDurationMs = todayBar.totalDurationMs,
+                todaySegments = todayBar.totalSegments,
+                todayWords = todayBar.words,
+                totalDurationMs = days.sumOf { it.totalDurationMs },
+                totalSegments = days.sumOf { it.totalSegments },
+                totalWords = days.sumOf { it.words },
+                currentStreakDays = curStreak,
+                maxStreakDays = maxStreak,
+                days = days,
+                hours = hours,
+                peakHourRange = peakHourRange,
+                heatmapWeeks = safeWeeks,
+                heatmapColumns = heatmapColumns,
+                heatmapMaxDurationMsPerDay = maxDurPerDay,
+                heatmapMaxCountPerDay = maxCntPerDay,
+                heatmapTopSources = topSources
+            )
+        }
 
         fun <T> withOpenLock(databaseDir: File, block: () -> T): T = openLock.run(databaseDir, block)
 

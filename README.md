@@ -12,7 +12,7 @@
 <img src="https://img.shields.io/github/v/release/nanguaguag/EchoStone?&sort=semver">
 </a>
 <a href="https://github.com/nanguaguag/EchoStone/releases">
-<img src="https://img.shields.io/github/downloads/nanguaguag/EchoStone/total">
+<img src="https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/nanguaguag/EchoStone/badges/downloads.json" alt="Total Downloads (GitHub + LSPosed Repo)">
 </a>
 <a href="https://github.com/nanguaguag/EchoStone/blob/main/LICENSE">
 <img src="https://img.shields.io/github/license/nanguaguag/EchoStone">

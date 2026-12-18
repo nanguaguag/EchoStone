@@ -106,4 +106,24 @@ class NightlyAiSchedulerTest {
         ManualAiCoordinator.clearBlockedAutoStages(AiTaskStage.DIGEST)
         assertFalse(ManualAiCoordinator.isAutoStageBlocked(AiTaskStage.DIGEST))
     }
+
+    @Test
+    fun diagnosticDenyReasonsPinpointExactGuardCondition() {
+        assertNull(AiBatchPolicy.formatManualDenyReason(unlocked = true, thermal = 2, lowMemory = false, availMemMb = 2048L))
+        assertTrue("温控" in AiBatchPolicy.formatManualDenyReason(true, 3, false, 2048L).orEmpty())
+        assertTrue("内存" in AiBatchPolicy.formatManualDenyReason(true, 1, true, 180L).orEmpty())
+        assertTrue("解锁" in AiBatchPolicy.formatManualDenyReason(false, 0, false, 2048L).orEmpty())
+
+        assertNull(
+            AiBatchPolicy.formatForegroundDenyReason(
+                unlocked = true, interactive = true, thermal = 2, lowMemory = false,
+                availMemMb = 2048L, charging = false, batteryPercent = 50, minBatteryPercent = 20
+            )
+        )
+        val lowBat = AiBatchPolicy.formatForegroundDenyReason(
+            unlocked = true, interactive = true, thermal = 1, lowMemory = false,
+            availMemMb = 2048L, charging = false, batteryPercent = 15, minBatteryPercent = 20
+        ).orEmpty()
+        assertTrue("15%" in lowBat && "20%" in lowBat)
+    }
 }

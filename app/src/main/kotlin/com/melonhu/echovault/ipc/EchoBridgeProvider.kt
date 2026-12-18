@@ -68,6 +68,12 @@ class EchoBridgeProvider : ContentProvider() {
             val app = context ?: return false
             return RecordingStartPolicy.isStealthModeInDePrefs(app)
         }
+
+        override fun isHideNotificationEnabled(): Boolean {
+            if (!isAuthorizedSystemUid(Binder.getCallingUid())) return false
+            val app = context ?: return false
+            return RecordingStartPolicy.isHideNotificationInDePrefs(app)
+        }
     }
 
     private fun createVoipSinkBinder(boundUid: Int, boundPackage: String): IVoipStreamSink.Stub =

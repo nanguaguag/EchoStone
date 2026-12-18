@@ -589,7 +589,15 @@ internal fun SoundMapScreen(
                     Spacer(Modifier.height(6.dp))
                     when {
                         failed -> InlineStatusBanner("无法读取加密索引", icon = Icons.Outlined.Info, tone = BadgeTone.Error)
-                        !initialized -> Box(Modifier.fillMaxSize())
+                        !initialized -> Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            com.melonhu.echovault.ui.components.VaultAcousticLoader("正在读取地点记录…")
+                            com.melonhu.echovault.ui.components.VaultSkeletonLines(lines = 3)
+                        }
                         rows.isEmpty() -> EmptyStateCard(
                             icon = Icons.Outlined.LocationOn,
                             title = if (days > 0) "近 $days 天在此地点暂无录音" else "此地点暂无录音",

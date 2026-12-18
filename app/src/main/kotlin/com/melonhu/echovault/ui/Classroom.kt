@@ -205,6 +205,7 @@ internal fun ClassroomScreen(
     var generationProgressText by remember { mutableStateOf("") }
 
     var status by remember { mutableStateOf<Pair<String, BadgeTone>?>(null) }
+    var notesLoading by remember { mutableStateOf(true) }
     var savedNotes by remember { mutableStateOf<List<ClassroomNote>>(emptyList()) }
     var viewingNote by remember { mutableStateOf<ClassroomNote?>(null) }
     var viewingTab by remember { mutableIntStateOf(0) }
@@ -260,6 +261,7 @@ internal fun ClassroomScreen(
             } else {
                 status = "读取历史课堂笔记失败，请检查加密库解锁状态" to BadgeTone.Error
             }
+            notesLoading = false
         }
     }
 
@@ -993,12 +995,18 @@ internal fun ClassroomScreen(
             item {
                 TonalSectionCard(
                     title = "历史课堂笔记",
-                    subtitle = if (savedNotes.isEmpty()) "暂无历史记录"
-                    else "已加密保存 ${savedNotes.size} 份",
+                    subtitle = when {
+                        notesLoading && savedNotes.isEmpty() -> "正在读取笔记列表…"
+                        savedNotes.isEmpty() -> "暂无历史记录"
+                        else -> "已加密保存 ${savedNotes.size} 份"
+                    },
                     icon = Icons.Outlined.History,
                     tone = VaultSurfaceTone.Low
                 ) {
-                    if (savedNotes.isEmpty()) {
+                    if (notesLoading && savedNotes.isEmpty()) {
+                        com.melonhu.echovault.ui.components.VaultAcousticLoader("正在加载课堂笔记…")
+                        com.melonhu.echovault.ui.components.VaultSkeletonLines(lines = 2)
+                    } else if (savedNotes.isEmpty()) {
                         Text(
                             text = "暂无记录。",
                             style = MaterialTheme.typography.bodySmall,

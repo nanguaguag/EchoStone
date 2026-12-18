@@ -136,6 +136,7 @@ class EchoKeepAliveService : Service() {
             ACTION_REFRESH_NOTIFICATION -> {
                 if (EchoRuntimeCoordinator.serviceRunning.value) {
                     EchoVaultApp.ensureNotificationChannels(this)
+                    ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
                     if (!RecordingStartPolicy.tryStartForeground(::promoteToForeground)) {
                         foregroundReady = false
                         EchoRuntimeCoordinator.recordEvent("Service", "Notification refresh failed; stopping service")
@@ -364,6 +365,7 @@ class EchoKeepAliveService : Service() {
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
         )
         val minimal = RecordingStartPolicy.isMinimalNotificationInDePrefs(this)
+        val hide = RecordingStartPolicy.isHideNotificationInDePrefs(this)
         val channelId = EchoVaultApp.guardianChannelId(minimal)
         return NotificationCompat.Builder(this, channelId)
             .setSmallIcon(R.drawable.ic_qs_echostone)
@@ -371,13 +373,18 @@ class EchoKeepAliveService : Service() {
             .setContentText(getString(R.string.guardian_notification_text))
             .addAction(0, getString(R.string.guardian_notification_shred), PendingIntent.getBroadcast(
                 this, 1, Intent(this, ShredReceiver::class.java),
-                PendingIntent.FLAG_IMMUTABLE
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             ))
             .setOngoing(true)
             .setSilent(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setContentIntent(pending)
             .apply {
+                if (hide) {
+                    addExtras(android.os.Bundle().apply {
+                        putBoolean(EchoVaultApp.EXTRA_HIDE_GUARDIAN_NOTIFICATION, true)
+                    })
+                }
                 if (minimal) {
                     setPriority(NotificationCompat.PRIORITY_MIN)
                     setShowWhen(false)

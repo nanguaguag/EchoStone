@@ -9,6 +9,7 @@ import com.melonhu.echovault.storage.StorageTier
 import com.melonhu.echovault.storage.StorageTierManager
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.text.Normalizer
 
 internal interface LiveKwsBackend : AutoCloseable {
     fun acceptSamples(samples: FloatArray, count: Int): String?
@@ -49,20 +50,118 @@ internal class SherpaLiveKwsBackend(
     }
 
     companion object {
-        internal fun encodeCustomKeywords(phrase: String, tokensText: String, keywordsText: String): String? {
+        private val INITIALS = listOf(
+            "zh", "ch", "sh",
+            "b", "p", "m", "f", "d", "t", "n", "l",
+            "g", "k", "h", "j", "q", "x", "r", "z", "c", "s",
+            "y", "w"
+        )
+        private val CJK_REGEX = Regex("[\\u4E00-\\u9FFF]")
+
+        private fun defaultHanToPinyin(input: String): String? = runCatching {
+            val clazz = Class.forName("android.icu.text.Transliterator")
+            val getInstance = clazz.getMethod("getInstance", String::class.java)
+            val transliterator = getInstance.invoke(null, "Han-Latin")
+            val transliterate = clazz.getMethod("transliterate", String::class.java)
+            (transliterate.invoke(transliterator, input) as? String)
+                ?.let { Normalizer.normalize(it, Normalizer.Form.NFC) }
+        }.getOrNull()
+
+        private fun finalCandidates(initial: String, rawFinal: String): List<String> {
+            val normalized = Normalizer.normalize(rawFinal, Normalizer.Form.NFC)
+                .replace("v", "ü")
+            val list = ArrayList<String>(4)
+            list += normalized
+            if (initial in setOf("j", "q", "x", "y")) {
+                list += normalized
+                    .replace("ǖ", "ū")
+                    .replace("ǘ", "ú")
+                    .replace("ǚ", "ǔ")
+                    .replace("ǜ", "ù")
+                    .replace("ü", "u")
+                list += normalized
+                    .replace("uè", "üè")
+                    .replace("ué", "üé")
+                    .replace("uě", "üě")
+            } else {
+                list += normalized.replace("ǖ", "ū")
+            }
+            if (initial == "y") {
+                list += "i$normalized"
+                if (normalized.startsWith("i") && normalized.length > 1) {
+                    list += normalized.substring(1)
+                }
+            }
+            return list.distinct()
+        }
+
+        private fun splitSyllableToTokens(syllable: String, vocab: Set<String>): List<String>? {
+            val cleanSyl = Normalizer.normalize(syllable.trim(), Normalizer.Form.NFC)
+                .lowercase()
+                .replace("v", "ü")
+            if (cleanSyl.isEmpty()) return emptyList()
+            if (cleanSyl in vocab) return listOf(cleanSyl)
+            if (syllable.trim() in vocab) return listOf(syllable.trim())
+
+            val initial = INITIALS.firstOrNull { cleanSyl.startsWith(it) && cleanSyl.length > it.length }
+            if (initial != null && initial in vocab) {
+                val tail = cleanSyl.substring(initial.length)
+                for (cand in finalCandidates(initial, tail)) {
+                    if (cand in vocab) return listOf(initial, cand)
+                }
+            }
+            // Fallback for ASCII letters supported by vocab (e.g. A..Z).
+            if (cleanSyl.all { it in 'a'..'z' }) {
+                val upperChars = cleanSyl.uppercase().map { it.toString() }
+                if (upperChars.all { it in vocab }) return upperChars
+            }
+            return null
+        }
+
+        internal fun encodeCustomKeywords(
+            phrase: String,
+            tokensText: String,
+            keywordsText: String,
+            hanToPinyin: (String) -> String? = ::defaultHanToPinyin
+        ): String? {
             val clean = phrase.trim()
             if (clean.isEmpty()) return ""
             // Built-in keywords.txt already covers exact "@<phrase>" entries.
             if (keywordsText.lineSequence().any { it.substringAfter('@', "").trim() == clean }) return ""
             val vocab = tokensText.lineSequence()
-                .map { it.substringBefore(' ').trim() }
+                .map { Normalizer.normalize(it.substringBefore(' ').trim(), Normalizer.Form.NFC) }
                 .filter { it.isNotEmpty() }
                 .toSet()
-            val encoded = clean.filter { !it.isWhitespace() }.map { ch ->
-                val s = ch.toString()
-                if (s in vocab) s else return null
+
+            // 1. Direct token match (pre-tokenized space-separated tokens or character-based vocabs).
+            val spaceParts = clean.split(Regex("\\s+")).filter { it.isNotEmpty() }
+            if (spaceParts.size >= 2 && spaceParts.all { Normalizer.normalize(it, Normalizer.Form.NFC) in vocab }) {
+                return spaceParts.joinToString(" ") + " @" + clean.replace(' ', '_')
             }
-            return if (encoded.isEmpty()) null else encoded.joinToString(" ") + " @" + clean
+            val compactChars = clean.filter { !it.isWhitespace() }
+            if (compactChars.isNotEmpty() && compactChars.all { Normalizer.normalize(it.toString(), Normalizer.Form.NFC) in vocab }) {
+                return compactChars.map { it.toString() }.joinToString(" ") + " @" + clean.replace(' ', '_')
+            }
+
+            // 2. Mandarin partial-pinyin (ppinyin) encoding matching WenetSpeech KWS tokens.txt.
+            val pinyinSource = if (CJK_REGEX.containsMatchIn(clean)) {
+                hanToPinyin(clean) ?: return null
+            } else {
+                clean
+            }
+            val syllables = pinyinSource
+                .replace("'", " ")
+                .replace("-", " ")
+                .split(Regex("\\s+"))
+                .map { it.trim(',', '.', '，', '。', '！', '？', '、', ';', '；', ':', '：') }
+                .filter { it.isNotEmpty() }
+            if (syllables.isEmpty()) return null
+            val encoded = ArrayList<String>(syllables.size * 2)
+            for (syl in syllables) {
+                val toks = splitSyllableToTokens(syl, vocab) ?: return null
+                encoded.addAll(toks)
+            }
+            return if (encoded.isEmpty()) null else encoded.joinToString(" ") + " @" + clean.replace(' ', '_')
         }
 
         fun tryOpen(storage: StorageTierManager, customKeywords: String = ""): SherpaLiveKwsBackend? =

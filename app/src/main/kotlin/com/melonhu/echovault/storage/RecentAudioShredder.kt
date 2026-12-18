@@ -13,6 +13,9 @@ import java.io.File
 import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 
 internal data class ShredResult(
     val guardianResetOk: Boolean,
@@ -25,6 +28,9 @@ internal object RecentAudioShredder {
     private const val WINDOW = 900_000L
     private const val IPC_WINDOW_SLACK_MS = 2_000L
 
+    private val DATE_DIR_PATTERN = Regex("""\d{4}-\d{2}-\d{2}""")
+    private val UTC_DATE = DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(ZoneOffset.UTC)
+
     internal suspend fun afterReset(reset: suspend () -> Boolean?, purge: () -> Unit) {
         check(reset() == true)
         purge()
@@ -34,7 +40,9 @@ internal object RecentAudioShredder {
         if (Application.getProcessName() != "${context.packageName}:guardian") {
             return GuardianControlClient(context).call { it.shredActiveCapture() }
         }
-        CaptureControls.shredActive()
+        CaptureControls.shredActive {
+            com.melonhu.echovault.service.EchoKeepAliveService.interruptActiveCapture()
+        }
         SosCoordinator.queued.value = emptyList()
         return true
     }
@@ -92,8 +100,12 @@ internal object RecentAudioShredder {
         now: Long,
         windowStart: Long = now - WINDOW
     ): List<String> {
-        val rows = store.queryRange(0, now + 1).filter {
-            it.storageTier == StorageTier.CE_HOT_VAULT && overlaps(it, windowStart, now)
+        val rows = if (store is SqlcipherSegmentStore) {
+            store.queryOverlappingForShred(windowStart, now)
+        } else {
+            store.queryRange(0, now + 1).filter {
+                it.storageTier == StorageTier.CE_HOT_VAULT && overlaps(it, windowStart, now)
+            }
         }
         for (row in rows) wipe(File(root, row.relativePath))
         if (store is SqlcipherSegmentStore) {
@@ -101,7 +113,12 @@ internal object RecentAudioShredder {
         } else if (rows.isNotEmpty()) {
             check(store.deleteByIds(rows.map { it.id }) == rows.size)
         }
-        purgeFiles(root, now, store.pathsInTier(StorageTier.CE_HOT_VAULT), windowStart = windowStart)
+        val protected = if (store is SqlcipherSegmentStore) {
+            store.pathsInTierSince(StorageTier.CE_HOT_VAULT, (windowStart - 86_400_000L).coerceAtLeast(0L))
+        } else {
+            store.pathsInTier(StorageTier.CE_HOT_VAULT)
+        }
+        purgeFiles(root, now, protected, windowStart = windowStart)
         return rows.map { it.segmentUuid }
     }
 
@@ -111,7 +128,15 @@ internal object RecentAudioShredder {
         protected: Set<String> = emptySet(),
         windowStart: Long = now - WINDOW
     ) {
-        root.walkTopDown().onEnter { !Files.isSymbolicLink(it.toPath()) }.forEach { file ->
+        val minDateDir = UTC_DATE.format(Instant.ofEpochMilli((windowStart - 86_400_000L).coerceAtLeast(0L)))
+        val maxDateDir = UTC_DATE.format(Instant.ofEpochMilli(now + 86_400_000L))
+        root.walkTopDown().onEnter { dir ->
+            if (Files.isSymbolicLink(dir.toPath())) return@onEnter false
+            if (dir.parentFile == root && DATE_DIR_PATTERN.matches(dir.name)) {
+                return@onEnter dir.name in minDateDir..maxDateDir
+            }
+            true
+        }.forEach { file ->
             if (!Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS)) return@forEach
             val inCaptureDir = file.parentFile?.name?.startsWith(".capture-") == true
             if (file.name.endsWith(".meta")) {

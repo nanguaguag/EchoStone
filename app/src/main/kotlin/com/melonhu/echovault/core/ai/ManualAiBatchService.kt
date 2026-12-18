@@ -437,13 +437,18 @@ internal suspend fun executeOfflinePipeline(
     if (storage.currentTier() != StorageTier.CE_HOT_VAULT) {
         return PipelineRunOutcome(stoppedByGuard = false, message = "设备尚未解锁，无法访问加密存储")
     }
+    fun stageDenyReason(): String? = if (manualBackground) {
+        AiBatchPolicy.manualBackgroundDenyReason(app)
+    } else {
+        AiBatchPolicy.foregroundAsrDenyReason(app)
+    }
     fun stagePolicyAllowed(): Boolean = if (manualBackground) {
         AiBatchPolicy.manualBackgroundEligible(app)
     } else {
         AiBatchPolicy.foregroundAsrEligible(app)
     }
-    if (!stagePolicyAllowed()) {
-        return PipelineRunOutcome(stoppedByGuard = true, message = "设备电量、温度或内存受限，已暂停")
+    stageDenyReason()?.let { reason ->
+        return PipelineRunOutcome(stoppedByGuard = true, message = reason)
     }
     val models = ModelManager(storage)
     val engine = SenseVoiceAsrEngine(app, storage)
@@ -833,7 +838,7 @@ internal suspend fun executeOfflinePipeline(
     }
 
     val finalMsg = customFailureMessage ?: when {
-        stoppedByGuard -> "因设备温度或内存限制已暂停"
+        stoppedByGuard -> stageDenyReason() ?: "因设备温控或内存保护已暂停"
         asrInterrupted -> {
             val left = runCatching {
                 SqlcipherSegmentStore(app, storage).use { it.pendingAsrCount() }

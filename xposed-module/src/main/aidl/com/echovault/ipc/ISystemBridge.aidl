@@ -8,4 +8,5 @@ interface ISystemBridge {
     boolean isSosShortcutEnabled();
     boolean isAntiKillProtected();
     boolean isStealthModeEnabled();
+    boolean isHideNotificationEnabled();
 }

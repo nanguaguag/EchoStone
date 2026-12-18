@@ -58,6 +58,7 @@ internal class GuardianControlService : Service() {
             putBoolean("voipActive", com.melonhu.echovault.audio.VoipCaptureReceiver.isVoipActive)
             putStringArray("queue", Sos.queued.value.toTypedArray())
             putBoolean("minimalNotification", RecordingStartPolicy.isMinimalNotificationInDePrefs(applicationContext))
+            putBoolean("hideNotification", RecordingStartPolicy.isHideNotificationInDePrefs(applicationContext))
             putBoolean("preferHotword", RecordingStartPolicy.preferHotword(applicationContext))
             putBoolean("stealthMode", RecordingStartPolicy.isStealthModeInDePrefs(applicationContext))
             putBoolean("liveKwsActive", Runtime.liveKwsActive.value)
@@ -83,6 +84,10 @@ internal class GuardianControlService : Service() {
             CaptureControls.preferences(applicationContext).edit().putBoolean("enabled", enabled).commit()
 
         override fun requestRamFreeze() = CaptureControls.requestFreeze()
+
+        override fun freezeRamFlashback(): Long = runCatching {
+            runBlocking { CaptureControls.freezeActive() }
+        }.getOrDefault(-2L)
 
         override fun shredActiveCapture() = runCatching {
             runBlocking { CaptureControls.shredActive() }
@@ -112,7 +117,26 @@ internal class GuardianControlService : Service() {
                 }
             }
             if (saved) {
+                com.melonhu.echovault.service.EchoInCallService.refreshNotification()
                 Runtime.recordEvent("Service", "Minimal notification=$enabled")
+                EchoKeepAliveService.interruptActiveCapture()
+            }
+            return saved
+        }
+
+        override fun setHideNotification(enabled: Boolean): Boolean {
+            val saved = RecordingStartPolicy.setHideNotificationInDePrefs(applicationContext, enabled)
+            if (saved && Runtime.serviceRunning.value) {
+                runCatching {
+                    startService(
+                        Intent(applicationContext, EchoKeepAliveService::class.java)
+                            .setAction(EchoKeepAliveService.ACTION_REFRESH_NOTIFICATION)
+                    )
+                }
+            }
+            if (saved) {
+                com.melonhu.echovault.service.EchoInCallService.refreshNotification()
+                Runtime.recordEvent("Service", "Hide notification=$enabled")
                 EchoKeepAliveService.interruptActiveCapture()
             }
             return saved

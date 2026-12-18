@@ -15,6 +15,8 @@ interface IGuardianControl {
     void clearSosReview();
     boolean setMinimalNotification(boolean enabled);
     boolean setStealthMode(boolean enabled);
+    boolean setHideNotification(boolean enabled);
+    long freezeRamFlashback();
     boolean stopAndWipeForDuress();
     boolean setVoipHookPackages(in String[] packages);
     String[] getVoipHookPackages();
