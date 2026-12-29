@@ -34,6 +34,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -102,6 +103,10 @@ internal object ManualAiCoordinator {
     private val autoSeq = AtomicLong(0L)
     private val autoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val autoJobLock = Any()
+    private val countsStoreLock = Mutex()
+    private val countsStoreUseSeq = AtomicLong(0L)
+    private var countsStore: SqlcipherSegmentStore? = null
+    private var countsStoreDbDir: String? = null
 
     @Volatile private var autoJob: Job? = null
     @Volatile private var userPausedAutoSession: Boolean = false
@@ -162,8 +167,14 @@ internal object ManualAiCoordinator {
             activeStage = null,
             statusMessage = ""
         )
-        if (active == null) return true
-        return kotlinx.coroutines.withTimeoutOrNull(timeoutMs) { active.join(); true } ?: false
+        val jobStopped = if (active == null) true else {
+            kotlinx.coroutines.withTimeoutOrNull(timeoutMs) { active.join(); true } ?: false
+        }
+        val storeClosed = kotlinx.coroutines.withTimeoutOrNull(timeoutMs) {
+            closeCountsStore()
+            true
+        } ?: false
+        return jobStopped && storeClosed
     }
 
     fun pauseAutoForeground(userInitiated: Boolean) {
@@ -181,6 +192,9 @@ internal object ManualAiCoordinator {
                 activeStage = null,
                 statusMessage = if (userInitiated) "已手动暂停离线处理" else ""
             )
+        }
+        if (mutable.value.runMode != AiPipelineRunMode.MANUAL_BACKGROUND) {
+            closeCountsStoreIfUnchangedAsync()
         }
     }
 
@@ -291,7 +305,71 @@ internal object ManualAiCoordinator {
         launchInfo?.second?.start()
     }
 
-    suspend fun refresh(context: Context, activeStage: AiTaskStage? = null): SqlcipherSegmentStore.AiPipelineCounts? =
+    suspend fun closeCountsStore() {
+        countsStoreLock.withLock {
+            closeCountsStoreLocked()
+        }
+    }
+
+    private fun closeCountsStoreIfUnchangedAsync() {
+        val expectedSeq = countsStoreUseSeq.get()
+        autoScope.launch {
+            countsStoreLock.withLock {
+                if (countsStoreUseSeq.get() == expectedSeq) {
+                    closeCountsStoreLocked()
+                }
+            }
+        }
+    }
+
+    private fun closeCountsStoreLocked() {
+        val prev = countsStore
+        countsStore = null
+        countsStoreDbDir = null
+        if (prev != null) {
+            runCatching { prev.close() }
+        }
+    }
+
+    private suspend fun readCountsWithCachedStore(
+        app: Context,
+        storage: StorageTierManager
+    ): SqlcipherSegmentStore.AiPipelineCounts? {
+        countsStoreUseSeq.incrementAndGet()
+        return countsStoreLock.withLock {
+            if (com.melonhu.echovault.crypto.DuressWipeManager.isDuressTripped() ||
+                storage.currentTier() != StorageTier.CE_HOT_VAULT
+            ) {
+                closeCountsStoreLocked()
+                return@withLock null
+            }
+            val dbDirPath = runCatching { storage.ceDatabaseDir().canonicalPath }.getOrNull()
+            val cached = countsStore
+            val active = if (cached != null && dbDirPath != null && countsStoreDbDir == dbDirPath) {
+                cached
+            } else {
+                closeCountsStoreLocked()
+                SqlcipherSegmentStore(app, storage).also {
+                    countsStore = it
+                    countsStoreDbDir = dbDirPath
+                }
+            }
+            try {
+                active.aiPipelineCounts()
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (error: Exception) {
+                closeCountsStoreLocked()
+                throw error
+            }
+        }
+    }
+
+    suspend fun refresh(
+        context: Context,
+        activeStage: AiTaskStage? = null,
+        store: SqlcipherSegmentStore? = null
+    ): SqlcipherSegmentStore.AiPipelineCounts? =
         withContext(Dispatchers.IO) {
             val app = context.applicationContext
             val storage = StorageTierManager.create(app)
@@ -304,12 +382,16 @@ internal object ManualAiCoordinator {
             val qwenInstalled = models.installed(ModelManager.qwen)
 
             val counts = try {
-                SqlcipherSegmentStore(app, storage).use { it.aiPipelineCounts() }
+                if (store != null) {
+                    store.aiPipelineCounts()
+                } else {
+                    readCountsWithCachedStore(app, storage)
+                }
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
                 return@withContext null
-            }
+            } ?: return@withContext null
 
             mutable.update { current ->
                 val runningStage = activeStage ?: if (current.running) current.activeStage else null
@@ -532,7 +614,7 @@ internal suspend fun executeOfflinePipeline(
                                 } finally {
                                     sample.fill(0f)
                                 }
-                                ManualAiCoordinator.refresh(app, AiTaskStage.SPEAKER)
+                                ManualAiCoordinator.refresh(app, AiTaskStage.SPEAKER, store)
                             }
                             if (!manualBackground && speakerFailures >= pending.size) {
                                 ManualAiCoordinator.markAutoStageBlocked(AiTaskStage.SPEAKER, 5 * 60_000L)
@@ -601,7 +683,7 @@ internal suspend fun executeOfflinePipeline(
                                         continue
                                     }
                                 }
-                                ManualAiCoordinator.refresh(app, AiTaskStage.ASR)
+                                ManualAiCoordinator.refresh(app, AiTaskStage.ASR, store)
                             }
                             if (stoppedByGuard || consecutiveFailures >= 3) {
                                 if (!stoppedByGuard && consecutiveFailures >= 3) {
@@ -663,7 +745,7 @@ internal suspend fun executeOfflinePipeline(
                                     healthSuccesses++
                                     healthAudioMs += row.durationMs
                                     val wallMs = android.os.SystemClock.elapsedRealtime() - healthStartMs
-                                    val snap = ManualAiCoordinator.refresh(app, AiTaskStage.HEALTH)
+                                    val snap = ManualAiCoordinator.refresh(app, AiTaskStage.HEALTH, store)
                                     val rem = snap?.let { (it.healthTotal - it.healthDone).coerceAtLeast(0) } ?: 0
                                     ManualAiCoordinator.setStageNote(
                                         AiTaskStage.HEALTH,
@@ -673,14 +755,14 @@ internal suspend fun executeOfflinePipeline(
                                     throw cancel
                                 } catch (_: CorruptAudioException) {
                                     store.health.skipCorrupt(row.segmentUuid)
-                                    ManualAiCoordinator.refresh(app, AiTaskStage.HEALTH)
+                                    ManualAiCoordinator.refresh(app, AiTaskStage.HEALTH, store)
                                 } catch (_: Exception) {
                                     if (!stagePolicyAllowed()) {
                                         stoppedByGuard = true
                                         break
                                     }
                                     blocked.add(row.segmentUuid)
-                                    ManualAiCoordinator.refresh(app, AiTaskStage.HEALTH)
+                                    ManualAiCoordinator.refresh(app, AiTaskStage.HEALTH, store)
                                 }
                             }
                             if (!manualBackground && !stoppedByGuard && healthSuccesses == 0 && blocked.size >= batch.size) {
@@ -717,7 +799,7 @@ internal suspend fun executeOfflinePipeline(
                                 break
                             }
                             store.vectors.insert(pending, vectors)
-                            ManualAiCoordinator.refresh(app, AiTaskStage.VECTOR)
+                            ManualAiCoordinator.refresh(app, AiTaskStage.VECTOR, store)
                         }
                     }
 
@@ -810,7 +892,7 @@ internal suspend fun executeOfflinePipeline(
                                         }
                                         break
                                     }
-                                    ManualAiCoordinator.refresh(app, AiTaskStage.DIGEST)
+                                    ManualAiCoordinator.refresh(app, AiTaskStage.DIGEST, store)
                                 }
                             }
                         }
@@ -820,7 +902,7 @@ internal suspend fun executeOfflinePipeline(
             }
             if (stoppedByGuard || !shouldContinue() || !didWorkThisPass) break
             // Check whether newly recorded segments arrived while processing.
-            val counts = ManualAiCoordinator.refresh(app)
+            val counts = ManualAiCoordinator.refresh(app, store = store)
             val morePending = counts != null && (
                 (models.installed(ModelManager.sense) && models.installed(ModelManager.tokens) &&
                     counts.asrDone < counts.asrTotal && !asrInterrupted &&
@@ -895,6 +977,7 @@ internal class ManualAiBatchService : Service() {
                     if (startSeq.get() == gen) {
                         runCatching { ManualAiCoordinator.refresh(applicationContext) }
                         if (startSeq.get() == gen) {
+                            runCatching { ManualAiCoordinator.closeCountsStore() }
                             stopForeground(STOP_FOREGROUND_REMOVE)
                             stopSelf()
                         }
@@ -1054,6 +1137,7 @@ internal class ManualAiBatchService : Service() {
             statusMessage = message
         )
         ManualAiCoordinator.refresh(applicationContext, null)
+        runCatching { ManualAiCoordinator.closeCountsStore() }
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }

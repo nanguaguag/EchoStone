@@ -56,6 +56,20 @@ class V4UiStateTest {
         assertNull(TimelineState(bins = real).clearedSelection().bins)
     }
 
+    @Test fun foregroundAiPollingStopsWhenPausedOrDisabled() {
+        assertTrue(shouldPollForegroundAi(autoTranscribeOnOpen = true, userPausedThisSession = false))
+        assertFalse(shouldPollForegroundAi(autoTranscribeOnOpen = true, userPausedThisSession = true))
+        assertFalse(shouldPollForegroundAi(autoTranscribeOnOpen = false, userPausedThisSession = false))
+        assertFalse(shouldPollForegroundAi(autoTranscribeOnOpen = true, userPausedThisSession = false, duressClosed = true))
+
+        val vm = File("src/main/kotlin/com/melonhu/echovault/ui/TimelineViewModel.kt").readText()
+        val pauseFn = vm.substringAfter("fun pauseAi()").substringBefore("private fun cancelForegroundWatcher()")
+        assertTrue("pauseAi must cancel foregroundWatcherJob", "cancelForegroundWatcher()" in pauseFn)
+
+        val service = File("src/main/kotlin/com/melonhu/echovault/core/ai/ManualAiBatchService.kt").readText()
+        assertTrue("ManualAiCoordinator.refresh must reuse cached store", "readCountsWithCachedStore(" in service)
+    }
+
     @Test fun consoleUsesStateOnly() {
         val ui = File("src/main/kotlin/com/melonhu/echovault/ui")
         for (name in listOf("DebugConsoleScreen", "DeveloperDiagnosticsSheet", "ReadinessChecklist")) {

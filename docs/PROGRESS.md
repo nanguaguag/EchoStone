@@ -4,6 +4,21 @@
 
 ## Current Status
 
+### Fix Foreground AI Polling CPU Drain & SQLCipher Re-Keying · 2026-12-28
+
+1. **Root Cause 1 — Foreground 5s polling stayed alive after pause ([TimelineViewModel.kt](../app/src/main/kotlin/com/melonhu/echovault/ui/TimelineViewModel.kt))**:
+   - Added `shouldPollForegroundAi(autoTranscribeOnOpen, userPausedThisSession, duressClosed)` and thread-safe `watcherLock` + `cancelForegroundWatcher()`.
+   - `pauseAi()`, `updateTranscriptionSettings` (when `autoTranscribeOnOpen == false`), `pauseOnBackground()`, `closeStoreForDuress()`, and `onCleared()` now cancel `foregroundWatcherJob`.
+   - `maybeStartForegroundAsr()` performs one initial `ManualAiCoordinator.refresh(app)` and exits without entering the 5s loop when paused or disabled; inside the loop, it also checks `shouldPollForegroundAi(...)` **before** calling `refresh()`.
+   - Re-enabling `autoTranscribeOnOpen` via `updateTranscriptionSettings` calls `maybeStartForegroundAsr()` to resume watching.
+2. **Root Cause 2 — `ManualAiCoordinator.refresh()` opened/keyed/closed SQLCipher every call ([ManualAiBatchService.kt](../app/src/main/kotlin/com/melonhu/echovault/core/ai/ManualAiBatchService.kt))**:
+   - Added optional `store: SqlcipherSegmentStore? = null` to `ManualAiCoordinator.refresh(...)`, and passed the existing `store` from all 8 call sites inside `executeOfflinePipeline`.
+   - Added `Mutex`-guarded cached `countsStore` (`readCountsWithCachedStore`) reused across refreshes when `store == null`, keyed by canonical `ceDatabaseDir`, evicted on errors, and closed on `stopForDuress()` (awaited before wipe), `pauseAutoForeground()` (async sequence-guarded when not in `MANUAL_BACKGROUND`), and `ManualAiBatchService` `ACTION_PAUSE`/`finishRun`.
+3. **Tests & Verification**:
+   - Added `foregroundAiPollingStopsWhenPausedOrDisabled` in [V4UiStateTest.kt](../app/src/test/kotlin/com/melonhu/echovault/V4UiStateTest.kt).
+   - `JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home ./gradlew :app:testDebugUnitTest :app:assembleDebug --stacktrace` → `BUILD SUCCESSFUL in 19s` (`app-arm64-v8a-debug.apk` `21M`, `app-x86_64-debug.apk` `23M`).
+   - On-device logcat verification (`Database keying operation returned:0` cadence & CPU drop while paused/foreground) remains to be verified on the user's device.
+
 ### `v1.0.1` Release Preparation (`versionCode = 6`, `versionName = "1.0.1"`) · 2026-12-18
 
 1. **Version & Manifest Bumps**:

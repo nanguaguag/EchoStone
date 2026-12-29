@@ -83,6 +83,12 @@ internal data class TimelineState(
 @OptIn(ExperimentalCoroutinesApi::class)
 internal fun Flow<SearchFilters>.debouncedSearch() = mapLatest { delay(70); it }
 
+internal fun shouldPollForegroundAi(
+    autoTranscribeOnOpen: Boolean,
+    userPausedThisSession: Boolean,
+    duressClosed: Boolean = false
+): Boolean = !duressClosed && autoTranscribeOnOpen && !userPausedThisSession
+
 internal class TimelineViewModel(private val app: Application) : AndroidViewModel(app) {
     private val mutable = MutableStateFlow(TimelineState())
     val state = mutable.asStateFlow()
@@ -98,7 +104,8 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
 
     private var playback: Job? = null
     private var detail: Job? = null
-    private var foregroundWatcherJob: Job? = null
+    private val watcherLock = Any()
+    @Volatile private var foregroundWatcherJob: Job? = null
     private var loadMoreJob: Job? = null
     private val loadMoreLock = Mutex()
     @Volatile private var pagedFilter: SearchFilters? = null
@@ -335,12 +342,20 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
     }
 
     fun pauseAi() {
+        cancelForegroundWatcher()
         val current = ManualAiCoordinator.state.value
         if (current.manualBackground) {
             ManualAiBatchService.pause(app)
         } else {
             ManualAiCoordinator.pauseAutoForeground(userInitiated = true)
         }
+    }
+
+    private fun cancelForegroundWatcher() {
+        val job = synchronized(watcherLock) {
+            foregroundWatcherJob.also { foregroundWatcherJob = null }
+        }
+        job?.cancel()
     }
 
     fun jump(uuid: String, offset: Long) {
@@ -392,8 +407,7 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
 
     fun pauseOnBackground() {
         pause()
-        foregroundWatcherJob?.cancel()
-        foregroundWatcherJob = null
+        cancelForegroundWatcher()
         // Pause auto-foreground pipeline when leaving app; manual background service keeps running!
         ManualAiCoordinator.pauseAutoForeground(userInitiated = false)
     }
@@ -405,60 +419,90 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
             mutable.update { it.copy(transcriptionSettings = updated) }
             runCatching { NightlyAiBatchWorker.schedule(app, storage, forceUpdate = true) }
             if (!updated.autoTranscribeOnOpen) {
+                cancelForegroundWatcher()
                 ManualAiCoordinator.pauseAutoForeground(userInitiated = false)
             } else {
                 ManualAiCoordinator.resetAutoSessionPause()
-                ManualAiCoordinator.startAutoForeground(app)
+                maybeStartForegroundAsr()
             }
         }
     }
 
     fun maybeStartForegroundAsr() {
         if (duressClosed || com.melonhu.echovault.crypto.DuressWipeManager.isDuressTripped()) return
-        if (foregroundWatcherJob?.isActive == true) {
-            ManualAiCoordinator.startAutoForeground(app)
-            return
-        }
-        foregroundWatcherJob = viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val settings = TranscriptionPrefs.load(app)
-                mutable.update { it.copy(transcriptionSettings = settings) }
-                ManualAiCoordinator.refresh(app)
-                ManualAiCoordinator.startAutoForeground(app)
-                var lastSegmentId = ManualAiCoordinator.state.value.latestSegmentId
-                var lastAsrTotal = ManualAiCoordinator.state.value.stages
-                    .firstOrNull { it.stage == AiTaskStage.ASR }?.total ?: 0
-                while (isActive) {
-                    delay(5000)
-                    val counts = try {
+        val alreadyRunning = synchronized(watcherLock) {
+            if (foregroundWatcherJob?.isActive == true) {
+                true
+            } else {
+                foregroundWatcherJob = viewModelScope.launch(Dispatchers.IO) {
+                    val selfJob = currentCoroutineContext()[Job]
+                    try {
+                        val settings = TranscriptionPrefs.load(app)
+                        mutable.update { it.copy(transcriptionSettings = settings) }
                         ManualAiCoordinator.refresh(app)
+                        if (!shouldPollForegroundAi(
+                                autoTranscribeOnOpen = settings.autoTranscribeOnOpen,
+                                userPausedThisSession = ManualAiCoordinator.isUserPausedThisSession(),
+                                duressClosed = duressClosed ||
+                                    com.melonhu.echovault.crypto.DuressWipeManager.isDuressTripped()
+                            )
+                        ) {
+                            return@launch
+                        }
+                        ManualAiCoordinator.startAutoForeground(app)
+                        var lastSegmentId = ManualAiCoordinator.state.value.latestSegmentId
+                        var lastAsrTotal = ManualAiCoordinator.state.value.stages
+                            .firstOrNull { it.stage == AiTaskStage.ASR }?.total ?: 0
+                        while (isActive) {
+                            delay(5000)
+                            val liveSettings = TranscriptionPrefs.load(app)
+                            if (!shouldPollForegroundAi(
+                                    autoTranscribeOnOpen = liveSettings.autoTranscribeOnOpen,
+                                    userPausedThisSession = ManualAiCoordinator.isUserPausedThisSession(),
+                                    duressClosed = duressClosed ||
+                                        com.melonhu.echovault.crypto.DuressWipeManager.isDuressTripped()
+                                )
+                            ) {
+                                break
+                            }
+                            val counts = try {
+                                ManualAiCoordinator.refresh(app)
+                            } catch (cancel: CancellationException) {
+                                throw cancel
+                            } catch (_: Exception) {
+                                null
+                            } ?: continue
+                            val changed = counts.latestSegmentId != lastSegmentId || counts.asrTotal != lastAsrTotal
+                            if (changed) {
+                                lastSegmentId = counts.latestSegmentId
+                                lastAsrTotal = counts.asrTotal
+                                load(state.value.filters)
+                            }
+                            val snap = ManualAiCoordinator.state.value
+                            if (!snap.running &&
+                                ManualAiCoordinator.hasUnblockedAutoWork() &&
+                                AiBatchPolicy.foregroundAsrEligible(app, liveSettings)
+                            ) {
+                                ManualAiCoordinator.startAutoForeground(app)
+                            }
+                        }
                     } catch (cancel: CancellationException) {
                         throw cancel
                     } catch (_: Exception) {
-                        null
-                    } ?: continue
-                    val changed = counts.latestSegmentId != lastSegmentId || counts.asrTotal != lastAsrTotal
-                    if (changed) {
-                        lastSegmentId = counts.latestSegmentId
-                        lastAsrTotal = counts.asrTotal
-                        load(state.value.filters)
-                    }
-                    val snap = ManualAiCoordinator.state.value
-                    val liveSettings = TranscriptionPrefs.load(app)
-                    if (!snap.running &&
-                        liveSettings.autoTranscribeOnOpen &&
-                        !ManualAiCoordinator.isUserPausedThisSession() &&
-                        ManualAiCoordinator.hasUnblockedAutoWork() &&
-                        AiBatchPolicy.foregroundAsrEligible(app, liveSettings)
-                    ) {
-                        ManualAiCoordinator.startAutoForeground(app)
+                        // Keep foreground pipeline observer non-disruptive.
+                    } finally {
+                        synchronized(watcherLock) {
+                            if (foregroundWatcherJob === selfJob) {
+                                foregroundWatcherJob = null
+                            }
+                        }
                     }
                 }
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (_: Exception) {
-                // Keep foreground pipeline observer non-disruptive.
+                false
             }
+        }
+        if (alreadyRunning) {
+            ManualAiCoordinator.startAutoForeground(app)
         }
     }
 
@@ -972,8 +1016,7 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
         detail?.cancel()
         loadMoreJob?.cancel()
         loadMoreJob = null
-        foregroundWatcherJob?.cancel()
-        foregroundWatcherJob = null
+        cancelForegroundWatcher()
         viewModelScope.coroutineContext.cancelChildren()
         ManualAiCoordinator.pauseAutoForeground(userInitiated = false)
         ManualAiCoordinator.resetAutoSessionPause()
@@ -987,7 +1030,8 @@ internal class TimelineViewModel(private val app: Application) : AndroidViewMode
     }
 
     override fun onCleared() {
-        val activeJobs = listOfNotNull(playback, detail, loadMoreJob, foregroundWatcherJob)
+        val watcher = synchronized(watcherLock) { foregroundWatcherJob.also { foregroundWatcherJob = null } }
+        val activeJobs = listOfNotNull(playback, detail, loadMoreJob, watcher)
         activeJobs.forEach { it.cancel() }
         val (runningDownloads, conns) = synchronized(downloadLock) {
             val jobs = downloadJobs.values.toList()
